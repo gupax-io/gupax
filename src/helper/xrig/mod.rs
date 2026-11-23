@@ -26,7 +26,6 @@ use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
 use anyhow::Result;
 use derive_more::Display;
 use log::info;
-use reqwest::header::AUTHORIZATION;
 use reqwest_middleware::ClientWithMiddleware as Client;
 use reqwest_middleware::RequestBuilder;
 use serde::Deserialize;
@@ -151,48 +150,18 @@ impl HashrateProvider {
 
     /// Update config of the hashrate provider using it's HTTP API
     pub async fn update_config(&self, target_pool: &Pool) -> Result<(), WorkerError> {
-        // get config
         let url_api = self.url_api_config();
-        let authorization_value = format!("Bearer {}", self.token());
-        let request = self
-            .client()
-            .get(&url_api)
-            .header(AUTHORIZATION, &authorization_value);
-        let mut config = request.send().await?.json::<Value>().await?;
-        // modify node configuration
-        let uri = format!("{}:{}", target_pool.url(), target_pool.port());
-        info!("replacing {self} config from api url {url_api} config with node {target_pool}");
-        let pointer_base = "/pools/0/";
-        let pointer_url = [pointer_base, "url"].concat();
-        *config
-            .pointer_mut(&pointer_url)
-            .ok_or_else(|| WorkerError::MissingField(pointer_url))? = uri.into();
-        let pointer_user = [pointer_base, "user"].concat();
-        *config
-            .pointer_mut(&pointer_user)
-            .ok_or_else(|| WorkerError::MissingField(pointer_user))? = target_pool.user().into();
-        let pointer_rig = [pointer_base, "rig-id"].concat();
-        *config
-            .pointer_mut(&pointer_rig)
-            .ok_or_else(|| WorkerError::MissingField(pointer_rig))? = target_pool.user().into();
-        let pointer_tls = [pointer_base, "tls"].concat();
-        *config
-            .pointer_mut(&pointer_tls)
-            .ok_or_else(|| WorkerError::MissingField(pointer_tls))? = target_pool.tls().into();
-        let pointer_keepalive = [pointer_base, "keepalive"].concat();
-        *config
-            .pointer_mut(&pointer_keepalive)
-            .ok_or_else(|| WorkerError::MissingField(pointer_keepalive))? =
-            target_pool.keepalive().into();
-        // send new config
-        self.client()
-            .put(url_api)
-            .header("Authorization", authorization_value)
-            .header("Content-Type", "application/json")
-            .timeout(std::time::Duration::from_secs(5))
-            .body(config.to_string())
-            .send()
-            .await?;
+        edit_config(self.client(), &url_api, &self.token(), |config| {
+            // modify node configuration
+            let uri = format!("{}:{}", target_pool.url(), target_pool.port());
+            info!("replacing {self} config from api url {url_api} config with node {target_pool}");
+            set_field(config, "/pools/0/url", uri)?;
+            set_field(config, "/pools/0/user", target_pool.user())?;
+            set_field(config, "/pools/0/rig-id", target_pool.user())?;
+            set_field(config, "/pools/0/tls", target_pool.tls())?;
+            set_field(config, "/pools/0/keepalive", target_pool.keepalive())
+        })
+        .await?;
         if let Self::Xmrig(_, img, _) = self {
             img.lock().unwrap().sent_at = Instant::now();
             img.lock().unwrap().sent_to = Some(target_pool.clone());
@@ -200,6 +169,41 @@ impl HashrateProvider {
         info!("{self} | Successfully updated the {self} config");
         Ok(())
     }
+}
+
+// A PUT replaces the whole config, so each edit starts from the running config.
+async fn edit_config(
+    client: &Client,
+    url_api: &str,
+    token: &str,
+    edit: impl FnOnce(&mut Value) -> Result<(), WorkerError>,
+) -> Result<(), WorkerError> {
+    let mut config = with_token(client.get(url_api), token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    edit(&mut config)?;
+    with_token(client.put(url_api), token)
+        .header("Content-Type", "application/json")
+        .timeout(std::time::Duration::from_secs(5))
+        .body(config.to_string())
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(())
+}
+
+fn set_field(
+    config: &mut Value,
+    pointer: &str,
+    value: impl Into<Value>,
+) -> Result<(), WorkerError> {
+    *config
+        .pointer_mut(pointer)
+        .ok_or_else(|| WorkerError::MissingField(pointer.to_string()))? = value.into();
+    Ok(())
 }
 
 fn url_api_xrig(host: &str, api_port: u16, endpoint: &str) -> String {

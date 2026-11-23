@@ -1330,6 +1330,60 @@ mod tests {
         assert!(matches!(sent_to(&xmrig), Some(Pool::XmrigProxy(3355))));
     }
 
+    #[test]
+    fn a_refused_pool_change_is_not_recorded() {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        api.mock("PUT", "/1/config").with_status(400).create();
+        let xmrig = hashrate_provider(&api);
+        let _ = block_on(xmrig.update_config(&Pool::XmrigProxy(3355)));
+        assert!(sent_to(&xmrig).is_none());
+    }
+
+    #[test]
+    fn a_pool_change_sends_no_token_when_xmrig_has_none() {
+        let mut api = mockito::Server::new();
+        let asked = api
+            .mock("GET", "/1/config")
+            .match_header("authorization", mockito::Matcher::Missing)
+            .create();
+        let img = ImgXmrig {
+            api_port: api.socket_address().port(),
+            ..ImgXmrig::new()
+        };
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            Arc::new(Mutex::new(img)),
+            local_client(),
+        );
+        let _ = block_on(xmrig.update_config(&Pool::XmrigProxy(3355)));
+        asked.assert();
+    }
+
+    #[test]
+    fn a_refused_pool_change_reports_the_status() {
+        let mut api = mockito::Server::new();
+        // The XMRig answer when its HTTP API is restricted.
+        api.mock("GET", "/1/config")
+            .with_status(403)
+            .with_body(r#"{"status":403,"error":"Forbidden"}"#)
+            .create();
+        let refused =
+            block_on(hashrate_provider(&api).update_config(&Pool::XmrigProxy(3355))).unwrap_err();
+        assert!(refused.to_string().contains("403 Forbidden"), "{refused}");
+    }
+
+    #[test]
+    fn a_pool_change_that_xmrig_cannot_load_reports_the_status() {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        // The XMRig answer to a config it cannot load.
+        api.mock("PUT", "/1/config").with_status(400).create();
+        let refused =
+            block_on(hashrate_provider(&api).update_config(&Pool::XmrigProxy(3355))).unwrap_err();
+        assert!(refused.to_string().contains("400 Bad Request"), "{refused}");
+    }
+
     // When the pool change was recorded for the XMRig watchdog.
     fn sent_at(xmrig: &HashrateProvider) -> Option<Instant> {
         match xmrig {
