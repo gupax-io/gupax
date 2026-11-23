@@ -17,7 +17,6 @@
 
 use enclose::enc;
 use log::{debug, error, info, warn};
-use reqwest::header::AUTHORIZATION;
 use reqwest_middleware::ClientWithMiddleware as Client;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -193,54 +192,19 @@ impl Helper {
             }
             StartOptionsMode::Custom => {
                 for arg in state.arguments.split_whitespace() {
-                    let arg = if arg == "localhost" { "127.0.0.1" } else { arg };
-                    args.push(arg.to_string());
+                    args.push(super::custom_option(arg).to_string());
                 }
             }
         }
         args
     }
 
-    pub fn mutate_img_proxy(helper: &Arc<Mutex<Self>>, state: &crate::disk::state::XmrigProxy) {
-        if state.simple {
-            *helper.lock().unwrap().img_proxy.lock().unwrap() = ImgProxy {
-                api_port: PROXY_API_PORT_DEFAULT,
-                port: PROXY_PORT_DEFAULT,
-                token: state.token.clone(),
-            }
-        } else if !state.arguments.is_empty() {
-            // This parses the input and attempts to fill out
-            // the [ImgXmrig]... This is pretty bad code...
-            let mut last = "";
-            let lock = helper.lock().unwrap();
-            let mut proxy_image = lock.img_proxy.lock().unwrap();
-            for arg in state.arguments.split_whitespace() {
-                if let Some(token) = arg.strip_prefix("--http-access-token=") {
-                    proxy_image.token = token.to_string();
-                }
-                match last {
-                    "--bind" | "-b" => {
-                        proxy_image.port = arg
-                            .split(":")
-                            .last()
-                            .unwrap_or_default()
-                            .parse()
-                            .unwrap_or(PROXY_PORT_DEFAULT);
-                    }
-                    "--http-port" => {
-                        proxy_image.api_port = arg.parse().unwrap_or(PROXY_API_PORT_DEFAULT)
-                    }
-                    _ => {}
-                }
-                last = arg;
-            }
-        } else {
-            *helper.lock().unwrap().img_proxy.lock().unwrap() = ImgProxy {
-                api_port: state.api_port.parse().unwrap_or(PROXY_API_PORT_DEFAULT),
-                port: state.port.parse().unwrap_or(PROXY_PORT_DEFAULT),
-                token: state.token.clone(),
-            };
-        }
+    pub fn mutate_img_proxy(img: &Mutex<ImgProxy>, state: &crate::disk::state::XmrigProxy) {
+        *img.lock().unwrap() = ImgProxy {
+            api_port: state.api_port(),
+            port: state.bind_port(),
+            token: state.api_token().to_string(),
+        };
     }
     pub fn stop_xp(helper: &Arc<Mutex<Self>>) {
         info!("XMRig-Proxy | Attempting to stop...");
@@ -305,7 +269,7 @@ impl Helper {
             &p2pool_img.lock().unwrap(),
         );
         // store the data used for startup to make it available to the other processes.
-        Helper::mutate_img_proxy(helper, state_proxy);
+        Helper::mutate_img_proxy(&helper.lock().unwrap().img_proxy, state_proxy);
         let args = Self::build_xp_args(state_proxy, mode, p2pool_stratum_port);
         // Print arguments & user settings to console
         crate::disk::print_dash(&format!("XMRig-Proxy | Launch arguments: {args:#?}"));
@@ -506,7 +470,7 @@ impl Helper {
                 drop(process_p2pool_lock);
                 // update data from api
                 debug!("XMRig-Proxy Watchdog | Attempting HTTP API request...");
-                match PrivXmrigProxyApi::request_xp_api(&client, &api_summary_xp, &state.token)
+                match PrivXmrigProxyApi::request_xp_api(&client, &api_summary_xp, state.api_token())
                     .await
                 {
                     Ok(priv_api) => {
@@ -738,9 +702,7 @@ impl PrivXmrigProxyApi {
         api_uri: &str,
         token: &str,
     ) -> std::result::Result<Self, anyhow::Error> {
-        let request = client
-            .get(api_uri)
-            .header(AUTHORIZATION, ["Bearer ", token].concat());
+        let request = super::with_token(client.get(api_uri), token);
         let mut private = request
             .timeout(std::time::Duration::from_millis(5000))
             .send()
@@ -987,5 +949,118 @@ mod tests {
         };
         watch_running(&process, options, &p2pool);
         assert!(unlocked.load(Ordering::Relaxed));
+    }
+
+    fn custom_start_options(arguments: &str) -> XmrigProxy {
+        XmrigProxy {
+            simple: false,
+            arguments: arguments.to_string(),
+            token: "in the field".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_last_token_in_custom_options_is_used_for_the_xmrig_proxy_api() {
+        let img = Mutex::new(ImgProxy::new());
+        let options = custom_start_options("--http-access-token=old --http-access-token mine");
+        Helper::mutate_img_proxy(&img, &options);
+        assert_eq!(img.lock().unwrap().token, "mine");
+        assert_eq!(options.api_token(), "mine");
+        let options = custom_start_options("--http-access-token old --http-access-token=mine");
+        assert_eq!(options.api_token(), "mine");
+    }
+
+    #[test]
+    fn custom_options_without_token_send_no_token_to_xmrig_proxy() {
+        let img = Mutex::new(ImgProxy {
+            token: "of the last start".to_string(),
+            ..ImgProxy::new()
+        });
+        let options = custom_start_options("--bind 0.0.0.0:3355");
+        Helper::mutate_img_proxy(&img, &options);
+        assert_eq!(img.lock().unwrap().token, "");
+        assert_eq!(options.api_token(), "");
+    }
+
+    #[test]
+    fn simple_mode_uses_the_api_token_field_despite_leftover_custom_options() {
+        let leftover = XmrigProxy {
+            simple: true,
+            ..custom_start_options("--http-access-token mine")
+        };
+        assert_eq!(leftover.api_token(), "in the field");
+    }
+
+    #[test]
+    fn advanced_mode_uses_the_api_token_field() {
+        let advanced = custom_start_options("");
+        assert_eq!(advanced.api_token(), "in the field");
+    }
+
+    #[test]
+    fn both_option_spellings_set_the_xmrig_proxy_ports() {
+        let img = Mutex::new(ImgProxy::new());
+        let options =
+            custom_start_options("--bind=0.0.0.0:3356 --http-port 18090 --http-port=18091");
+        Helper::mutate_img_proxy(&img, &options);
+        assert_eq!((options.bind_port(), options.api_port()), (3356, 18091));
+        let img = img.lock().unwrap();
+        assert_eq!((img.port, img.api_port), (3356, 18091));
+    }
+
+    #[test]
+    fn the_local_xmrig_is_sent_to_the_first_address_that_xmrig_proxy_binds() {
+        let options = custom_start_options("-b 127.0.0.1:3355 --bind=192.168.1.5:3356");
+        assert_eq!(options.bind_port(), 3355);
+    }
+
+    #[test]
+    fn localhost_is_given_to_xmrig_proxy_as_an_address() {
+        let options = custom_start_options("--http-host=localhost --http-port 18089");
+        let args = Helper::build_xp_args(&options, StartOptionsMode::Custom, 3333);
+        assert!(
+            args.contains(&"--http-host=127.0.0.1".to_string()),
+            "{args:?}"
+        );
+    }
+
+    #[test]
+    fn the_xmrig_proxy_api_is_asked_with_the_token_in_custom_options() {
+        let process = not_alive(ProcessName::XmrigProxy);
+        let mut api = mockito::Server::new();
+        let asked = api
+            .mock("GET", "/1/summary")
+            .match_header("authorization", "Bearer mine")
+            .with_body_from_request({
+                let process = Arc::clone(&process);
+                move |_| {
+                    process.lock().unwrap().signal = ProcessSignal::Stop;
+                    Vec::new()
+                }
+            })
+            .create();
+        let options = custom_start_options(&format!(
+            "--http-port={} --http-access-token mine",
+            api.socket_address().port()
+        ));
+        watch_running(&process, options, &not_alive(ProcessName::P2pool));
+        asked.assert();
+    }
+
+    #[test]
+    fn no_token_is_sent_to_an_xmrig_proxy_api_without_token() {
+        let mut api = mockito::Server::new();
+        let asked = api
+            .mock("GET", "/1/summary")
+            .match_header("authorization", mockito::Matcher::Missing)
+            .create();
+        let summary = format!("{}/1/summary", api.url());
+        let _ = crate::helper::block_on(PrivXmrigProxyApi::request_xp_api(
+            &local_client(),
+            &summary,
+            "",
+        ));
+        asked.assert();
     }
 }

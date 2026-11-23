@@ -1337,6 +1337,15 @@ fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
         .expect("the call still waited after 20 s")
 }
 
+#[cfg(test)]
+fn block_on<T>(future: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
 // What a test passes to itself to play Gupax in another process.
 #[cfg(test)]
 const PLAYS_GUPAX: &str = "GUPAX_TEST_PLAYS_GUPAX";

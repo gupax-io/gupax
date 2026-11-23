@@ -27,6 +27,7 @@ use derive_more::Display;
 use log::info;
 use reqwest::header::AUTHORIZATION;
 use reqwest_middleware::ClientWithMiddleware as Client;
+use reqwest_middleware::RequestBuilder;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -193,6 +194,36 @@ impl HashrateProvider {
             .await?;
         info!("{self} | Successfully updated the {self} config");
         Ok(())
+    }
+}
+
+fn url_api_xrig(host: &str, api_port: u16, endpoint: &str) -> String {
+    format!("http://{host}:{api_port}/{endpoint}")
+}
+
+pub fn reachable_host(api_ip: &str) -> String {
+    match api_ip {
+        // XMRig and XMRig-Proxy bind their API to 127.0.0.1 by default.
+        "" | "localhost" => "127.0.0.1".to_string(),
+        ip => ip.to_string(),
+    }
+}
+
+// XMRig and XMRig-Proxy reject a request that carries a token when they have none.
+fn with_token(request: RequestBuilder, token: &str) -> RequestBuilder {
+    if token.is_empty() {
+        request
+    } else {
+        request.bearer_auth(token)
+    }
+}
+
+// XMRig and XMRig-Proxy accept only an IP address as their HTTP API host.
+fn custom_option(arg: &str) -> &str {
+    match arg {
+        "localhost" => "127.0.0.1",
+        "--http-host=localhost" => "--http-host=127.0.0.1",
+        arg => arg,
     }
 }
 
