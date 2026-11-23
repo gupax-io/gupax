@@ -192,6 +192,9 @@ impl HashrateProvider {
             .body(config.to_string())
             .send()
             .await?;
+        if let Self::Xmrig(_, img, _) = self {
+            img.lock().unwrap().sent_to = Some(target_pool.clone());
+        }
         info!("{self} | Successfully updated the {self} config");
         Ok(())
     }
