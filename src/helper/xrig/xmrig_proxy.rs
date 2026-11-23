@@ -503,6 +503,7 @@ impl Helper {
                 );
                 drop(pub_api_lock);
                 drop(process_lock);
+                drop(process_p2pool_lock);
                 // update data from api
                 debug!("XMRig-Proxy Watchdog | Attempting HTTP API request...");
                 match PrivXmrigProxyApi::request_xp_api(&client, &api_summary_xp, &state.token)
@@ -783,16 +784,36 @@ impl crate::helper::Kill for Option<conpty::Process> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::{not_alive, shell};
+    use crate::helper::{not_alive, shell, within};
     use crate::utils::macros::arc_mut;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     // Runs the watchdog of `process` until XMRig-Proxy ends, with nothing else alive.
     fn watch(
         process: &Arc<Mutex<Process>>,
         gui_api: &Arc<Mutex<PubXmrigProxyApi>>,
         pub_api: &Arc<Mutex<PubXmrigProxyApi>>,
+        xmrig_proxy: (PathBuf, Vec<String>),
+    ) {
+        let p2pool = not_alive(ProcessName::P2pool);
+        watch_with(
+            process,
+            gui_api,
+            pub_api,
+            xmrig_proxy,
+            &XmrigProxy::default(),
+            &p2pool,
+        );
+    }
+
+    fn watch_with(
+        process: &Arc<Mutex<Process>>,
+        gui_api: &Arc<Mutex<PubXmrigProxyApi>>,
+        pub_api: &Arc<Mutex<PubXmrigProxyApi>>,
         (path, args): (PathBuf, Vec<String>),
+        state: &XmrigProxy,
+        p2pool: &Arc<Mutex<Process>>,
     ) {
         Helper::spawn_xp_watchdog(
             process,
@@ -800,16 +821,35 @@ mod tests {
             pub_api,
             args,
             path,
-            &XmrigProxy::default(),
+            state,
             not_alive(ProcessName::Xvb),
             not_alive(ProcessName::Xmrig),
             &arc_mut!(PubXvbApi::new()),
             &arc_mut!(PubXmrigApi::new()),
             &arc_mut!(ImgXmrig::new()),
-            not_alive(ProcessName::P2pool),
+            Arc::clone(p2pool),
             &P2pool::default(),
             &arc_mut!(ImgP2pool::new()),
         );
+    }
+
+    // Runs the watchdog of an XMRig-Proxy that stays up. The test stops it from its API answer.
+    fn watch_running(
+        process: &Arc<Mutex<Process>>,
+        state: XmrigProxy,
+        p2pool: &Arc<Mutex<Process>>,
+    ) {
+        let (process, p2pool) = (Arc::clone(process), Arc::clone(p2pool));
+        within(move || {
+            watch_with(
+                &process,
+                &Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+                &Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+                shell("ping -n 10 127.0.0.1 >nul", "exec sleep 10"),
+                &state,
+                &p2pool,
+            )
+        });
     }
 
     #[test]
@@ -916,5 +956,36 @@ mod tests {
             &XmrigProxy::default(),
         );
         assert_eq!(process.lock().unwrap().state, ProcessState::Middle);
+    }
+
+    #[test]
+    fn xmrig_proxy_leaves_p2pool_unlocked_while_its_api_answers() {
+        let (process, p2pool) = (
+            not_alive(ProcessName::XmrigProxy),
+            not_alive(ProcessName::P2pool),
+        );
+        let unlocked = Arc::new(AtomicBool::new(false));
+        let mut api = mockito::Server::new();
+        api.mock("GET", "/1/summary")
+            .with_body_from_request({
+                let (process, p2pool, unlocked) = (
+                    Arc::clone(&process),
+                    Arc::clone(&p2pool),
+                    Arc::clone(&unlocked),
+                );
+                move |_| {
+                    unlocked.store(p2pool.try_lock().is_ok(), Ordering::Relaxed);
+                    process.lock().unwrap().signal = ProcessSignal::Stop;
+                    Vec::new()
+                }
+            })
+            .create();
+        let options = XmrigProxy {
+            simple: false,
+            arguments: format!("--http-port {}", api.socket_address().port()),
+            ..Default::default()
+        };
+        watch_running(&process, options, &p2pool);
+        assert!(unlocked.load(Ordering::Relaxed));
     }
 }
