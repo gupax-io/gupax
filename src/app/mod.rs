@@ -308,8 +308,7 @@ impl App {
 
     #[cold]
     #[inline(never)]
-    pub fn new(now: Instant, args: &Cli) -> Self {
-        info!("Initializing App Struct...");
+    fn in_memory(now: Instant, sysinfo: sysinfo::System, benchmarks: Vec<Benchmark>) -> Self {
         info!("App Init | P2Pool & XMRig processes...");
         let p2pool = arc_mut!(Process::new(
             ProcessName::P2pool,
@@ -353,17 +352,6 @@ impl App {
             notifications: vec![],
         }));
 
-        info!("App Init | Sysinfo...");
-        // We give this to the [Helper] thread.
-        //
-
-        let mut sysinfo = sysinfo::System::new_with_specifics(
-            sysinfo::RefreshKind::nothing()
-                .with_cpu(sysinfo::CpuRefreshKind::everything())
-                .with_processes(sysinfo::ProcessRefreshKind::nothing().with_cpu())
-                .with_memory(sysinfo::MemoryRefreshKind::everything()),
-        );
-        sysinfo.refresh_all();
         let pid = match sysinfo::get_current_pid() {
             Ok(pid) => pid,
             Err(e) => {
@@ -373,20 +361,9 @@ impl App {
         };
         let pub_sys = arc_mut!(Sys::new());
 
-        // CPU Benchmark data initialization.
-        info!("App Init | Initializing CPU benchmarks...");
-        let benchmarks: Vec<Benchmark> = {
-            let cpu = sysinfo.cpus()[0].brand();
-            let mut json: Vec<Benchmark> =
-                serde_json::from_slice(include_bytes!("../../assets/cpu.json")).unwrap();
-            json.sort_by(|a, b| cmp_f64(strsim::jaro(&b.cpu, cpu), strsim::jaro(&a.cpu, cpu)));
-            json
-        };
-        info!("App Init | Assuming user's CPU is: {}", benchmarks[0].cpu);
-
         info!("App Init | The rest of the [App]...");
         let sysinfo = arc_mut!(sysinfo);
-        let mut app = Self {
+        Self {
             tab: Tab::default(),
             ping: arc_mut!(Ping::new(RemoteNodes::default())),
             size: vec2(APP_DEFAULT_WIDTH, APP_DEFAULT_HEIGHT),
@@ -480,7 +457,37 @@ impl App {
             binaries_version: BinariesVersion::default(),
             markdown_cache: CommonMarkCache::default(),
             changelog_selected: None,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub fn new(now: Instant, args: &Cli) -> Self {
+        info!("Initializing App Struct...");
+        info!("App Init | Sysinfo...");
+        // We give this to the [Helper] thread.
+        //
+
+        let mut sysinfo = sysinfo::System::new_with_specifics(
+            sysinfo::RefreshKind::nothing()
+                .with_cpu(sysinfo::CpuRefreshKind::everything())
+                .with_processes(sysinfo::ProcessRefreshKind::nothing().with_cpu())
+                .with_memory(sysinfo::MemoryRefreshKind::everything()),
+        );
+        sysinfo.refresh_all();
+
+        // CPU Benchmark data initialization.
+        info!("App Init | Initializing CPU benchmarks...");
+        let benchmarks: Vec<Benchmark> = {
+            let cpu = sysinfo.cpus()[0].brand();
+            let mut json: Vec<Benchmark> =
+                serde_json::from_slice(include_bytes!("../../assets/cpu.json")).unwrap();
+            json.sort_by(|a, b| cmp_f64(strsim::jaro(&b.cpu, cpu), strsim::jaro(&a.cpu, cpu)));
+            json
         };
+        info!("App Init | Assuming user's CPU is: {}", benchmarks[0].cpu);
+
+        let mut app = Self::in_memory(now, sysinfo, benchmarks);
         //---------------------------------------------------------------------------------------------------- App init data that *could* panic
         info!("App Init | Getting EXE path...");
         let mut panic = String::new();
@@ -1053,7 +1060,23 @@ pub struct Benchmark {
 }
 #[cfg(test)]
 mod test {
+    use super::App;
     use crate::miscs::cmp_f64;
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    #[test]
+    fn an_app_in_memory_holds_no_user_file_path() {
+        let app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        let files = [
+            app.os_data_path,
+            app.state_path,
+            app.node_path,
+            app.pool_path,
+            app.gupax_p2pool_api_path,
+        ];
+        assert_eq!(files, <[PathBuf; 5]>::default());
+    }
 
     #[test]
     fn detect_benchmark_cpu() {
