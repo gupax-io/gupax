@@ -175,9 +175,20 @@ impl Helper {
             }
             // Ok, process is not alive, start the new one!
             info!("XMRig | Old process seems dead, starting new one!");
+            let state = Self::restart_state(state, &helper.lock().unwrap().xmrig);
             Self::start_xmrig(&helper, &state, &state_p2pool, &state_proxy, &path);
         }));
         info!("XMRig | Restart ... OK");
+    }
+
+    fn restart_state(
+        mut state: crate::disk::state::Xmrig,
+        xmrig: &Mutex<Process>,
+    ) -> crate::disk::state::Xmrig {
+        if let Some(threads) = xmrig.lock().unwrap().threads.take() {
+            state.current_threads = threads;
+        }
+        state
     }
 
     #[cold]
@@ -758,17 +769,31 @@ impl Helper {
             }
             // Send an HTTP API request
             debug!("XMRig Watchdog | Attempting HTTP API request...");
-            match PrivXmrigApi::request_xmrig_api(&client, &api_uri_summary, token).await {
+            let summary = match PrivXmrigApi::request_xmrig_api(&client, &api_uri_summary, token)
+                .await
+            {
                 Ok(priv_api) => {
                     debug!("XMRig Watchdog | HTTP API request OK, attempting [update_from_priv()]");
                     PubXmrigApi::update_from_priv(&pub_api, priv_api);
+                    Ok(())
                 }
                 Err(err) => {
                     warn!(
                         "XMRig Watchdog | Could not send HTTP API request to: {api_uri_summary}\n{err}"
                     );
+                    Err(err)
                 }
-            }
+            };
+            Self::follow_threads_slider(
+                summary,
+                &process,
+                &client,
+                &api_uri_config,
+                token,
+                &xmrig_img,
+                &gui_api,
+            )
+            .await;
             debug!("update from priv ok");
             // unlock first process_xp and then pub_api
             let p2pool_alive = process_p2pool.lock().unwrap().is_alive().to_owned();
@@ -885,6 +910,51 @@ impl Helper {
         let to_xvb = matches!(sent_to, Some(Pool::XvBEurope(_) | Pool::XvBNorthAmerica(_)));
         let overdue = to_xvb && since_sent >= Duration::from_secs(10);
         shown.filter(|pool| !overdue || Some(pool) == sent_to || Self::dev_donation(pool))
+    }
+
+    async fn follow_threads_slider(
+        summary: anyhow::Result<()>,
+        process: &Mutex<Process>,
+        client: &Client,
+        url_api: &str,
+        token: &str,
+        xmrig_img: &Mutex<ImgXmrig>,
+        gui_api: &Mutex<PubXmrigApi>,
+    ) {
+        let change = {
+            let mut xmrig = process.lock().unwrap();
+            // XMRig cannot apply a new thread count while it has no job. A restart applies the
+            // changes made after the Restart click.
+            if xmrig.state != ProcessState::Alive {
+                return;
+            }
+            // A failed change is sent again only when the slider moves.
+            xmrig.threads.take()
+        };
+        let Some(threads) = change else {
+            return;
+        };
+        // XvB and the XMRig-Proxy watchdog change the pool from their own threads. A pool change
+        // within a few ms of this edit can cancel it, or be cancelled by it, until the next slider
+        // move or pool change.
+        let edit = async {
+            // The XMRig API answers once XMRig mines.
+            summary?;
+            super::edit_config(client, url_api, token, |config| {
+                // The XMRig --threads option writes to this profile.
+                super::set_field(config, "/cpu/*/threads", threads)
+            })
+            .await?;
+            anyhow::Ok(())
+        };
+        match edit.await {
+            Ok(()) => xmrig_img.lock().unwrap().threads = threads.to_string(),
+            Err(err) => output_console(
+                &mut gui_api.lock().unwrap().output,
+                &format!("Failure to set the threads of XMRig with its HTTP API.\nError: {err:#}"),
+                ProcessName::Xmrig,
+            ),
+        }
     }
 }
 
@@ -1093,6 +1163,7 @@ impl PrivXmrigApi {
             .timeout(std::time::Duration::from_millis(5000))
             .send()
             .await?
+            .error_for_status()?
             .json()
             .await?)
     }
@@ -1134,7 +1205,9 @@ struct Connection {
 
 #[cfg(test)]
 mod tests {
+    use super::super::url_api_xrig;
     use super::*;
+    use crate::app::panels::middle::ThreadsGiven;
     use crate::helper::{block_on, not_alive, shell_command, within};
     use crate::utils::macros::arc_mut;
     use serde_json::Value;
@@ -1486,6 +1559,252 @@ mod tests {
         let on_p2pool = xmrig_summary(60, "127.0.0.1:3333");
         let output = "net      new job from 127.0.0.1:3333 diff 402K algo rx/0 height 2241142\n";
         assert!(moved_to_p2pool(img, ProcessState::Alive, on_p2pool, output));
+    }
+
+    const POOL: &str = "127.0.0.1:3333";
+
+    fn mining_with(threads: u16) -> Value {
+        let mut config = xmrig_config(POOL);
+        config["cpu"]["*"]["threads"] = threads.into();
+        config
+    }
+
+    fn api() -> mockito::ServerGuard {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &mining_with(8));
+        api
+    }
+
+    fn unasked_api() -> (mockito::ServerGuard, mockito::Mock) {
+        let mut api = mockito::Server::new();
+        let asked = api.mock("GET", "/1/config").expect(0).create();
+        (api, asked)
+    }
+
+    struct ThreadsWatch {
+        process: Arc<Mutex<Process>>,
+        gui_api: Arc<Mutex<PubXmrigApi>>,
+        xmrig_img: Arc<Mutex<ImgXmrig>>,
+        client: Client,
+        port: u16,
+    }
+
+    impl ThreadsWatch {
+        fn new(api: &mockito::ServerGuard, change: Option<u16>) -> Self {
+            let process = xmrig();
+            process.lock().unwrap().threads = change;
+            let xmrig_img = ImgXmrig {
+                threads: "8".to_string(),
+                ..ImgXmrig::new()
+            };
+            Self {
+                process,
+                gui_api: Arc::new(Mutex::new(PubXmrigApi::new())),
+                xmrig_img: Arc::new(Mutex::new(xmrig_img)),
+                client: local_client(),
+                port: api.socket_address().port(),
+            }
+        }
+
+        // The watchdog step that follows the summary request.
+        fn pass_with(&self, summary: anyhow::Result<()>) {
+            block_on(Helper::follow_threads_slider(
+                summary,
+                &self.process,
+                &self.client,
+                &url_api_xrig("127.0.0.1", self.port, XMRIG_API_CONFIG_ENDPOINT),
+                TOKEN,
+                &self.xmrig_img,
+                &self.gui_api,
+            ));
+        }
+
+        fn pass(&self) {
+            self.pass_with(Ok(()));
+        }
+
+        fn change(&self) -> Option<u16> {
+            self.process.lock().unwrap().threads
+        }
+
+        fn status_tab_threads(&self) -> String {
+            self.xmrig_img.lock().unwrap().threads.clone()
+        }
+
+        fn console(&self) -> String {
+            self.gui_api.lock().unwrap().output.clone()
+        }
+    }
+
+    // Runs one watchdog pass. The summary request marks XMRig as mining and stops the loop.
+    fn watch_one_pass(api: &mut mockito::ServerGuard, process: &Arc<Mutex<Process>>) {
+        let summary = xmrig_summary(60, POOL);
+        let stopped = Arc::clone(process);
+        api.mock("GET", "/1/summary")
+            .match_header("authorization", format!("Bearer {TOKEN}").as_str())
+            .with_body_from_request(move |_| {
+                let mut xmrig = stopped.lock().unwrap();
+                xmrig.state = ProcessState::Alive;
+                xmrig.signal = ProcessSignal::Stop;
+                serde_json::to_vec(&summary).unwrap()
+            })
+            .create();
+        let xmrig_img = ImgXmrig {
+            api_port: api.socket_address().port(),
+            token: TOKEN.to_string(),
+            ..ImgXmrig::new()
+        };
+        watch_with(
+            stand_in(until_ctrl_c()),
+            process,
+            xmrig_img,
+            not_alive(ProcessName::P2pool),
+        );
+    }
+
+    #[test]
+    fn the_running_xmrig_gets_the_threads_change_and_keeps_its_pool() {
+        let mut api = api();
+        let taken = xmrig_receives(&mut api, mining_with(4));
+        let process = xmrig();
+        let mut slider = ThreadsGiven::default();
+        slider.follow(8, &process);
+        slider.follow(4, &process);
+        watch_one_pass(&mut api, &process);
+        taken.assert();
+    }
+
+    #[test]
+    fn a_threads_change_waits_until_the_xmrig_api_answers() {
+        // The summary fails, as it does while XMRig starts.
+        let (api, asked) = unasked_api();
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        watchdog.process.lock().unwrap().state = ProcessState::NotMining;
+        watchdog.pass_with(Err(anyhow::anyhow!("no answer")));
+        asked.assert();
+        let console = watchdog.console();
+        assert!(!console.contains("Failure"), "{console}");
+        assert_eq!(watchdog.change(), Some(4));
+    }
+
+    #[test]
+    fn a_threads_change_waits_until_xmrig_mines() {
+        let (api, asked) = unasked_api();
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        watchdog.process.lock().unwrap().state = ProcessState::NotMining;
+        watchdog.pass();
+        asked.assert();
+        assert_eq!(watchdog.change(), Some(4));
+    }
+
+    #[test]
+    fn a_threads_change_that_fails_while_xmrig_mines_is_reported() {
+        // The summary fails, as it does when XMRig has no HTTP API.
+        let (api, asked) = unasked_api();
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        watchdog.pass_with(Err(anyhow::anyhow!("no answer")));
+        asked.assert();
+        let console = watchdog.console();
+        assert!(
+            console.contains("Failure to set the threads of XMRig with its HTTP API."),
+            "{console}"
+        );
+        assert_eq!(watchdog.change(), None);
+    }
+
+    #[test]
+    fn a_threads_change_during_a_restart_is_kept_for_the_new_start() {
+        let (api, asked) = unasked_api();
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        Process::raise(&watchdog.process, ProcessSignal::Restart);
+        watchdog.pass();
+        asked.assert();
+        assert_eq!(watchdog.change(), Some(4));
+    }
+
+    #[test]
+    fn a_restart_uses_the_threads_changed_while_it_waited() {
+        let process = xmrig();
+        process.lock().unwrap().threads = Some(4);
+        let state = crate::disk::state::Xmrig {
+            current_threads: 8,
+            ..Default::default()
+        };
+        let restarted = Helper::restart_state(state, &process);
+        assert_eq!(restarted.current_threads, 4);
+        assert_eq!(process.lock().unwrap().threads, None);
+    }
+
+    #[test]
+    fn an_unchanged_threads_slider_sends_nothing_to_xmrig() {
+        let (api, asked) = unasked_api();
+        ThreadsWatch::new(&api, None).pass();
+        asked.assert();
+    }
+
+    #[test]
+    fn the_status_tab_shows_the_threads_applied_by_xmrig() {
+        let mut api = api();
+        let taken = xmrig_receives(&mut api, mining_with(4));
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        watchdog.pass();
+        taken.assert();
+        assert_eq!(watchdog.status_tab_threads(), "4");
+    }
+
+    #[test]
+    fn a_failed_threads_change_is_reported_once_and_keeps_the_status_tab_count() {
+        let mut api = mockito::Server::new();
+        // The XMRig answer when its custom start options have no --threads.
+        let mut config = mining_with(8);
+        config["cpu"].as_object_mut().unwrap().remove("*");
+        let asked = xmrig_answers(&mut api, &config);
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        watchdog.pass();
+        watchdog.pass();
+        asked.assert();
+        let console = watchdog.console();
+        assert!(
+            console.contains(
+                "Failure to set the threads of XMRig with its HTTP API.\nError: Path /cpu/*/threads does not exist in worker config"
+            ),
+            "{console}"
+        );
+        assert_eq!(watchdog.status_tab_threads(), "8");
+    }
+
+    #[test]
+    fn a_threads_change_refused_for_a_missing_token_reports_the_status() {
+        let mut api = mockito::Server::new();
+        // The XMRig answer to a request that lacks the required token.
+        api.mock("GET", "/1/summary")
+            .with_status(401)
+            .with_body(r#"{"status":401,"error":"Unauthorized"}"#)
+            .create();
+        let summary = format!("{}/1/summary", api.url());
+        let refused = block_on(PrivXmrigApi::request_xmrig_api(
+            &local_client(),
+            &summary,
+            "",
+        ));
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        watchdog.pass_with(refused.map(drop));
+        let console = watchdog.console();
+        assert!(console.contains("401 Unauthorized"), "{console}");
+    }
+
+    #[test]
+    fn a_threads_change_that_cannot_connect_reports_the_cause() {
+        let (api, asked) = unasked_api();
+        let watchdog = ThreadsWatch::new(&api, Some(4));
+        let unreached = anyhow::anyhow!("Connection refused").context("error sending request");
+        watchdog.pass_with(Err(unreached));
+        asked.assert();
+        let console = watchdog.console();
+        assert!(
+            console.contains("error sending request: Connection refused"),
+            "{console}"
+        );
     }
 
     #[test]

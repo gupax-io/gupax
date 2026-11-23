@@ -426,6 +426,7 @@ impl crate::app::App {
                             },
 
                             ProcessName::Xmrig => {
+                                    self.xmrig_threads.start(self.state.xmrig.current_threads, &self.xmrig);
                                     Helper::start_xmrig(
                                         &self.helper,
                                         &self.state.xmrig,

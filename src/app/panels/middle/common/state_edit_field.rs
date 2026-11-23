@@ -19,7 +19,7 @@ use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 
 use egui::{Color32, Label, RichText, Slider, TextEdit};
-use egui::{TextStyle, Ui};
+use egui::{Response, TextStyle, Ui};
 
 use crate::components::gupax::{FileType, FileWindow};
 use crate::disk::state::Gupax;
@@ -35,7 +35,7 @@ pub fn slider_state_field(
     hover_msg: &str,
     field: &mut u16,
     range: RangeInclusive<u16>,
-) {
+) -> Response {
     ui.horizontal(|ui| {
         ui.add_sized(
             [0.0, height_txt_before_button(ui, &TextStyle::Body)],
@@ -52,8 +52,9 @@ pub fn slider_state_field(
             [0.0, height_txt_before_button(ui, &TextStyle::Body)],
             Slider::new(field, range),
         )
-        .on_hover_text(hover_msg);
-    });
+        .on_hover_text(hover_msg)
+    })
+    .inner
 }
 
 pub struct StateTextEdit<'a> {
