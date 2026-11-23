@@ -1053,6 +1053,18 @@ impl XmrigProxy {
             .last()
             .unwrap_or_default()
     }
+    pub fn api_host(&self) -> String {
+        let ip = if self.simple {
+            "127.0.0.1"
+        } else if !self.arguments.is_empty() {
+            values(&self.arguments, &["--http-host"])
+                .last()
+                .unwrap_or_default()
+        } else {
+            &self.api_ip
+        };
+        crate::helper::xrig::reachable_host(ip)
+    }
     /// get the API port that would be used if xmrig was started with the current settings
     pub fn api_port(&self) -> u16 {
         if self.simple {

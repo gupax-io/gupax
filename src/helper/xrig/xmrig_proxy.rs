@@ -201,6 +201,7 @@ impl Helper {
 
     pub fn mutate_img_proxy(img: &Mutex<ImgProxy>, state: &crate::disk::state::XmrigProxy) {
         *img.lock().unwrap() = ImgProxy {
+            api_host: state.api_host(),
             api_port: state.api_port(),
             port: state.bind_port(),
             token: state.api_token().to_string(),
@@ -377,12 +378,7 @@ impl Helper {
             }),
         );
         let mut stdin: Box<dyn IoWrite + Send> = Box::new(stdin_writer);
-        // to refactor to let user use his own ports
-        let api_summary_xp = format!(
-            "http://127.0.0.1:{}/{}",
-            state.api_port(),
-            XMRIG_API_SUMMARY_ENDPOINT
-        );
+        let api_summary_xp = url_api_summary(state);
 
         // set state
         let client = local_client();
@@ -526,9 +522,17 @@ impl Helper {
         // sleep
     }
 }
+fn url_api_summary(state: &XmrigProxy) -> String {
+    super::url_api_xrig(
+        &state.api_host(),
+        state.api_port(),
+        XMRIG_API_SUMMARY_ENDPOINT,
+    )
+}
 //---------------------------------------------------------------------------------------------------- [ImgProxy]
 #[derive(Debug, Clone)]
 pub struct ImgProxy {
+    pub api_host: String,
     pub api_port: u16,
     pub port: u16,
     pub token: String,
@@ -543,6 +547,7 @@ impl Default for ImgProxy {
 impl ImgProxy {
     pub fn new() -> Self {
         Self {
+            api_host: "127.0.0.1".to_string(),
             api_port: PROXY_API_PORT_DEFAULT,
             port: PROXY_PORT_DEFAULT,
             token: String::new(),
@@ -1023,6 +1028,71 @@ mod tests {
             args.contains(&"--http-host=127.0.0.1".to_string()),
             "{args:?}"
         );
+    }
+
+    #[test]
+    fn an_xmrig_proxy_api_on_another_address_is_asked_on_that_address() {
+        let advanced = XmrigProxy {
+            simple: false,
+            api_ip: "192.168.1.5".to_string(),
+            api_port: "18090".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            url_api_summary(&advanced),
+            "http://192.168.1.5:18090/1/summary"
+        );
+        let options = custom_start_options("--http-host=192.168.1.5 --http-port 18090");
+        assert_eq!(
+            url_api_summary(&options),
+            "http://192.168.1.5:18090/1/summary"
+        );
+    }
+
+    #[test]
+    fn an_xmrig_proxy_api_bound_to_every_address_is_asked_on_127_0_0_1() {
+        let options = custom_start_options("--http-host 0.0.0.0 --http-port 18090");
+        assert_eq!(
+            url_api_summary(&options),
+            "http://127.0.0.1:18090/1/summary"
+        );
+    }
+
+    #[test]
+    fn an_xmrig_proxy_api_on_localhost_is_asked_on_127_0_0_1() {
+        let advanced = XmrigProxy {
+            simple: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            url_api_summary(&advanced),
+            format!("http://127.0.0.1:{PROXY_API_PORT_DEFAULT}/1/summary")
+        );
+    }
+
+    #[test]
+    fn simple_mode_asks_127_0_0_1_despite_leftover_custom_options() {
+        let leftover = XmrigProxy {
+            simple: true,
+            ..custom_start_options("--http-host 192.168.1.5")
+        };
+        assert_eq!(
+            url_api_summary(&leftover),
+            format!("http://127.0.0.1:{PROXY_API_PORT_DEFAULT}/1/summary")
+        );
+    }
+
+    #[test]
+    fn pool_changes_use_the_api_host_of_the_xmrig_proxy_options() {
+        let img = Arc::new(Mutex::new(ImgProxy::new()));
+        let options = custom_start_options("--http-host=192.168.1.5 --http-port 18090");
+        Helper::mutate_img_proxy(&img, &options);
+        let proxy = HashrateProvider::Proxy(
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            img,
+            local_client(),
+        );
+        assert_eq!(proxy.url_api_config(), "http://192.168.1.5:18090/1/config");
     }
 
     #[test]
