@@ -106,7 +106,7 @@ pub struct Helper {
     pub gui_api_node: Arc<Mutex<PubNodeApi>>, // Node API state (for GUI thread)
     pub img_node: Arc<Mutex<ImgNode>>, // A static "image" of the data XMRig started with
     pub img_p2pool: Arc<Mutex<ImgP2pool>>, // A static "image" of the data P2Pool started with
-    pub img_xmrig: Arc<Mutex<ImgXmrig>>, // A static "image" of the data XMRig started with
+    pub img_xmrig: Arc<Mutex<ImgXmrig>>, // The data XMRig started with and its thread count
     pub img_proxy: Arc<Mutex<ImgProxy>>, // A static "image" of the data XMRig started with
     pub_api_p2pool: Arc<Mutex<PubP2poolApi>>, // P2Pool API state (for Helper/P2Pool thread)
     pub_api_xmrig: Arc<Mutex<PubXmrigApi>>, // XMRig API state (for Helper/XMRig thread)
@@ -141,6 +141,7 @@ pub struct Process {
     pub state: ProcessState,   // The state of the process (alive, dead, etc)
     pub signal: ProcessSignal, // Did the user click [Start/Stop/Restart]?
     pub external: bool,        // A detected Node that Gupax did not start
+    pub threads: Option<u16>,  // A Threads slider change not yet sent to XMRig
     // STDIN Problem:
     //     - User can input many many commands in 1 second
     //     - The process loop only processes every 1 second
@@ -184,6 +185,7 @@ impl Process {
             state: ProcessState::Dead,
             signal: ProcessSignal::None,
             external: false,
+            threads: None,
             start: Instant::now(),
             //			stdin: Option::None,
             //			child: Option::None,
@@ -1321,7 +1323,7 @@ fn sleeping() -> Child {
 }
 
 #[cfg(test)]
-fn not_alive(name: ProcessName) -> Arc<Mutex<Process>> {
+pub(crate) fn not_alive(name: ProcessName) -> Arc<Mutex<Process>> {
     arc_mut!(Process::new(name, String::new(), PathBuf::new()))
 }
 

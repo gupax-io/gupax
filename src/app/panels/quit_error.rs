@@ -424,5 +424,6 @@ impl crate::app::App {
                 }
             })
         });
+        self.follow_threads();
     }
 }

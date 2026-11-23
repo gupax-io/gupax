@@ -114,6 +114,7 @@ impl App {
                 // The window closes: run_native returns and
                 // gui_background_loop runs.
                 info!("Tray | closing the window to the tray");
+                self.follow_threads();
                 self.window_state = WindowState::HiddenToTray;
                 self.notify_hidden_to_tray();
             }
@@ -167,6 +168,7 @@ impl App {
     /// Hide the window to the tray. With `notify`, the first hide tells the
     /// user Gupax still runs.
     pub fn hide_to_tray(&mut self, ctx: &egui::Context, notify: bool) {
+        self.follow_threads();
         self.window_state = WindowState::HiddenToTray;
         if notify {
             self.notify_hidden_to_tray();

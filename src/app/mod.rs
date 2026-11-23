@@ -10,6 +10,7 @@ use crate::GUPAX_TAB_XMRIG_PROXY;
 use crate::GUPAX_TAB_XVB;
 use crate::GUPAX_VERSION;
 use crate::OS;
+use crate::app::panels::middle::ThreadsGiven;
 use crate::cli::Cli;
 use crate::cli::parse_args;
 use crate::components::gupax::FileWindow;
@@ -171,7 +172,7 @@ pub struct App {
     pub xvb_api: Arc<Mutex<PubXvbApi>>,                // Public XvB API
     pub notifications_api: Arc<Mutex<NotificationApi>>, // Public XvB API
     pub p2pool_img: Arc<Mutex<ImgP2pool>>, // A one-time snapshot of what data P2Pool started with
-    pub xmrig_img: Arc<Mutex<ImgXmrig>>,   // A one-time snapshot of what data XMRig started with
+    pub xmrig_img: Arc<Mutex<ImgXmrig>>,
     pub ip_local: Arc<Mutex<Option<IpAddr>>>,
     pub ip_public: Arc<Mutex<Option<Ipv4Addr>>>,
     pub proxy_port_reachable: Arc<Mutex<bool>>, // is the proxy port reachable from public ip ?
@@ -181,6 +182,7 @@ pub struct App {
     pub p2pool_stdin: String, // The buffer between the p2pool console and the [Helper]
     pub xmrig_stdin: String, // The buffer between the xmrig console and the [Helper]
     pub xmrig_proxy_stdin: String, // The buffer between the xmrig-proxy console and the [Helper]
+    pub xmrig_threads: ThreadsGiven,
     // State from [--flags]
     pub no_startup: bool,
     pub daemon: bool,
@@ -421,6 +423,7 @@ impl App {
             p2pool_stdin: String::with_capacity(10),
             xmrig_stdin: String::with_capacity(10),
             xmrig_proxy_stdin: String::with_capacity(10),
+            xmrig_threads: ThreadsGiven::default(),
             no_startup: false,
             daemon: false,
             start_in_tray_flag: false,

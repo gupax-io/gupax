@@ -144,6 +144,7 @@ pub fn start_options_field(
 
 #[cfg(test)]
 mod tests {
+    use crate::app::panels::middle::ThreadsGiven;
     use crate::app::submenu_enum::SubmenuP2pool;
     use crate::components::gupax::FileWindow;
     use crate::components::node::{Ping, RemoteNodes};
@@ -300,8 +301,18 @@ mod tests {
             ..Default::default()
         };
         let (mut pools, mut buffer) = (Pool::new_vec(), String::new());
+        let mut threads = ThreadsGiven::default();
         assert!(!console_locked_by_command(&api, &process, |ui| {
-            xmrig.show(&mut pools, &process, &api, &mut buffer, ui, 3333)
+            xmrig.show(
+                &mut pools,
+                &process,
+                &api,
+                &mut buffer,
+                ui,
+                3333,
+                &mut threads,
+                false,
+            )
         }));
     }
 

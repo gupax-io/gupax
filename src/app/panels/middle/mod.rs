@@ -34,6 +34,7 @@ mod status;
 mod xmrig;
 mod xmrig_proxy;
 mod xvb;
+pub use xmrig::ThreadsGiven;
 impl crate::app::App {
     #[allow(clippy::too_many_arguments)]
     pub fn middle_panel(&mut self, ui: &mut egui::Ui, key: KeyPressed, states: &ProcessStatesGui) {
@@ -112,6 +113,8 @@ impl crate::app::App {
                         &mut self.xmrig_stdin,
                         ui,
                         self.state.p2pool.stratum_port(),
+                        &mut self.xmrig_threads,
+                        key.is_esc(),
                     );
                 }
                 Tab::XmrigProxy => {
@@ -142,6 +145,7 @@ impl crate::app::App {
                 }
             }
         });
+        self.follow_threads();
     }
 }
 
