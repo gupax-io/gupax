@@ -196,7 +196,7 @@ pub fn detect_pool_xmrig(s: &str, proxy_port: u16, p2pool_port: u16) -> Option<P
     {
         match m.as_str() {
             // if user change address of local p2pool, it could create issue
-            x if x.contains("127.0.0.1") => {
+            x if x.contains("127.0.0.1") || x.starts_with("localhost:") => {
                 let port = x.split_once(":").unwrap_or_default().1.parse::<u16>();
                 if let Ok(port) = port {
                     if port == proxy_port {

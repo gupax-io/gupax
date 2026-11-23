@@ -483,6 +483,7 @@ Uptime         = 0h 2m 4s
         println!("{}", json);
         let data_after_ser = r#"{
   "worker_id": "hinto",
+  "uptime": 123,
   "resources": {
     "load_average": [
       10.97,
@@ -491,6 +492,7 @@ Uptime         = 0h 2m 4s
     ]
   },
   "connection": {
+    "pool": "localhost:3333",
     "diff": 123,
     "accepted": 123,
     "rejected": 123
