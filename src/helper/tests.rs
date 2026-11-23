@@ -645,8 +645,9 @@ Uptime         = 0h 2m 4s
     use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
     use crate::helper::xvb::PubXvbApi;
     use crate::helper::{
-        ProcessSignal, check_died, ended_output, exited, not_alive, output, run_in_folder_of,
-        shell_command, signal_end, sleeping, spawn_piped, started, text_lines, within,
+        ProcessSignal, block_on, check_died, ended_output, exited, not_alive, output,
+        run_in_folder_of, shell_command, signal_end, sleeping, spawn_piped, started, text_lines,
+        within,
     };
     use crate::utils::constants::HORI_CONSOLE;
     use std::io::{BufRead, Read, Write};
@@ -1111,15 +1112,11 @@ Uptime         = 0h 2m 4s
                 }
             }
         });
-        let request = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(
-                crate::miscs::local_client()
-                    .get(format!("http://{address}"))
-                    .send(),
-            );
+        let request = block_on(
+            crate::miscs::local_client()
+                .get(format!("http://{address}"))
+                .send(),
+        );
         assert!(request.is_err());
         assert_eq!(requests.load(Ordering::Relaxed), 1);
     }

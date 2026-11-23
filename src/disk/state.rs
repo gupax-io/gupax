@@ -1044,19 +1044,24 @@ impl XmrigProxy {
     pub fn start_options(&self, mode: StartOptionsMode, p2pool_stratum_port: u16) -> String {
         Helper::build_xp_args(self, mode, p2pool_stratum_port).join(" ")
     }
+    // With custom start options, XMRig-Proxy gets only these and uses the last token in them.
+    pub fn api_token(&self) -> &str {
+        if self.simple || self.arguments.is_empty() {
+            return &self.token;
+        }
+        values(&self.arguments, &["--http-access-token"])
+            .last()
+            .unwrap_or_default()
+    }
     /// get the API port that would be used if xmrig was started with the current settings
     pub fn api_port(&self) -> u16 {
         if self.simple {
             PROXY_API_PORT_DEFAULT
         } else if !self.arguments.is_empty() {
-            let mut last = "";
-            for arg in self.arguments.split_whitespace() {
-                if last == "--http-port" {
-                    return arg.parse().unwrap_or(PROXY_API_PORT_DEFAULT);
-                }
-                last = arg;
-            }
-            PROXY_API_PORT_DEFAULT
+            values(&self.arguments, &["--http-port"])
+                .last()
+                .and_then(|port| port.parse().ok())
+                .unwrap_or(PROXY_API_PORT_DEFAULT)
         } else {
             self.api_port.parse().unwrap_or(PROXY_API_PORT_DEFAULT)
         }
@@ -1066,19 +1071,11 @@ impl XmrigProxy {
         if self.simple {
             PROXY_PORT_DEFAULT
         } else if !self.arguments.is_empty() {
-            let mut last = "";
-            for arg in self.arguments.split_whitespace() {
-                if last == "--bind" || last == "-b" {
-                    return arg
-                        .split(":")
-                        .last()
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or(PROXY_PORT_DEFAULT);
-                }
-                last = arg;
-            }
-            PROXY_PORT_DEFAULT
+            // XMRig-Proxy listens on every --bind address. The local XMRig uses the first one.
+            values(&self.arguments, &["--bind", "-b"])
+                .next()
+                .and_then(|bind| bind.split(':').next_back()?.parse().ok())
+                .unwrap_or(PROXY_PORT_DEFAULT)
         } else {
             self.port.parse().unwrap_or(PROXY_PORT_DEFAULT)
         }
@@ -1092,6 +1089,25 @@ impl XmrigProxy {
             (self.bind_port(), self.api_port())
         }
     }
+}
+
+// XMRig and XMRig-Proxy accept a long option value after `=` or as the next argument.
+pub fn option_values(arguments: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut last = "";
+    arguments.split_whitespace().map(move |arg| {
+        let option_value = match arg.split_once('=') {
+            Some(option_value) if arg.starts_with("--") => option_value,
+            _ => (last, arg),
+        };
+        last = arg;
+        option_value
+    })
+}
+
+pub fn values<'a>(arguments: &'a str, names: &'a [&str]) -> impl Iterator<Item = &'a str> {
+    option_values(arguments)
+        .filter(move |(option, _)| names.contains(option))
+        .map(|(_, value)| value)
 }
 // impl Xvb {
 //     pub const fn process_name() -> ProcessName {

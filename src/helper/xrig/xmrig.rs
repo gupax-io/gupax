@@ -1,5 +1,5 @@
 use crate::constants::*;
-use crate::disk::state::{P2pool, StartOptionsMode, XmrigProxy};
+use crate::disk::state::{P2pool, StartOptionsMode, XmrigProxy, option_values};
 use crate::helper::p2pool::ImgP2pool;
 use crate::helper::xrig::HashrateProvider;
 use crate::helper::{Helper, ProcessName, ProcessSignal, ProcessState, check_died};
@@ -13,7 +13,6 @@ use cfg_if::cfg_if;
 use enclose::{enc, enclose};
 use log::*;
 use readable::num::Unsigned;
-use reqwest::header::AUTHORIZATION;
 use reqwest_middleware::ClientWithMiddleware as Client;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -44,8 +43,6 @@ struct XmrigWatch {
     process: Arc<Mutex<Process>>,
     gui_api: Arc<Mutex<PubXmrigApi>>,
     pub_api: Arc<Mutex<PubXmrigApi>>,
-    api_ip_port: String,
-    token: String,
     process_xvb: Arc<Mutex<Process>>,
     process_xp: Arc<Mutex<Process>>,
     process_p2pool: Arc<Mutex<Process>>,
@@ -202,7 +199,11 @@ impl Helper {
             &p2pool_img.lock().unwrap(),
         );
         helper.lock().unwrap().xmrig.lock().unwrap().set_starting();
-        let api_ip_port = Self::mutate_img_xmrig(helper, state, p2pool_stratum_port);
+        Self::mutate_img_xmrig(
+            &helper.lock().unwrap().img_xmrig,
+            state,
+            p2pool_stratum_port,
+        );
         let mode = if state.simple {
             StartOptionsMode::Simple
         } else if !state.arguments.is_empty() {
@@ -223,7 +224,6 @@ impl Helper {
         let process_xp = Arc::clone(&helper.lock().unwrap().xmrig_proxy);
         let process_p2pool = Arc::clone(&helper.lock().unwrap().p2pool);
         let path = path.to_path_buf();
-        let token = state.token.clone();
         let p2pool_state = p2pool_state.clone();
         let p2pool_img = Arc::clone(&helper.lock().unwrap().img_p2pool);
         let proxy_state = proxy_state.clone();
@@ -234,8 +234,6 @@ impl Helper {
             process,
             gui_api,
             pub_api,
-            api_ip_port,
-            token,
             process_xvb,
             process_xp,
             process_p2pool,
@@ -249,76 +247,52 @@ impl Helper {
         thread::spawn(move || Self::spawn_xmrig_watchdog(watch, args, path));
     }
     pub fn mutate_img_xmrig(
-        helper: &Arc<Mutex<Self>>,
+        img: &Mutex<ImgXmrig>,
         state: &crate::disk::state::Xmrig,
         stratum_port: u16,
-    ) -> String {
-        let mut api_ip = String::with_capacity(15);
-        let mut api_port = String::with_capacity(5);
+    ) {
         if state.simple {
-            api_ip = "127.0.0.1".to_string();
-            api_port = "18088".to_string();
-
-            *helper.lock().unwrap().img_xmrig.lock().unwrap() = ImgXmrig {
+            *img.lock().unwrap() = ImgXmrig {
                 threads: state.current_threads.to_string(),
                 url: format!("127.0.0.1:{stratum_port} (Local P2Pool)"),
                 api_port: XMRIG_API_PORT_DEFAULT,
                 token: state.token.clone(),
+                ..ImgXmrig::new()
             };
         } else if !state.arguments.is_empty() {
             // This parses the input and attempts to fill out
             // the [ImgXmrig]... This is pretty bad code...
-            let mut last = "";
-            let lock = helper.lock().unwrap();
-            let mut xmrig_image = lock.img_xmrig.lock().unwrap();
-            for arg in state.arguments.split_whitespace() {
-                if let Some(token) = arg.strip_prefix("--http-access-token=") {
-                    xmrig_image.token = token.to_string();
-                }
-                match last {
-                    "--threads" => xmrig_image.threads = arg.to_string(),
+            // Without --http-port, an XMRig config file may still enable the API, so the default
+            // port is kept.
+            let mut xmrig_image = ImgXmrig::new();
+            for (option, arg) in option_values(&state.arguments) {
+                match option {
+                    "--threads" | "-t" => xmrig_image.threads = arg.to_string(),
                     "--url" => xmrig_image.url = arg.to_string(),
-                    "--http-host" => {
-                        api_ip = if arg == "localhost" {
-                            "127.0.0.1".to_string()
-                        } else {
-                            arg.to_string()
-                        }
-                    }
+                    "--http-host" => xmrig_image.api_host = super::reachable_host(arg),
                     "--http-port" => {
-                        api_port = arg.to_string();
                         xmrig_image.api_port = arg.parse().unwrap_or(XMRIG_API_PORT_DEFAULT)
                     }
+                    "--http-access-token" => xmrig_image.token = arg.to_string(),
                     _ => (),
                 }
-                last = arg;
             }
+            *img.lock().unwrap() = xmrig_image;
         } else {
             let ip = if state.ip == "localhost" || state.ip.is_empty() {
                 "127.0.0.1"
             } else {
                 &state.ip
             };
-            api_ip = if state.api_ip == "localhost" || state.api_ip.is_empty() {
-                "127.0.0.1".to_string()
-            } else {
-                state.api_ip.to_string()
-            };
-            api_port = if state.api_port.is_empty() {
-                XMRIG_API_PORT_DEFAULT.to_string()
-            } else {
-                state.api_port.to_string()
-            };
             let url = format!("{}:{}", ip, state.port); // Combine IP:Port into one string
-            *helper.lock().unwrap().img_xmrig.lock().unwrap() = ImgXmrig {
+            *img.lock().unwrap() = ImgXmrig {
                 url: url.clone(),
                 threads: state.current_threads.to_string(),
+                api_host: super::reachable_host(&state.api_ip),
                 api_port: state.api_port.parse().unwrap_or(XMRIG_API_PORT_DEFAULT),
                 token: state.token.clone(),
             };
         }
-
-        format!("{api_ip}:{api_port}")
     }
     #[cold]
     #[inline(never)]
@@ -404,8 +378,7 @@ impl Helper {
                 // custom args from user input
                 // This parses the input
                 for arg in state.arguments.split_whitespace() {
-                    let arg = if arg == "localhost" { "127.0.0.1" } else { arg };
-                    args.push(arg.to_string());
+                    args.push(super::custom_option(arg).to_string());
                 }
             }
         }
@@ -658,8 +631,6 @@ impl Helper {
             process,
             gui_api,
             pub_api,
-            mut api_ip_port,
-            ref token,
             process_xvb,
             process_xp,
             process_p2pool,
@@ -698,18 +669,15 @@ impl Helper {
         );
 
         let client = local_client();
+        let token = &xmrig_img.lock().unwrap().token.clone();
         let start = process.lock().unwrap().start;
         let api_uri_config = {
-            if !api_ip_port.ends_with('/') {
-                api_ip_port.push('/');
-            }
-            "http://".to_owned() + &api_ip_port + XMRIG_API_CONFIG_ENDPOINT
+            let img = xmrig_img.lock().unwrap();
+            super::url_api_xrig(&img.api_host, img.api_port, XMRIG_API_CONFIG_ENDPOINT)
         };
         let api_uri_summary = {
-            if !api_ip_port.ends_with('/') {
-                api_ip_port.push('/');
-            }
-            "http://".to_owned() + &api_ip_port + XMRIG_API_SUMMARY_ENDPOINT
+            let img = xmrig_img.lock().unwrap();
+            super::url_api_xrig(&img.api_host, img.api_port, XMRIG_API_SUMMARY_ENDPOINT)
         };
         info!("XMRig | Final API URI: {api_uri_config}");
 
@@ -837,6 +805,7 @@ impl Helper {
 pub struct ImgXmrig {
     pub threads: String,
     pub url: String,
+    pub api_host: String,
     pub api_port: u16,
     pub token: String,
 }
@@ -852,6 +821,7 @@ impl ImgXmrig {
         Self {
             threads: "???".to_string(),
             url: "???".to_string(),
+            api_host: "127.0.0.1".to_string(),
             api_port: XMRIG_API_PORT_DEFAULT,
             token: String::new(),
         }
@@ -1020,9 +990,7 @@ impl PrivXmrigApi {
         api_uri: &str,
         token: &str,
     ) -> std::result::Result<Self, anyhow::Error> {
-        let request = client
-            .get(api_uri)
-            .header(AUTHORIZATION, ["Bearer ", token].concat());
+        let request = super::with_token(client.get(api_uri), token);
         Ok(request
             .timeout(std::time::Duration::from_millis(5000))
             .send()
@@ -1068,7 +1036,7 @@ struct Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::{not_alive, shell_command, within};
+    use crate::helper::{block_on, not_alive, shell_command, within};
     use crate::utils::macros::arc_mut;
     use std::io::Read;
     use std::process::{Command, Stdio};
@@ -1107,8 +1075,6 @@ mod tests {
             process: Arc::clone(process),
             gui_api: Arc::clone(&gui_api),
             pub_api: arc_mut!(PubXmrigApi::new()),
-            api_ip_port: String::new(),
-            token: String::new(),
             process_xvb: not_alive(ProcessName::Xvb),
             process_xp: not_alive(ProcessName::XmrigProxy),
             process_p2pool: not_alive(ProcessName::P2pool),
@@ -1119,13 +1085,7 @@ mod tests {
             proxy_img: arc_mut!(ImgProxy::new()),
             xmrig_img: arc_mut!(ImgXmrig::new()),
         };
-        within(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(Helper::watch_xmrig(child, stdin, stdout, watch))
-        });
+        within(move || block_on(Helper::watch_xmrig(child, stdin, stdout, watch)));
         gui_api.lock().unwrap().output.clone()
     }
 
@@ -1492,5 +1452,125 @@ mod tests {
         // As XMRig with --background: its fork keeps the output open and writes nothing.
         let error = prompt_answered("sleep 2 & exit 0", false).unwrap_err();
         assert!(error.to_string().starts_with("pkexec exited"), "{error}");
+    }
+
+    fn custom_start_options(arguments: &str) -> crate::disk::state::Xmrig {
+        crate::disk::state::Xmrig {
+            simple: false,
+            arguments: arguments.to_string(),
+            token: "in the field".to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn api_address(img: &Mutex<ImgXmrig>) -> String {
+        let img = img.lock().unwrap();
+        format!("{}:{}", img.api_host, img.api_port)
+    }
+
+    #[test]
+    fn both_option_spellings_set_the_xmrig_api_address() {
+        let img = Mutex::new(ImgXmrig::new());
+        let options = custom_start_options(
+            "--http-host=192.168.1.5 --http-port 18089 --http-access-token=old --http-access-token mine",
+        );
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(api_address(&img), "192.168.1.5:18089");
+        assert_eq!(img.lock().unwrap().token, "mine");
+    }
+
+    #[test]
+    fn custom_options_without_host_or_token_use_localhost_and_no_token() {
+        let img = Mutex::new(ImgXmrig {
+            token: "of the last start".to_string(),
+            ..ImgXmrig::new()
+        });
+        let options = custom_start_options("--http-port=18089");
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(api_address(&img), "127.0.0.1:18089");
+        assert_eq!(img.lock().unwrap().token, "");
+    }
+
+    #[test]
+    fn custom_options_without_api_options_use_the_default_api_address() {
+        let img = Mutex::new(ImgXmrig::new());
+        let options = custom_start_options("-c config.json");
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(api_address(&img), "127.0.0.1:18088");
+    }
+
+    #[test]
+    fn an_advanced_xmrig_api_is_asked_on_the_address_set_in_its_tab() {
+        let img = Mutex::new(ImgXmrig::new());
+        let advanced = crate::disk::state::Xmrig {
+            simple: false,
+            api_ip: "192.168.1.5".to_string(),
+            api_port: "18089".to_string(),
+            ..Default::default()
+        };
+        Helper::mutate_img_xmrig(&img, &advanced, 3333);
+        assert_eq!(api_address(&img), "192.168.1.5:18089");
+    }
+
+    #[test]
+    fn a_simple_xmrig_api_is_asked_with_the_token_of_its_tab() {
+        let img = Mutex::new(ImgXmrig::new());
+        let simple = crate::disk::state::Xmrig {
+            token: "in the field".to_string(),
+            ..Default::default()
+        };
+        Helper::mutate_img_xmrig(&img, &simple, 3333);
+        assert_eq!(img.lock().unwrap().token, "in the field");
+    }
+
+    #[test]
+    fn custom_options_threads_are_shown_in_the_status_tab() {
+        let img = Mutex::new(ImgXmrig {
+            threads: "2".to_string(),
+            ..ImgXmrig::new()
+        });
+        let options = custom_start_options("-o pool.example.com:3333 -t 6");
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(img.lock().unwrap().threads, "6");
+    }
+
+    #[test]
+    fn custom_options_without_threads_show_an_unknown_count() {
+        let img = Mutex::new(ImgXmrig {
+            threads: "2".to_string(),
+            ..ImgXmrig::new()
+        });
+        Helper::mutate_img_xmrig(
+            &img,
+            &custom_start_options("-o pool.example.com:3333"),
+            3333,
+        );
+        assert_eq!(img.lock().unwrap().threads, ImgXmrig::new().threads);
+    }
+
+    #[test]
+    fn localhost_is_given_to_xmrig_as_an_address() {
+        let options = custom_start_options("--http-host=localhost --http-port 18088");
+        let args = Helper::build_xmrig_args(&options, StartOptionsMode::Custom, 3333);
+        assert!(
+            args.contains(&"--http-host=127.0.0.1".to_string()),
+            "{args:?}"
+        );
+    }
+
+    #[test]
+    fn no_token_is_sent_to_an_xmrig_api_without_token() {
+        let mut api = mockito::Server::new();
+        let asked = api
+            .mock("GET", "/1/summary")
+            .match_header("authorization", mockito::Matcher::Missing)
+            .create();
+        let summary = format!("{}/1/summary", api.url());
+        let _ = block_on(PrivXmrigApi::request_xmrig_api(
+            &local_client(),
+            &summary,
+            "",
+        ));
+        asked.assert();
     }
 }
