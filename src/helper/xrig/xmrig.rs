@@ -1303,6 +1303,15 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_pool_change_reaches_xmrig_and_keeps_its_threads() {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        let received = xmrig_receives(&mut api, xmrig_config("127.0.0.1:3355"));
+        block_on(hashrate_provider(&api).update_config(&Pool::XmrigProxy(3355))).unwrap();
+        received.assert();
+    }
+
     // The pool recorded for the XMRig watchdog after a pool change.
     fn sent_to(xmrig: &HashrateProvider) -> Option<Pool> {
         match xmrig {
