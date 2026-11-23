@@ -119,12 +119,12 @@ impl HashrateProvider {
     fn url_api_config(&self) -> String {
         match self {
             Self::Xmrig(_, img, _) => {
-                let port = img.lock().unwrap().api_port;
-                url_api_xrig_config(port)
+                let img = img.lock().unwrap();
+                url_api_xrig(&img.api_host, img.api_port, XMRIG_API_CONFIG_ENDPOINT)
             }
             Self::Proxy(_, img, _) => {
-                let port = img.lock().unwrap().api_port;
-                url_api_xrig_config(port)
+                let img = img.lock().unwrap();
+                url_api_xrig(&img.api_host, img.api_port, XMRIG_API_CONFIG_ENDPOINT)
             }
         }
     }
@@ -210,6 +210,9 @@ pub fn reachable_host(api_ip: &str) -> String {
     match api_ip {
         // XMRig and XMRig-Proxy bind their API to 127.0.0.1 by default.
         "" | "localhost" => "127.0.0.1".to_string(),
+        // When bound to "::", they also accept IPv4 connections.
+        "0.0.0.0" | "::" => "127.0.0.1".to_string(),
+        ip if ip.contains(':') => format!("[{ip}]"),
         ip => ip.to_string(),
     }
 }
@@ -232,10 +235,6 @@ fn custom_option(arg: &str) -> &str {
     }
 }
 
-/// The url is the same for Xmrig and Proxy, apart from the port
-fn url_api_xrig_config(api_port: u16) -> String {
-    format!("http://127.0.0.1:{api_port}/{XMRIG_API_CONFIG_ENDPOINT}")
-}
 #[derive(Error, Debug)]
 pub enum WorkerError {
     #[error(transparent)]

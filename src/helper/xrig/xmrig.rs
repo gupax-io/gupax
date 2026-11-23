@@ -2128,4 +2128,41 @@ mod tests {
         ));
         asked.assert();
     }
+
+    #[test]
+    fn an_xmrig_api_bound_to_every_address_is_asked_on_127_0_0_1() {
+        let img = Mutex::new(ImgXmrig::new());
+        let advanced = crate::disk::state::Xmrig {
+            simple: false,
+            api_ip: "0.0.0.0".to_string(),
+            api_port: "18089".to_string(),
+            ..Default::default()
+        };
+        Helper::mutate_img_xmrig(&img, &advanced, 3333);
+        assert_eq!(api_address(&img), "127.0.0.1:18089");
+        let options = custom_start_options("--http-host=:: --http-port 18089");
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(api_address(&img), "127.0.0.1:18089");
+    }
+
+    #[test]
+    fn an_xmrig_api_on_an_ipv6_address_is_asked_on_that_address() {
+        let img = Mutex::new(ImgXmrig::new());
+        let options = custom_start_options("--http-host=fd00::5 --http-port 18089");
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(api_address(&img), "[fd00::5]:18089");
+    }
+
+    #[test]
+    fn pool_changes_use_the_api_host_of_the_xmrig_options() {
+        let img = Arc::new(Mutex::new(ImgXmrig::new()));
+        let options = custom_start_options("--http-host=192.168.1.5 --http-port 18089");
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            img,
+            local_client(),
+        );
+        assert_eq!(xmrig.url_api_config(), "http://192.168.1.5:18089/1/config");
+    }
 }
