@@ -777,6 +777,8 @@ impl Helper {
             let xp_alive = process_xp.lock().unwrap().is_alive().to_owned();
             let xmrig_pool = pub_api.lock().unwrap().pool.to_owned();
             let sent_to = xmrig_img.lock().unwrap().sent_to.clone();
+            let since_sent = xmrig_img.lock().unwrap().sent_at.elapsed();
+            let xmrig_pool = Self::reached_pool(xmrig_pool, sent_to.as_ref(), since_sent);
             let connection_overdue = pub_api.lock().unwrap().connection_overdue;
             let sent_to = Self::given_pool(sent_to, start_pool.as_ref(), connection_overdue);
             let p2pool_port = p2pool_state.current_port(p2pool_alive, &p2pool_img.lock().unwrap());
@@ -872,6 +874,18 @@ impl Helper {
         };
         host.starts_with("donate.") && host.ends_with(".xmrig.com")
     }
+
+    // XMRig prints nothing while the pool it is sent to does not answer: it keeps showing the pool
+    // it left. An XvB pool gets 10 s to give its first job.
+    fn reached_pool(
+        shown: Option<Pool>,
+        sent_to: Option<&Pool>,
+        since_sent: Duration,
+    ) -> Option<Pool> {
+        let to_xvb = matches!(sent_to, Some(Pool::XvBEurope(_) | Pool::XvBNorthAmerica(_)));
+        let overdue = to_xvb && since_sent >= Duration::from_secs(10);
+        shown.filter(|pool| !overdue || Some(pool) == sent_to || Self::dev_donation(pool))
+    }
 }
 
 //---------------------------------------------------------------------------------------------------- [ImgXmrig]
@@ -883,6 +897,7 @@ pub struct ImgXmrig {
     pub api_port: u16,
     pub token: String,
     pub sent_to: Option<Pool>, // The pool set by a Simple start or by the last config change
+    pub sent_at: Instant,
 }
 
 impl Default for ImgXmrig {
@@ -900,6 +915,7 @@ impl ImgXmrig {
             api_port: XMRIG_API_PORT_DEFAULT,
             token: String::new(),
             sent_to: None,
+            sent_at: Instant::now(),
         }
     }
 }
@@ -1305,6 +1321,25 @@ mod tests {
         assert!(matches!(sent_to(&xmrig), Some(Pool::XmrigProxy(3355))));
     }
 
+    // When the pool change was recorded for the XMRig watchdog.
+    fn sent_at(xmrig: &HashrateProvider) -> Option<Instant> {
+        match xmrig {
+            HashrateProvider::Xmrig(_, img, _) => Some(img.lock().unwrap().sent_at),
+            HashrateProvider::Proxy(..) => None,
+        }
+    }
+
+    #[test]
+    fn a_pool_change_restarts_the_time_its_pool_gets_to_answer() {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        api.mock("PUT", "/1/config").create();
+        let xmrig = hashrate_provider(&api);
+        let before = Instant::now();
+        block_on(xmrig.update_config(&Pool::XvBEurope(String::new()))).unwrap();
+        assert!(sent_at(&xmrig) >= Some(before));
+    }
+
     // One watchdog pass of the XMRig of `xmrig_img`, which answers `summary` and printed `output`,
     // beside a P2Pool on port 3333 in the `p2pool` state. Returns whether XMRig is sent to that
     // P2Pool.
@@ -1375,6 +1410,19 @@ mod tests {
         };
         let moved = moved_to_p2pool(img, ProcessState::Alive, xmrig_summary(60, ""), "");
         assert!(moved);
+    }
+
+    #[test]
+    fn xmrig_sent_to_an_xvb_pool_that_never_answers_is_moved_to_p2pool() {
+        let img = ImgXmrig {
+            sent_to: Some(Pool::XvBEurope(String::new())),
+            sent_at: Instant::now() - Duration::from_secs(10),
+            ..ImgXmrig::new()
+        };
+        // XMRig still shows the P2Pool it left.
+        let on_p2pool = xmrig_summary(60, "127.0.0.1:3333");
+        let output = "net      new job from 127.0.0.1:3333 diff 402K algo rx/0 height 2241142\n";
+        assert!(moved_to_p2pool(img, ProcessState::Alive, on_p2pool, output));
     }
 
     #[test]
@@ -1922,6 +1970,43 @@ mod tests {
         let own = Some(Pool::Custom("pool.example.com".to_string(), 3333));
         Helper::lost_local_pool(&mut mined, own, None, true, P2POOL_PORT);
         assert!(Helper::lost_local_pool(&mut mined, None, None, false, P2POOL_PORT).is_none());
+    }
+
+    // Whether XMRig goes back to P2Pool, `since_sent` seconds after it was sent to an XvB pool,
+    // while its output shows `shown`.
+    fn back_from_xvb(shown: Pool, since_sent: u64) -> bool {
+        let xvb = Some(Pool::XvBEurope(String::new()));
+        let since_sent = Duration::from_secs(since_sent);
+        let shown = Helper::reached_pool(Some(shown), xvb.as_ref(), since_sent);
+        Helper::lost_local_pool(&mut None, shown, xvb, false, P2POOL_PORT).is_some()
+    }
+
+    #[test]
+    fn xmrig_returns_to_p2pool_when_its_xvb_pool_never_answers() {
+        assert!(back_from_xvb(Pool::P2pool(P2POOL_PORT), 10));
+    }
+
+    #[test]
+    fn an_xvb_pool_gets_a_few_seconds_to_answer() {
+        assert!(!back_from_xvb(Pool::P2pool(P2POOL_PORT), 3));
+    }
+
+    #[test]
+    fn xmrig_stays_on_an_xvb_pool_that_gives_jobs() {
+        assert!(!back_from_xvb(Pool::XvBEurope(String::new()), 60));
+    }
+
+    #[test]
+    fn the_dev_donation_does_not_take_xmrig_from_its_xvb_pool() {
+        let donation = Pool::Custom("donate.ssl.xmrig.com".to_string(), 443);
+        assert!(!back_from_xvb(donation, 60));
+    }
+
+    #[test]
+    fn only_an_xvb_pool_has_a_time_limit_to_answer() {
+        let on_proxy = Some(Pool::XmrigProxy(PROXY_PORT));
+        let reached = Helper::reached_pool(on_proxy, None, Duration::from_secs(60));
+        assert!(reached.is_some());
     }
 
     fn custom_start_options(arguments: &str) -> crate::disk::state::Xmrig {
