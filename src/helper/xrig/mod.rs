@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use crate::XMRIG_API_CONFIG_ENDPOINT;
 use crate::helper::Pool;
@@ -193,6 +194,7 @@ impl HashrateProvider {
             .send()
             .await?;
         if let Self::Xmrig(_, img, _) = self {
+            img.lock().unwrap().sent_at = Instant::now();
             img.lock().unwrap().sent_to = Some(target_pool.clone());
         }
         info!("{self} | Successfully updated the {self} config");
