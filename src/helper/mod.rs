@@ -855,13 +855,7 @@ fn check_died<A: ApiOutput>(
         "{} Watchdog | Process secretly died on us! Getting exit status...",
         process.name
     );
-    show_exit(
-        &mut process,
-        start,
-        Ok(status.success()),
-        gui_api.lock().unwrap().output(),
-        pub_api.lock().unwrap().output(),
-    );
+    show_exit(&mut process, start, Ok(status.success()), gui_api, pub_api);
     debug!(
         "{} Watchdog | Secret dead process reap OK, breaking",
         process.name
@@ -930,12 +924,12 @@ fn ended_output() -> OutputEnd {
 }
 
 // Ends the console of a run. `exit` tells whether the process ended as expected.
-fn show_exit(
+fn show_exit<A: ApiOutput>(
     process: &mut Process,
     start: &Instant,
     exit: std::io::Result<bool>,
-    gui_api_output_raw: &mut String,
-    pub_api_output: &mut String,
+    gui_api: &Mutex<A>,
+    pub_api: &Mutex<A>,
 ) {
     let exit_status = match exit {
         Ok(true) => {
@@ -957,7 +951,10 @@ fn show_exit(
         process.name, uptime, exit_status
     );
     // The Helper loop moves the last lines to the GUI only while the process is alive.
-    gui_api_output_raw.push_str(&std::mem::take(pub_api_output));
+    let last_lines = std::mem::take(pub_api.lock().unwrap().output());
+    let mut gui_api = gui_api.lock().unwrap();
+    let gui_api_output_raw = gui_api.output();
+    gui_api_output_raw.push_str(&last_lines);
     gui_api_output_raw.push_str(&std::mem::take(&mut *process.output_pub.lock().unwrap()));
     show_stopped(
         gui_api_output_raw,
@@ -1132,13 +1129,7 @@ fn signal_end<A: ApiOutput>(
             )
         };
         // This is written directly into the GUI API, because sometimes the 900ms event loop can't catch it.
-        show_exit(
-            &mut process,
-            start,
-            exit,
-            gui_api.lock().unwrap().output(),
-            pub_api.lock().unwrap().output(),
-        );
+        show_exit(&mut process, start, exit, gui_api, pub_api);
         debug!(
             "{} Watchdog | {} SIGNAL done, breaking",
             process.name,
