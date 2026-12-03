@@ -101,7 +101,7 @@ pub fn init_logger(now: Instant, logfile: bool) {
 
 /// Decoded once and shared: `init_options` runs again for every window
 /// re-created from the tray, and the pixels never change.
-pub(crate) static ICON: Lazy<Arc<egui::viewport::IconData>> = Lazy::new(|| {
+static ICON: Lazy<Arc<egui::viewport::IconData>> = Lazy::new(|| {
     let (rgba, width, height) = crate::miscs::icon_rgba(BYTES_ICON);
     Arc::new(egui::viewport::IconData {
         rgba,

@@ -74,13 +74,10 @@ fn install_handlers(sender: TraySender) {
 impl TrayBackend {
     pub fn new(sender: TraySender) -> anyhow::Result<Self> {
         #[cfg(target_os = "windows")]
-        let (rgba, width, height) = {
-            let icon = &crate::inits::ICON;
-            (icon.rgba.clone(), icon.width, icon.height)
-        };
+        let bytes = crate::utils::constants::BYTES_TRAY_ICON;
         #[cfg(target_os = "macos")]
-        let (rgba, width, height) =
-            crate::miscs::icon_rgba(crate::utils::constants::BYTES_TRAY_ICON_TEMPLATE);
+        let bytes = crate::utils::constants::BYTES_TRAY_ICON_TEMPLATE;
+        let (rgba, width, height) = crate::miscs::icon_rgba(bytes);
         let icon = Icon::from_rgba(rgba, width, height)?;
 
         let show_hide = MenuItem::with_id(SHOW_HIDE_ID, "Hide Gupax", true, None);

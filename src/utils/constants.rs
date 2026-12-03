@@ -47,6 +47,8 @@ pub const APP_DEFAULT_SCALE: f32 = 1.0;
 pub const BYTES_ICON: &[u8] = include_bytes!("../../assets/images/icons/icon@2x.png");
 #[cfg(not(target_os = "macos"))]
 pub const BYTES_ICON: &[u8] = include_bytes!("../../assets/images/icons/icon.png");
+#[cfg(not(target_os = "macos"))]
+pub const BYTES_TRAY_ICON: &[u8] = include_bytes!("../../assets/images/icons/tray.png");
 #[cfg(target_os = "macos")]
 pub const BYTES_TRAY_ICON_TEMPLATE: &[u8] =
     include_bytes!("../../assets/images/icons/tray-template.png");
@@ -54,7 +56,6 @@ pub const BYTES_XVB: &[u8] = include_bytes!("../../assets/images/logos/xvb.png")
 pub const BYTES_XMRIG: &[u8] = include_bytes!("../../assets/images/logos/xmrig.png");
 pub const BYTES_MONERO: &[u8] = include_bytes!("../../assets/images/logos/monero.png");
 pub const BYTES_P2POOL: &[u8] = include_bytes!("../../assets/images/logos/p2pool.png");
-pub const BYTES_BANNER: &[u8] = include_bytes!("../../assets/images/banner.png");
 pub const HORIZONTAL: &str = "--------------------------------------------";
 pub const HORI_CONSOLE: &str = "---------------------------------------------------------------------------------------------------------------------------";
 

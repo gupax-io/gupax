@@ -2,7 +2,7 @@ use egui::{Image, Label, ScrollArea, TextStyle, Ui, Vec2};
 use log::debug;
 
 use crate::{
-    BYTES_BANNER, COMMIT, GUPAX_VERSION, KEYBOARD_SHORTCUTS, OS_NAME, SPACE,
+    BYTES_ICON, COMMIT, GUPAX_VERSION, KEYBOARD_SHORTCUTS, OS_NAME, SPACE,
     app::keys::KeyPressed,
     components::update::Update,
     errors::{ErrorButtons, ErrorFerris},
@@ -112,12 +112,8 @@ path_log: {:#?}\n
             let space = SPACE * 2.0;
             ui.style_mut().override_text_style = Some(TextStyle::Heading);
             // ui.set_max_height(max_height);
-            // Display [Gupax] banner
             // let link_width = width / 14.0;
-            ui.add_sized(
-                Vec2::new(ui.text_style_height(&TextStyle::Heading) * 20.0, 226.0),
-                Image::from_bytes("bytes://banner.png", BYTES_BANNER),
-            );
+            title(ui);
             ui.label("is a GUI for mining");
             ui.add_space(space);
             ui.hyperlink_to("[Monero]", "https://www.getmonero.org");
@@ -148,5 +144,39 @@ path_log: {:#?}\n
             ));
         });
         });
+    }
+}
+
+fn title(ui: &mut Ui) {
+    ui.add_sized(
+        Vec2::new(ui.text_style_height(&TextStyle::Heading) * 20.0, 226.0),
+        Image::from_bytes("bytes://icon.png", BYTES_ICON),
+    );
+    ui.label("Gupax");
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::accesskit::Role;
+    use egui::{Context, RawInput};
+
+    #[test]
+    fn the_name_follows_the_logo() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(RawInput::default(), super::title);
+        let update = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        let bounds = |found: &dyn Fn(&egui::accesskit::Node) -> bool| {
+            update
+                .nodes
+                .iter()
+                .find(|(_, node)| found(node))
+                .and_then(|(_, node)| node.bounds())
+        };
+        let logo = bounds(&|node| node.role() == Role::Image).unwrap();
+        let name = bounds(&|node| node.role() == Role::Label && node.value() == Some("Gupax"))
+            .expect("the name is shown");
+        assert!(logo.y1 <= name.y0);
     }
 }

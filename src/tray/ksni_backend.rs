@@ -35,12 +35,12 @@ use super::{TrayCmd, TraySender};
 fn icon_argb() -> &'static (Vec<u8>, u32, u32) {
     static ICON: OnceLock<(Vec<u8>, u32, u32)> = OnceLock::new();
     ICON.get_or_init(|| {
-        let icon = &crate::inits::ICON;
-        let mut data = icon.rgba.clone();
+        let (mut data, width, height) =
+            crate::miscs::icon_rgba(crate::utils::constants::BYTES_TRAY_ICON);
         for pixel in data.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1);
         }
-        (data, icon.width, icon.height)
+        (data, width, height)
     })
 }
 
@@ -177,12 +177,12 @@ impl ksni::Tray for GupaxTray {
 #[cfg(test)]
 mod test {
     use super::icon_argb;
-    use crate::utils::constants::BYTES_ICON;
+    use crate::utils::constants::BYTES_TRAY_ICON;
 
     #[test]
     fn pixmap_is_argb_in_network_byte_order() {
         let (argb, width, height) = icon_argb();
-        let (rgba, source_width, source_height) = crate::miscs::icon_rgba(BYTES_ICON);
+        let (rgba, source_width, source_height) = crate::miscs::icon_rgba(BYTES_TRAY_ICON);
         assert_eq!((*width, *height), (source_width, source_height));
         assert_eq!(argb.len(), rgba.len());
         for (argb, rgba) in argb.as_chunks::<4>().0.iter().zip(rgba.as_chunks::<4>().0) {

@@ -1,4 +1,6 @@
-![Gupax logo](assets/images/banner.png)
+![Gupax logo](assets/images/banner.svg)
+
+# Gupax
 
 
 ## Development Status
