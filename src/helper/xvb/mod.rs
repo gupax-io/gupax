@@ -326,6 +326,19 @@ impl Helper {
                     &handle_pool_check,
                 ) {
                     info!("XvB Watchdog | Signal has stopped the loop");
+                    end_loop(
+                        process,
+                        &[&handle_request, &handle_algo, &handle_pool_check],
+                        &[
+                            (process_xmrig, &xmrig.provider),
+                            (process_xp, &xmrig_proxy.provider),
+                        ],
+                        current_p2pool(state_p2pool, process_p2pool, p2pool_img),
+                        gui_api,
+                        LEAVE_RETRY,
+                        LEAVE_LIMIT,
+                    )
+                    .await;
                     break;
                 }
                 // let handle_algo_c = handle_algo.lock().unwrap();
@@ -638,6 +651,96 @@ async fn retry_pool<F: Future<Output = ()>>(
         }
     }
 }
+// A cancelled task ends at its next wait: it can change the pool of a miner until then.
+async fn cancel(tasks: &[&Mutex<Option<JoinHandle<()>>>]) {
+    for slot in tasks {
+        let Some(mut task) = slot.lock().unwrap().take() else {
+            continue;
+        };
+        if !task.is_finished() {
+            task.abort();
+            let _ = (&mut task).await;
+        }
+        // The loop reads whether the task ran.
+        slot.lock().unwrap().get_or_insert(task);
+    }
+}
+// A miner that the run sent to the XvB pool stays on it once the run is cancelled. [tasks] write
+// the state of XvB and change the pool of a miner: they end first.
+async fn leave_xvb_pool(
+    tasks: &[&Mutex<Option<JoinHandle<()>>>],
+    miners: &[(&Mutex<Process>, &HashrateProvider)],
+    p2pool: Pool,
+    gui_api: &Mutex<PubXvbApi>,
+) {
+    cancel(tasks).await;
+    for (miner, provider) in miners {
+        if !runs(miner) || !provider.may_be_on_xvb() {
+            continue;
+        }
+        if let Err(err) = provider.update_config(&p2pool).await {
+            let miner = match provider {
+                HashrateProvider::Xmrig(..) => "XMRig",
+                HashrateProvider::Proxy(..) => "XMRig-Proxy",
+            };
+            output_console(
+                &mut gui_api.lock().unwrap().output,
+                &format!("Failure to update {miner} config with HTTP API.\nError: {err}"),
+                ProcessName::Xvb,
+            );
+        }
+    }
+}
+// The time before another try for a miner that did not take the change.
+const LEAVE_RETRY: Duration = Duration::from_secs(10);
+// The time within which a stopped XvB starts its tries to send its miners back to P2Pool.
+const LEAVE_LIMIT: Duration = Duration::from_secs(30);
+// A new XvB can start from the state that ends the loop, then send the miners to the XvB pool.
+async fn end_loop(
+    xvb: &Mutex<Process>,
+    tasks: &[&Mutex<Option<JoinHandle<()>>>],
+    miners: &[(&Mutex<Process>, &HashrateProvider)],
+    p2pool: impl Fn() -> Pool,
+    gui_api: &Mutex<PubXvbApi>,
+    pause: Duration,
+    limit: Duration,
+) {
+    let deadline = Instant::now() + limit;
+    leave_xvb_pool(tasks, miners, p2pool(), gui_api).await;
+    let left = || {
+        miners
+            .iter()
+            .all(|(miner, provider)| !runs(miner) || !provider.may_be_on_xvb())
+    };
+    while !left() && Instant::now() + pause < deadline {
+        sleep(pause).await;
+        leave_xvb_pool(&[], miners, p2pool(), gui_api).await;
+    }
+    let mut xvb = xvb.lock().unwrap();
+    if xvb.signal == ProcessSignal::Restart {
+        xvb.state = ProcessState::Waiting;
+    } else {
+        // The helper loop merges the API of XvB only while XvB is alive.
+        output_console(
+            &mut gui_api.lock().unwrap().output,
+            "\n\n\nXvB stopped\n\n\n",
+            ProcessName::Xvb,
+        );
+        xvb.signal = ProcessSignal::None;
+        xvb.state = ProcessState::Dead;
+    }
+}
+// The pool of P2Pool, read at each call: P2Pool can listen on another port after a restart.
+fn current_p2pool(
+    state: &crate::disk::state::P2pool,
+    process: &Arc<Mutex<Process>>,
+    img: &Arc<Mutex<ImgP2pool>>,
+) -> impl Fn() -> Pool + Send + 'static {
+    enc!((state, process, img) move || {
+        let alive = process.lock().unwrap().is_alive();
+        Pool::P2pool(state.current_port(alive, &img.lock().unwrap()))
+    })
+}
 // A check of the XvB pool writes the state of XvB when it ends: the one in [slot] is cancelled.
 fn replace_check(slot: &Mutex<Option<JoinHandle<()>>>, check: JoinHandle<()>) {
     if let Some(previous) = slot.lock().unwrap().replace(check) {
@@ -723,6 +826,11 @@ async fn check_state_outcauses_xvb(
     // will check if the state can stay as it is.
     // p2pool and xmrig are alive if ready and running (syncing is not alive).
     let state = process.lock().unwrap().state;
+    // The end of the loop sends the miner back to P2Pool once it took a stop or a restart.
+    let stopping = matches!(
+        process.lock().unwrap().signal,
+        ProcessSignal::Stop | ProcessSignal::Restart
+    );
     let miner = if xp_start_alive {
         process_xp
     } else {
@@ -756,6 +864,7 @@ async fn check_state_outcauses_xvb(
                 process_p2pool.lock().unwrap().is_alive(),
                 &p2pool_img.lock().unwrap(),
             ))) && runs(miner)
+                && !stopping
             {
                 spawn(
                     enc!((client,  gui_api, xmrig_img, proxy_img, process_p2pool, p2pool_img, state_p2pool, hashrate_provider) async move {
@@ -879,7 +988,6 @@ fn signal_interrupt(
 ) -> bool {
     // Check SIGNAL
     // check if STOP or RESTART Signal is given.
-    // if STOP, will put Signal to None, if Restart to Wait
     // in either case, will break from loop.
     let signal = process.lock().unwrap().signal.clone();
     match signal {
@@ -891,16 +999,7 @@ fn signal_interrupt(
                 "Xvb Watchdog | Stopped ... Uptime was: [{}]",
                 Uptime::from(uptime)
             );
-            // insert the signal into output of XvB
-            // This is written directly into the GUI API, because sometimes the 900ms event loop can't catch it.
-            output_console(
-                &mut gui_api.lock().unwrap().output,
-                "\n\n\nXvB stopped\n\n\n",
-                ProcessName::Xvb,
-            );
             debug!("XvB Watchdog | Stop SIGNAL done, breaking");
-            process.lock().unwrap().signal = ProcessSignal::None;
-            process.lock().unwrap().state = ProcessState::Dead;
             // reset stats
             reset_data_xvb(pub_api, gui_api);
             return true;
@@ -911,7 +1010,6 @@ fn signal_interrupt(
             info!("XvB Watchdog | Stopped ... Uptime was: [{uptime}]");
             // no output to console because service will be started with fresh output.
             debug!("XvB Watchdog | Restart SIGNAL done, breaking");
-            process.lock().unwrap().state = ProcessState::Waiting;
             reset_data_xvb(pub_api, gui_api);
             return true;
         }
@@ -1386,6 +1484,17 @@ mod tests {
         assert!(unsent(&change, &proxy).await);
     }
 
+    #[tokio::test]
+    async fn a_stop_of_xvb_leaves_the_fallback_to_p2pool_to_the_end_of_its_loop() {
+        let run = Some(tokio::spawn(std::future::pending()));
+        let xvb = Mutex::new(xvb_in(ProcessState::Alive));
+        Process::raise(&xvb, ProcessSignal::Stop);
+        let xvb = xvb.into_inner().unwrap();
+        let (_api, change, proxy) =
+            check_with_xmrig_proxy_sent_to_xvb(xvb, ProcessState::Alive, run).await;
+        assert!(unsent(&change, &proxy).await);
+    }
+
     #[test]
     fn xvb_follows_the_console_of_its_miner_while_its_requests_to_the_xvb_api_fail() {
         let xvb = xvb(ProcessState::Failed);
@@ -1658,6 +1767,303 @@ mod tests {
         replace_check(&slot, tokio::spawn(async {}));
         let ended = tokio::time::timeout(Duration::from_secs(1), ended).await;
         assert!(ended.expect("the previous check still runs").is_err());
+    }
+
+    // A stop of XvB that takes its hashrate from XMRig-Proxy. Tells whether XMRig-Proxy is sent
+    // to P2Pool.
+    async fn stop_with_xmrig_proxy(state: ProcessState, sent_to: Option<Pool>) -> bool {
+        let sent = ImgProxy {
+            sent_to,
+            ..ImgProxy::new()
+        };
+        stop_with_record(state, sent).await
+    }
+
+    // [stop_with_xmrig_proxy], with `sent` holding what XMRig-Proxy was sent.
+    async fn stop_with_record(state: ProcessState, sent: ImgProxy) -> bool {
+        let (api, change) = miner_api("127.0.0.1:3333").await;
+        let img = ImgProxy {
+            api_port: api.socket_address().port(),
+            ..sent
+        };
+        let provider = HashrateProvider::Proxy(
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            Arc::new(Mutex::new(img)),
+            crate::miscs::local_client(),
+        );
+        let running = Arc::new(());
+        let task = || {
+            let running = running.clone();
+            Mutex::new(Some(tokio::spawn(async move {
+                std::future::pending::<()>().await;
+                drop(running);
+            })))
+        };
+        let (run, check) = (task(), task());
+        leave_xvb_pool(
+            &[&run, &check],
+            &[(&Mutex::new(xmrig_proxy(state)), &provider)],
+            Pool::P2pool(3333),
+            &Mutex::new(PubXvbApi::new()),
+        )
+        .await;
+        assert_eq!(Arc::strong_count(&running), 1, "a task still runs");
+        change.matched_async().await
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_task_stays_known_as_ended() {
+        let task = Mutex::new(Some(tokio::spawn(std::future::pending())));
+        for _ in 0..2 {
+            cancel(&[&task]).await;
+            let ended = task.lock().unwrap().as_ref().map(JoinHandle::is_finished);
+            assert_eq!(ended, Some(true));
+        }
+    }
+
+    // A run that is past its last wait when it is cancelled: it still makes `change`.
+    async fn run_past_its_last_wait(change: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
+        let (started, running) = tokio::sync::oneshot::channel();
+        let run = tokio::spawn(async move {
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            change();
+        });
+        running.await.unwrap();
+        run
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_miner_sent_to_the_xvb_pool_by_a_run_that_a_stop_cancels_is_sent_back_to_p2pool() {
+        let (api, change) = miner_api("127.0.0.1:3333").await;
+        let img = Arc::new(Mutex::new(ImgProxy {
+            api_port: api.socket_address().port(),
+            ..ImgProxy::new()
+        }));
+        let provider = HashrateProvider::Proxy(
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            img.clone(),
+            crate::miscs::local_client(),
+        );
+        let run = run_past_its_last_wait(move || {
+            img.lock().unwrap().sent_to = Some(Pool::XvBEurope(String::new()));
+        })
+        .await;
+        leave_xvb_pool(
+            &[&Mutex::new(Some(run))],
+            &[(&Mutex::new(xmrig_proxy(ProcessState::Alive)), &provider)],
+            Pool::P2pool(3333),
+            &Mutex::new(PubXvbApi::new()),
+        )
+        .await;
+        assert!(change.matched_async().await);
+    }
+
+    #[tokio::test]
+    async fn a_miner_that_lost_the_xvb_pool_is_sent_back_to_p2pool_when_xvb_stops() {
+        let xvb_pool = Some(Pool::XvBEurope(String::new()));
+        assert!(stop_with_xmrig_proxy(ProcessState::NotMining, xvb_pool).await);
+    }
+
+    #[tokio::test]
+    async fn a_miner_on_the_xvb_pool_is_sent_back_to_p2pool_when_xvb_stops() {
+        let xvb_pool = Some(Pool::XvBEurope(String::new()));
+        assert!(stop_with_xmrig_proxy(ProcessState::Alive, xvb_pool).await);
+    }
+
+    #[tokio::test]
+    async fn a_miner_that_xvb_did_not_send_to_its_pool_keeps_its_pool_when_xvb_stops() {
+        assert!(!stop_with_xmrig_proxy(ProcessState::Alive, None).await);
+    }
+
+    #[tokio::test]
+    async fn each_miner_on_the_xvb_pool_is_sent_back_to_p2pool_when_xvb_stops() {
+        let xvb_pool = || Some(Pool::XvBEurope(String::new()));
+        for xmrig_sent_to in [xvb_pool(), None] {
+            let (xmrig_api, xmrig_change) = miner_api("127.0.0.1:3333").await;
+            let (proxy_api, proxy_change) = miner_api("127.0.0.1:3333").await;
+            let xmrig_img = ImgXmrig {
+                api_port: xmrig_api.socket_address().port(),
+                sent_to: xmrig_sent_to.clone(),
+                ..ImgXmrig::new()
+            };
+            let proxy_img = ImgProxy {
+                api_port: proxy_api.socket_address().port(),
+                sent_to: xvb_pool(),
+                ..ImgProxy::new()
+            };
+            let client = crate::miscs::local_client();
+            let xmrig = HashrateProvider::Xmrig(
+                Arc::new(Mutex::new(PubXmrigApi::new())),
+                Arc::new(Mutex::new(xmrig_img)),
+                client.clone(),
+            );
+            let proxy = HashrateProvider::Proxy(
+                Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+                Arc::new(Mutex::new(proxy_img)),
+                client,
+            );
+            let mut xmrig_process = Process::new(ProcessName::Xmrig, String::new(), PathBuf::new());
+            xmrig_process.state = ProcessState::Alive;
+            let miners = [
+                (&Mutex::new(xmrig_process), &xmrig),
+                (&Mutex::new(xmrig_proxy(ProcessState::Alive)), &proxy),
+            ];
+            let task = Mutex::new(Some(tokio::spawn(std::future::pending())));
+            let (xvb, gui_api) = (xvb(ProcessState::Middle), Mutex::new(PubXvbApi::new()));
+            let p2pool = || Pool::P2pool(3333);
+            end_loop(&xvb, &[&task], &miners, p2pool, &gui_api, TRIES.0, TRIES.1).await;
+            let cancelled = task.lock().unwrap().as_ref().map(JoinHandle::is_finished);
+            assert_eq!(cancelled, Some(true));
+            let xmrig_left = xmrig_change.matched_async().await;
+            assert_eq!(xmrig_left, xmrig_sent_to.is_some());
+            assert!(proxy_change.matched_async().await);
+        }
+    }
+
+    // The pause and the time limit of the tries of [end_loop].
+    const TRIES: (Duration, Duration) = (Duration::from_millis(10), Duration::from_millis(300));
+
+    #[tokio::test]
+    async fn xvb_ends_once_its_miner_left_the_xvb_pool() {
+        for (signal, end_state, kept) in [
+            (ProcessSignal::Stop, ProcessState::Dead, ProcessSignal::None),
+            (
+                ProcessSignal::Restart,
+                ProcessState::Waiting,
+                ProcessSignal::Restart,
+            ),
+        ] {
+            let xvb = Arc::new(xvb(ProcessState::Alive));
+            Process::raise(&xvb, signal);
+            let mut api = mockito::Server::new_async().await;
+            let config = serde_json::json!({
+                "pools": [{ "url": "", "user": "", "rig-id": "", "tls": false, "keepalive": false }]
+            });
+            let config = api.mock("GET", "/1/config").with_body(config.to_string());
+            config.create_async().await;
+            let gui_api = Arc::new(Mutex::new(PubXvbApi::new()));
+            let said_stopped = enc!((gui_api) move || {
+                gui_api.lock().unwrap().output.contains("XvB stopped")
+            });
+            // The state of XvB and whether it said it stopped, as XMRig-Proxy takes the change.
+            let at_change = Arc::new(Mutex::new(None));
+            let change = api.mock("PUT", "/1/config");
+            let change =
+                change.with_body_from_request(enc!((xvb, at_change, said_stopped) move |_| {
+                    *at_change.lock().unwrap() = Some((xvb.lock().unwrap().state, said_stopped()));
+                    Vec::new()
+                }));
+            change.create_async().await;
+            let provider = xmrig_proxy_on_the_xvb_pool(&api);
+            let miner = Arc::new(Mutex::new(xmrig_proxy(ProcessState::Alive)));
+            let interrupted = signal_interrupt(
+                &xvb,
+                &miner,
+                &Arc::new(Mutex::new(Process::new(
+                    ProcessName::P2pool,
+                    String::new(),
+                    PathBuf::new(),
+                ))),
+                Instant::now(),
+                &client(),
+                &Arc::new(Mutex::new(PubXvbApi::new())),
+                &gui_api,
+                &crate::disk::state::P2pool::default(),
+                &crate::disk::state::Xmrig::default(),
+                &crate::disk::state::XmrigProxy::default(),
+                true,
+                &Arc::new(Mutex::new(ImgXmrig::new())),
+                &Arc::new(Mutex::new(ImgProxy::new())),
+                &Arc::new(Mutex::new(ImgP2pool::new())),
+                &provider,
+                &Mutex::new(None),
+            );
+            assert!(interrupted);
+            let miners = [(&*miner, &provider)];
+            let p2pool = || Pool::P2pool(3333);
+            end_loop(&xvb, &[], &miners, p2pool, &gui_api, TRIES.0, TRIES.1).await;
+            let at_change = at_change.lock().unwrap().take();
+            assert_eq!(at_change, Some((ProcessState::Middle, false)));
+            assert_eq!(said_stopped(), end_state == ProcessState::Dead);
+            let xvb = xvb.lock().unwrap();
+            assert_eq!((xvb.state, xvb.signal.clone()), (end_state, kept));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_xvb_tries_again_to_send_a_refusing_miner_back_to_p2pool() {
+        let (_api, refusals, miner, provider, gui_api) = refusing_xmrig_proxy().await;
+        let refusals = refusals.expect_at_least(2);
+        let xvb = xvb(ProcessState::Alive);
+        Process::raise(&xvb, ProcessSignal::Stop);
+        let miners = [(&*miner, &provider)];
+        let p2pool = || Pool::P2pool(3333);
+        let stop = end_loop(&xvb, &[], &miners, p2pool, &gui_api, TRIES.0, TRIES.1);
+        let stopped = tokio::time::timeout(Duration::from_secs(2), stop).await;
+        stopped.expect("the tries go on");
+        refusals.assert_async().await;
+        assert_eq!(xvb.lock().unwrap().state, ProcessState::Dead);
+    }
+
+    // XMRig-Proxy sent to the XvB pool, whose API refuses a pool change. Returns the API, its
+    // refusals, XMRig-Proxy, its provider and the GUI API of XvB.
+    async fn refusing_xmrig_proxy() -> (
+        mockito::ServerGuard,
+        mockito::Mock,
+        Arc<Mutex<Process>>,
+        HashrateProvider,
+        Arc<Mutex<PubXvbApi>>,
+    ) {
+        let mut api = mockito::Server::new_async().await;
+        let refusals = api.mock("GET", "/1/config").with_status(403);
+        let refusals = refusals.create_async().await;
+        let provider = xmrig_proxy_on_the_xvb_pool(&api);
+        let miner = Arc::new(Mutex::new(xmrig_proxy(ProcessState::Alive)));
+        let gui_api = Arc::new(Mutex::new(PubXvbApi::new()));
+        (api, refusals, miner, provider, gui_api)
+    }
+
+    fn xmrig_proxy_on_the_xvb_pool(api: &mockito::ServerGuard) -> HashrateProvider {
+        let img = ImgProxy {
+            api_port: api.socket_address().port(),
+            sent_to: Some(Pool::XvBEurope(String::new())),
+            ..ImgProxy::new()
+        };
+        HashrateProvider::Proxy(
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            Arc::new(Mutex::new(img)),
+            crate::miscs::local_client(),
+        )
+    }
+
+    fn with_an_unanswered_change(answered: Option<Pool>, unanswered: Pool) -> ImgProxy {
+        let now = std::time::Instant::now();
+        ImgProxy {
+            sent_to: answered,
+            sent_at: now - Duration::from_secs(5),
+            unanswered: vec![crate::helper::xrig::Unanswered::new(unanswered, now)],
+            ..ImgProxy::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_miner_whose_last_pool_change_has_no_answer_is_sent_to_p2pool_when_xvb_stops() {
+        let xvb_pool = Some(Pool::XvBEurope(String::new()));
+        let sent = with_an_unanswered_change(xvb_pool, Pool::P2pool(3333));
+        assert!(stop_with_record(ProcessState::Alive, sent).await);
+    }
+
+    #[tokio::test]
+    async fn a_miner_with_an_unanswered_change_between_other_pools_keeps_its_pool_when_xvb_stops() {
+        let sent = with_an_unanswered_change(None, Pool::P2pool(3333));
+        assert!(!stop_with_record(ProcessState::Alive, sent).await);
+    }
+
+    #[tokio::test]
+    async fn a_miner_that_is_stopping_gets_no_pool_change_when_xvb_stops() {
+        let xvb_pool = Some(Pool::XvBEurope(String::new()));
+        assert!(!stop_with_xmrig_proxy(ProcessState::Middle, xvb_pool).await);
     }
 
     fn xmrig_proxy(state: ProcessState) -> Process {
