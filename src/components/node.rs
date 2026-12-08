@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize, Serialize, Eq)]
@@ -151,7 +151,7 @@ pub fn format_ms(ms: u64) -> String {
 pub const GREEN_NODE_PING: u64 = 100;
 // yellow is anything in-between green/red
 pub const RED_NODE_PING: u64 = 300;
-pub const TIMEOUT_NODE_PING: u64 = 1000;
+pub const TIMEOUT_NODE_PING: Duration = Duration::from_secs(5);
 
 //---------------------------------------------------------------------------------------------------- `/get_info`
 // A struct repr of the JSON-RPC we're
