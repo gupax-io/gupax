@@ -16,13 +16,16 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use std::{
-    net::{SocketAddr, ToSocketAddrs},
+    net::SocketAddr,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use derive_more::Display;
+use futures::future::select_ok;
 use log::{error, info, warn};
 use serde::Deserialize;
+use tokio::net::lookup_host;
 use tokio::spawn;
 
 use crate::{
@@ -134,14 +137,7 @@ impl Pool {
         for pool in xvb_pools_to_ping.clone() {
             info!("XvB | ping {pool} XvB pool");
             handles.push(spawn(async move {
-                if let Ok(socket_addresses) =
-                    format!("{}:{}", pool.url(), pool.port()).to_socket_addrs()
-                {
-                    let socket_addr = socket_addresses.collect::<Vec<SocketAddr>>()[0];
-                    (port_ping(socket_addr, TIMEOUT_NODE_PING).await, pool)
-                } else {
-                    (Ok(TIMEOUT_NODE_PING), pool)
-                }
+                (ping(&format!("{}:{}", pool.url(), pool.port())).await, pool)
             }));
         }
         // ping pools at the same time
@@ -257,8 +253,75 @@ impl Pool {
     }
 }
 
+async fn in_time<T>(
+    limit: Duration,
+    ping: impl Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    tokio::time::timeout(limit, ping).await?
+}
+
+// [TIMEOUT_NODE_PING] covers the resolution of the name of the pool with the connection.
+async fn ping(address: &str) -> anyhow::Result<u64> {
+    in_time(TIMEOUT_NODE_PING, async {
+        first_answer(lookup_host(address).await?).await
+    })
+    .await
+}
+
+// A host may lack a route to some addresses of the pool.
+async fn first_answer(addresses: impl Iterator<Item = SocketAddr>) -> anyhow::Result<u64> {
+    let pings: Vec<_> = addresses
+        .map(|pool| Box::pin(port_ping(pool, TIMEOUT_NODE_PING)))
+        .collect();
+    anyhow::ensure!(!pings.is_empty(), "the pool has no address");
+    Ok(select_ok(pings).await?.0)
+}
+
 impl PartialEq for Pool {
     fn eq(&self, other: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_pool_that_does_not_answer_within_the_limit_fails_its_ping() {
+        let silent = std::future::pending::<anyhow::Result<()>>();
+        let ping = in_time(Duration::from_millis(10), silent);
+        let ping = tokio::time::timeout(Duration::from_secs(5), ping).await;
+        assert!(ping.expect("the ping is still waiting").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_pool_whose_address_does_not_resolve_fails_its_ping() {
+        // An address that lacks its port is refused before any request to a resolver.
+        assert!(ping("xvb pool").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_pool_that_accepts_the_connection_answers_its_ping() {
+        let pool = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = pool.local_addr().unwrap().to_string();
+        assert!(ping(&address).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_pool_answers_its_ping_through_any_of_its_addresses() {
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // The port of a listener that is dropped.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let addresses = [closed, open.local_addr().unwrap()];
+        assert!(first_answer(addresses.into_iter()).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_pool_without_address_fails_its_ping() {
+        assert!(first_answer(std::iter::empty()).await.is_err());
     }
 }
