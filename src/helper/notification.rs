@@ -194,7 +194,7 @@ impl Helper {
                             }
                             if xvb_alive && process_xvb_status == ProcessState::Unresponsive {
                                 notif(
-                                    "XvB process is disconnected from all XvB Pool.It might be an issue with XvB server and not from Gupax",
+                                    "XvB process is disconnected from the XvB pool. It might be an issue with the XvB server and not with Gupax",
                                 );
                                 xvb_alive = false;
                             }

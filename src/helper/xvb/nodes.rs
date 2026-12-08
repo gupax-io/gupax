@@ -26,12 +26,11 @@ use futures::future::select_ok;
 use log::{error, info, warn};
 use serde::Deserialize;
 use tokio::net::lookup_host;
-use tokio::spawn;
 
 use crate::{
-    GUPAX_VERSION_UNDERSCORE, XVB_NODE_EU, XVB_NODE_NA, XVB_NODE_PORT,
+    GUPAX_VERSION_UNDERSCORE, XVB_NODE_EU, XVB_NODE_PORT,
     components::node::TIMEOUT_NODE_PING,
-    disk::state::{P2pool, Xvb},
+    disk::state::P2pool,
     helper::{
         Process, ProcessName, ProcessSignal, ProcessState, p2pool::ImgP2pool, xvb::output_console,
     },
@@ -44,8 +43,6 @@ use crate::{
 use super::PubXvbApi;
 #[derive(Clone, Debug, Display, Deserialize, Default)]
 pub enum Pool {
-    #[display("XvB North America Pool")]
-    XvBNorthAmerica(String),
     #[display("XvB European Pool")]
     XvBEurope(String),
     #[display("Local P2pool")]
@@ -62,7 +59,6 @@ pub enum Pool {
 impl Pool {
     pub fn url(&self) -> String {
         match self {
-            Self::XvBNorthAmerica(_) => String::from(XVB_NODE_NA),
             Self::XvBEurope(_) => String::from(XVB_NODE_EU),
             Self::P2pool(_) => String::from("127.0.0.1"),
             Self::XmrigProxy(_) => String::from("127.0.0.1"),
@@ -72,7 +68,7 @@ impl Pool {
     }
     pub fn port(&self) -> String {
         match self {
-            Self::XvBNorthAmerica(_) | Self::XvBEurope(_) => String::from(XVB_NODE_PORT),
+            Self::XvBEurope(_) => String::from(XVB_NODE_PORT),
             Self::P2pool(port) => port.to_string(),
             Self::XmrigProxy(port) => port.to_string(),
             Self::Custom(_, port) => port.to_string(),
@@ -81,14 +77,12 @@ impl Pool {
     }
     pub fn user(&self) -> String {
         match self {
-            Self::XvBNorthAmerica(address) => address.chars().take(8).collect(),
             Self::XvBEurope(address) => address.chars().take(8).collect(),
             _ => GUPAX_VERSION_UNDERSCORE.to_string(),
         }
     }
     pub fn tls(&self) -> bool {
         match self {
-            Self::XvBNorthAmerica(_) => true,
             Self::XvBEurope(_) => true,
             Self::P2pool(_) => false,
             Self::XmrigProxy(_) => false,
@@ -98,7 +92,6 @@ impl Pool {
     }
     pub fn keepalive(&self) -> bool {
         match self {
-            Self::XvBNorthAmerica(_) => true,
             Self::XvBEurope(_) => true,
             Self::P2pool(_) => false,
             Self::XmrigProxy(_) => false,
@@ -107,101 +100,48 @@ impl Pool {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn update_fastest_pool(
+    pub async fn check_xvb_pool(
         pub_api_xvb: &Arc<Mutex<PubXvbApi>>,
         gui_api_xvb: &Arc<Mutex<PubXvbApi>>,
         process_xvb: &Arc<Mutex<Process>>,
         process_p2pool: &Arc<Mutex<Process>>,
         p2pool_img: &Arc<Mutex<ImgP2pool>>,
         p2pool_state: &P2pool,
-        xvb_state: &Xvb,
     ) {
-        // ping XvB nodes, or only one if set manual
-        let address = p2pool_state.address.clone();
-        let xvb_pools_to_ping = if xvb_state.manual_pool_enabled {
-            if xvb_state.manual_pool_eu {
-                vec![Pool::XvBEurope(address)]
-            } else {
-                vec![Pool::XvBNorthAmerica(address)]
-            }
-        } else {
-            vec![
-                Pool::XvBNorthAmerica(address.clone()),
-                Pool::XvBEurope(address),
-            ]
-        };
+        let xvb_pool = Pool::XvBEurope(p2pool_state.address.clone());
+        info!("XvB | ping {xvb_pool} XvB pool");
+        let online = ping(&format!("{}:{}", xvb_pool.url(), xvb_pool.port()))
+            .await
+            .is_ok();
+        let p2pool = Pool::P2pool(p2pool_state.current_port(
+            process_p2pool.lock().unwrap().is_alive(),
+            &p2pool_img.lock().unwrap(),
+        ));
+        Self::after_ping(
+            online,
+            xvb_pool,
+            p2pool,
+            pub_api_xvb,
+            gui_api_xvb,
+            process_xvb,
+        );
+    }
 
-        // prepare the ping job
-        let mut handles = vec![];
-        for pool in xvb_pools_to_ping.clone() {
-            info!("XvB | ping {pool} XvB pool");
-            handles.push(spawn(async move {
-                (ping(&format!("{}:{}", pool.url(), pool.port())).await, pool)
-            }));
-        }
-        // ping pools at the same time
-        let mut results = vec![];
-        for handle in handles {
-            let result = handle.await.ok().unwrap_or_else(|| {
-                (
-                    Err(anyhow::Error::msg("")),
-                    Pool::XvBEurope(p2pool_state.address.clone()),
-                )
-            });
-            results.push((result.0.ok(), result.1));
-        }
-
-        // filter and return the lowest latency pool
-        let pool = results
-            .into_iter()
-            .filter_map(|(ms, pool)| ms.map(|ms| (ms, pool)))
-            .min_by_key(|(ms, _)| *ms);
-
-        let chosen_pool = if let Some(fastest_pool) = pool {
-            fastest_pool.1
-        } else {
-            Pool::P2pool(p2pool_state.current_port(
-                process_p2pool.lock().unwrap().is_alive(),
-                &p2pool_img.lock().unwrap(),
-            ))
-        };
-
-        if chosen_pool
-            == Pool::P2pool(p2pool_state.current_port(
-                process_p2pool.lock().unwrap().is_alive(),
-                &p2pool_img.lock().unwrap(),
-            ))
-        {
-            xvb_pools_to_ping
-                .iter()
-                .for_each(|p| warn!("ping for {p} failed !"));
-            // if both nodes are dead, then the state of the process must be NodesOffline
-            warn!("XvB node ping, all offline or ping failed, switching back to local p2pool",);
+    fn after_ping(
+        online: bool,
+        xvb_pool: Pool,
+        p2pool: Pool,
+        pub_api_xvb: &Mutex<PubXvbApi>,
+        gui_api_xvb: &Mutex<PubXvbApi>,
+        process_xvb: &Mutex<Process>,
+    ) {
+        let chosen_pool = if online {
+            info!("XvB | pool ping, chosen pool is {}", xvb_pool.url());
             output_console(
                 &mut gui_api_xvb.lock().unwrap().output,
-                "XvB node ping, all offline or ping failed, switching back to local p2pool",
+                &format!("XvB Pool ping, {xvb_pool} is online."),
                 ProcessName::Xvb,
             );
-            process_xvb.lock().unwrap().state = ProcessState::Unresponsive;
-        } else {
-            info!("XvB pool ping, chosen pool is {}", chosen_pool.url());
-            // set a different message if the user manually selected the pool
-            if xvb_state.manual_pool_enabled {
-                output_console(
-                    &mut gui_api_xvb.lock().unwrap().output,
-                    &format!(
-                        "XvB Pool ping, {chosen_pool} has been manually selected and is online."
-                    ),
-                    ProcessName::Xvb,
-                );
-            } else {
-                output_console(
-                    &mut gui_api_xvb.lock().unwrap().output,
-                    &format!("XvB Pool ping, {chosen_pool} is selected as the fastest."),
-                    ProcessName::Xvb,
-                );
-            }
             info!("ProcessState to Syncing after finding joinable node");
             // could be used by xmrig who signal that a node is not joignable
             // or by the start of xvb
@@ -209,7 +149,18 @@ impl Pool {
             if process_xvb.lock().unwrap().state != ProcessState::Syncing {
                 process_xvb.lock().unwrap().state = ProcessState::Syncing;
             }
-        }
+            xvb_pool
+        } else {
+            warn!("XvB | ping for {xvb_pool} failed !");
+            warn!("XvB | XvB pool ping failed, switching back to local P2Pool");
+            output_console(
+                &mut gui_api_xvb.lock().unwrap().output,
+                "XvB pool ping failed, switching back to local P2Pool",
+                ProcessName::Xvb,
+            );
+            process_xvb.lock().unwrap().state = ProcessState::Unresponsive;
+            p2pool
+        };
         pub_api_xvb.lock().unwrap().stats_priv.pool = chosen_pool;
     }
     pub fn update_current_pool(
@@ -240,7 +191,7 @@ impl Pool {
 
             if pool.is_none() {
                 error!("{process} PTY Parse | pool is not understood, switching to backup.");
-                // update with default will choose which XvB to prefer. Will update XvB to use p2pool.
+                // update with default will check the XvB pool. Will update XvB to use p2pool.
                 process_xvb.lock().unwrap().signal =
                     ProcessSignal::UpdatePools(Pool::XvBEurope(address));
             } else if
@@ -299,6 +250,41 @@ mod tests {
     async fn a_pool_whose_address_does_not_resolve_fails_its_ping() {
         // An address that lacks its port is refused before any request to a resolver.
         assert!(ping("xvb pool").await.is_err());
+    }
+
+    fn after_ping(online: bool) -> (Pool, String, ProcessState) {
+        let api = Mutex::new(PubXvbApi::new());
+        let gui = Mutex::new(PubXvbApi::new());
+        let xvb = Mutex::new(Process::new(
+            ProcessName::Xvb,
+            String::new(),
+            std::path::PathBuf::new(),
+        ));
+        let xvb_pool = Pool::XvBEurope(String::new());
+        Pool::after_ping(online, xvb_pool, Pool::P2pool(3333), &api, &gui, &xvb);
+        let pool = api.lock().unwrap().stats_priv.pool.clone();
+        let console = gui.lock().unwrap().output.clone();
+        let state = xvb.lock().unwrap().state;
+        (pool, console, state)
+    }
+
+    #[test]
+    fn xvb_sends_its_hashrate_to_its_pool_when_the_pool_answers() {
+        let (pool, console, state) = after_ping(true);
+        assert_eq!(pool, Pool::XvBEurope(String::new()));
+        assert!(console.contains("XvB European Pool is online"), "{console}");
+        assert_eq!(state, ProcessState::Syncing);
+    }
+
+    #[test]
+    fn xvb_sends_its_hashrate_to_p2pool_while_its_pool_is_offline() {
+        let (pool, console, state) = after_ping(false);
+        assert_eq!(pool, Pool::P2pool(3333));
+        assert!(
+            console.contains("switching back to local P2Pool"),
+            "{console}"
+        );
+        assert_eq!(state, ProcessState::Unresponsive);
     }
 
     #[tokio::test]

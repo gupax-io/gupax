@@ -211,9 +211,6 @@ pub fn detect_pool_xmrig(s: &str, proxy_port: u16, p2pool_port: u16) -> Option<P
             "eu.xmrvsbeast.com:4247" => {
                 return Some(Pool::XvBEurope("NONE".to_string()));
             }
-            "na.xmrvsbeast.com:4247" => {
-                return Some(Pool::XvBNorthAmerica("NONE".to_string()));
-            }
             x => {
                 let (ip, port) = x.split_once(":").unwrap_or_default();
                 if let Ok(port) = port.parse() {
@@ -396,5 +393,15 @@ mod test {
             "no active pools, stop mining"
         );
         assert_eq!(r.new_job.find(text2).unwrap().as_str(), "new job");
+    }
+
+    #[test]
+    fn the_address_of_the_removed_xvb_pool_is_a_custom_pool() {
+        let line = "net      use pool na.xmrvsbeast.com:4247 TLSv1.3 192.0.2.1";
+        let pool = detect_pool_xmrig(line, 3355, 3333);
+        assert!(
+            matches!(&pool, Some(Pool::Custom(host, 4247)) if host == "na.xmrvsbeast.com"),
+            "{pool:?}"
+        );
     }
 }
