@@ -257,7 +257,6 @@ impl crate::disk::state::Xvb {
             ).on_hover_text(XVB_TIMEFRAME).changed() {
                 self.algo_config.timeframe = Duration::from_mins(self.manual_timeframe_minutes.into());
                 api.lock().unwrap().algo_config.timeframe= self.algo_config.timeframe;
-                api.lock().unwrap().update_samples_timeframe();
             }
 
             });

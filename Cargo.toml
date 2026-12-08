@@ -76,7 +76,6 @@ readable = "0.16"
 chrono = {version="0.4", default-features=false, features=["clock", "std", "serde"]}
 jiff = {version="0.2.38", default-features=false, features=["std"]}
 enclose = "1.2.1"
-bounded-vec-deque = {version="0.1.1", default-features=false}
 cfg-if = "1.0"
 flexi_logger = "0.31"
 eframe = {version="0.36.2", features=["wgpu", "glow"]}
