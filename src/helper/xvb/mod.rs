@@ -903,6 +903,7 @@ async fn check_state_outcauses_xvb(
         process.lock().unwrap().signal,
         ProcessSignal::Stop | ProcessSignal::Restart
     );
+    let running = run_in_progress(handle_algo.lock().unwrap().as_ref());
     let miner = if xp_start_alive {
         process_xp
     } else {
@@ -989,6 +990,19 @@ async fn check_state_outcauses_xvb(
         );
         *first_loop = true;
         return Some(xp_is_alive);
+    }
+    // A run that ended left the miner on the pool of its last slot.
+    if state != ProcessState::Alive && !running && !stopping && hashrate_provider.may_be_on_xvb() {
+        let p2pool = current_p2pool(state_p2pool, process_p2pool, p2pool_img);
+        retry_leave(
+            leaving,
+            handle_algo,
+            LEAVE_RETRY,
+            miner,
+            hashrate_provider,
+            p2pool,
+            gui_api,
+        );
     }
 
     let is_xmrig_alive = process_xp.lock().unwrap().state == ProcessState::Alive
@@ -1574,6 +1588,23 @@ mod tests {
         let (_api, change, proxy) =
             check_with_xmrig_proxy_sent_to_xvb(xvb, ProcessState::Alive, run).await;
         assert!(unsent(&change, &proxy).await);
+    }
+
+    #[tokio::test]
+    async fn xvb_sends_its_miner_back_to_p2pool_when_it_leaves_the_alive_state_between_two_runs() {
+        let xvb = xvb_in(ProcessState::Failed);
+        let (_api, change, _) =
+            check_with_xmrig_proxy_sent_to_xvb(xvb, ProcessState::Alive, None).await;
+        assert!(sent(&change).await);
+    }
+
+    #[tokio::test]
+    async fn xvb_sends_back_to_p2pool_a_miner_with_an_unanswered_change_from_the_xvb_pool() {
+        let xvb = xvb_in(ProcessState::Failed);
+        let xvb_pool = Some(Pool::XvBEurope(String::new()));
+        let unanswered = with_an_unanswered_change(xvb_pool, Pool::P2pool(3333));
+        let (_api, change, _) = check_with_record(xvb, ProcessState::Alive, None, unanswered).await;
+        assert!(sent(&change).await);
     }
 
     #[test]
