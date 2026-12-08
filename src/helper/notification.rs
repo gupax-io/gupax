@@ -202,7 +202,13 @@ impl Helper {
                                 notif("XvB process is now in a failed state");
                                 xvb_alive = false;
                             }
-                            if xvb_alive && process_xvb_status == ProcessState::Syncing {
+                            if xvb_alive
+                                && xvb_waits_for_miner(
+                                    process_xvb_status,
+                                    process_xmrig_status,
+                                    process_proxy_status,
+                                )
+                            {
                                 notif(
                                     "XvB process is stopped while waiting for P2Pool or XMRig or the Proxy",
                                 );
@@ -217,6 +223,11 @@ impl Helper {
     }
 }
 
+// XvB also passes through the state Syncing after a check of its pool, while its miner mines.
+fn xvb_waits_for_miner(xvb: ProcessState, xmrig: ProcessState, proxy: ProcessState) -> bool {
+    xvb == ProcessState::Syncing && xmrig != ProcessState::Alive && proxy != ProcessState::Alive
+}
+
 pub fn notif(body: &str) {
     // we do not unwrap in case the desktop environment doesn't support notifications
     // We don't need a handle to the notification anyway
@@ -226,4 +237,26 @@ pub fn notif(body: &str) {
         .icon("gupax")
         .appname("Gupax")
         .show();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xvb_that_waits_for_a_miner_is_notified_as_stopped() {
+        let (lost_pool, stopped) = (ProcessState::NotMining, ProcessState::Dead);
+        assert!(xvb_waits_for_miner(
+            ProcessState::Syncing,
+            lost_pool,
+            stopped
+        ));
+    }
+
+    #[test]
+    fn xvb_whose_miner_mines_is_not_notified_as_stopped_after_a_check_of_its_pool() {
+        let (mines, stopped) = (ProcessState::Alive, ProcessState::Dead);
+        assert!(!xvb_waits_for_miner(ProcessState::Syncing, mines, stopped));
+        assert!(!xvb_waits_for_miner(ProcessState::Syncing, stopped, mines));
+    }
 }
