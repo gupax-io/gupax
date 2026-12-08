@@ -1099,8 +1099,11 @@ impl PubXmrigApi {
         drop(output_pub);
 
         let mut output_parse = process.output_parse.lock().unwrap();
-        // 2. Check for "new job"/"no active...".
-        if XMRIG_REGEX.new_job.is_match(&output_parse) {
+        // 2. Check for "new job"/"no active...", where the last line counts.
+        let last = output_parse.lines().rev().find(|line| {
+            XMRIG_REGEX.new_job.is_match(line) || XMRIG_REGEX.not_mining.is_match(line)
+        });
+        if last.is_some_and(|line| XMRIG_REGEX.new_job.is_match(line)) {
             process.state.set_running(ProcessState::Alive);
             // get the pool we mine on to put it on stats
             if let Some(name_pool) = crate::regex::detect_pool_xmrig(
@@ -1112,7 +1115,7 @@ impl PubXmrigApi {
             ) {
                 public.pool = Some(name_pool);
             }
-        } else if XMRIG_REGEX.not_mining.is_match(&output_parse) {
+        } else if last.is_some() {
             process.state.set_running(ProcessState::NotMining);
             public.pool = None;
         }
@@ -2441,6 +2444,29 @@ mod tests {
             "{:?}",
             shown.pool
         );
+    }
+
+    #[test]
+    fn xmrig_shows_no_pool_once_it_lost_the_pool_of_its_last_job() {
+        let process = xmrig();
+        *process.lock().unwrap().output_parse.lock().unwrap() =
+            "net      new job from eu.xmrvsbeast.com:4247 diff 402K algo rx/0 height 2241142\n\
+             net      no active pools, stop mining\n"
+                .to_string();
+        let mut shown = PubXmrigApi::new();
+        PubXmrigApi::update_from_output(
+            &mut shown,
+            Duration::ZERO,
+            &mut process.lock().unwrap(),
+            &not_alive(ProcessName::P2pool).lock().unwrap(),
+            &not_alive(ProcessName::XmrigProxy).lock().unwrap(),
+            &Arc::new(Mutex::new(ImgProxy::new())),
+            &Arc::new(Mutex::new(ImgP2pool::new())),
+            &XmrigProxy::default(),
+            &P2pool::default(),
+        );
+        assert_eq!(shown.pool, None);
+        assert_eq!(process.lock().unwrap().state, ProcessState::NotMining);
     }
 
     // Read from the console of XMRig 6.26.0, with the pool of these tests.
