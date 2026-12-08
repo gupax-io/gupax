@@ -235,6 +235,7 @@ impl Helper {
         // let handles;
         let handle_algo = Arc::new(Mutex::new(None));
         let handle_request = Arc::new(Mutex::new(None));
+        let handle_pool_check = Mutex::new(None);
         let mut msg_retry_done = false;
 
         // let's create the memory of last hour average sent to p2pool and XvB
@@ -322,6 +323,7 @@ impl Helper {
                     proxy_img,
                     p2pool_img,
                     &hashrate_provider,
+                    &handle_pool_check,
                 ) {
                     info!("XvB Watchdog | Signal has stopped the loop");
                     break;
@@ -616,6 +618,32 @@ fn finish_start(process_xvb: &Mutex<Process>, state: ProcessState, pool: Pool) {
     nodes::raise_pool_check(process_xvb, pool);
     nodes::set_state(process_xvb, state);
 }
+// The time between two checks of the XvB pool while it is offline.
+const POOL_RETRY: Duration = Duration::from_secs(10);
+async fn retry_pool<F: Future<Output = ()>>(
+    process: &Mutex<Process>,
+    pause: Duration,
+    check: impl Fn() -> F,
+) {
+    let offline = || process.lock().unwrap().state == ProcessState::Unresponsive;
+    if offline() {
+        warn!("XvB | pool fail, set spawn that will retry pools and update state.");
+    }
+    // this spawn will stay alive until pools are joignable or XvB process is stopped.
+    while offline() {
+        sleep(pause).await;
+        // Another check of the pool may have ended during the pause.
+        if offline() {
+            check().await;
+        }
+    }
+}
+// A check of the XvB pool writes the state of XvB when it ends: the one in [slot] is cancelled.
+fn replace_check(slot: &Mutex<Option<JoinHandle<()>>>, check: JoinHandle<()>) {
+    if let Some(previous) = slot.lock().unwrap().replace(check) {
+        previous.abort();
+    }
+}
 // Whether XvB takes its hashrate from XMRig-Proxy: from the time it mines, for as long as it
 // runs. [provides] tells whether XvB takes it already.
 pub fn proxy_provides(xmrig_proxy: &Process, provides: bool) -> bool {
@@ -847,6 +875,7 @@ fn signal_interrupt(
     proxy_img: &Arc<Mutex<ImgProxy>>,
     p2pool_img: &Arc<Mutex<ImgP2pool>>,
     hashrate_provider: &HashrateProvider,
+    pool_check: &Mutex<Option<JoinHandle<()>>>,
 ) -> bool {
     // Check SIGNAL
     // check if STOP or RESTART Signal is given.
@@ -904,23 +933,16 @@ fn signal_interrupt(
             // so it won't execute another signal of update pools if it is already doing it.
             process.lock().unwrap().state = ProcessState::Waiting;
             process.lock().unwrap().signal = ProcessSignal::None;
-            spawn(
+            let check = spawn(
                 enc!((pool, process, client, gui_api, pub_api, was_alive, address, token_xmrig, process_xrig, xmrig_img, proxy_img, process_p2pool, state_p2pool, p2pool_img, hashrate_provider) async move {
                     match pool {
                         Pool::XvBEurope(_) if was_alive => {
                             // a pool is failing. We need to first verify if a pool is available
                         Pool::check_xvb_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool).await;
-                            if process.lock().unwrap().state == ProcessState::Unresponsive {
                                 // No available pools, so launch a process to verify periodically.
-                    sleep(Duration::from_secs(10)).await;
-                    warn!("pool fail, set spawn that will retry pools and update state.");
-                    while process.lock().unwrap().state == ProcessState::Unresponsive {
-                        // this spawn will stay alive until pools are joignable or XvB process is stopped or failed.
+                    retry_pool(&process, POOL_RETRY, || async {
                         Pool::check_xvb_pool( &pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool).await;
-                        sleep(Duration::from_secs(10)).await;
-                    }
-                                
-                            }
+                    }).await;
                                 // a good pool is found, so the next check of the loop should be good and the algo will update XMRig with the good one.
 
                             
@@ -954,10 +976,12 @@ fn signal_interrupt(
                         }
                         }
                             ));}
+                        retry_pool(&process, POOL_RETRY, || Pool::check_xvb_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool)).await;
             },
                         _ => {}
                 } } ),
             );
+            replace_check(pool_check, check);
         }
         _ => {}
     }
@@ -1587,6 +1611,53 @@ mod tests {
         assert_eq!(xvb.signal, ProcessSignal::Stop);
         // The loop reads its signal in every state but NotMining.
         assert_eq!(xvb.state, ProcessState::Middle);
+    }
+
+    #[tokio::test]
+    async fn xvb_checks_its_pool_again_until_it_answers() {
+        let xvb = xvb(ProcessState::Unresponsive);
+        let checks = Mutex::new(0);
+        let (xvb, checks) = (&xvb, &checks);
+        let check = move || async move {
+            let mut checks = checks.lock().unwrap();
+            *checks += 1;
+            if *checks == 2 {
+                xvb.lock().unwrap().state = ProcessState::Syncing;
+            }
+        };
+        retry_pool(xvb, Duration::from_millis(1), check).await;
+        assert_eq!(*checks.lock().unwrap(), 2);
+        retry_pool(xvb, Duration::from_millis(1), check).await;
+        assert_eq!(*checks.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn xvb_makes_no_check_of_its_pool_once_it_left_the_offline_state() {
+        let xvb = xvb(ProcessState::Unresponsive);
+        let checks = Mutex::new(0);
+        let (xvb, checks) = (&xvb, &checks);
+        let check = move || async move {
+            *checks.lock().unwrap() += 1;
+        };
+        // Another check of the pool ends during the pause.
+        let another = async {
+            xvb.lock().unwrap().state = ProcessState::Alive;
+        };
+        tokio::join!(retry_pool(xvb, Duration::from_millis(1), check), another);
+        assert_eq!(*checks.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_new_check_of_the_xvb_pool_cancels_the_previous_one() {
+        let (running, ended) = tokio::sync::oneshot::channel::<()>();
+        let previous = tokio::spawn(async move {
+            let _running = running;
+            std::future::pending::<()>().await;
+        });
+        let slot = Mutex::new(Some(previous));
+        replace_check(&slot, tokio::spawn(async {}));
+        let ended = tokio::time::timeout(Duration::from_secs(1), ended).await;
+        assert!(ended.expect("the previous check still runs").is_err());
     }
 
     fn xmrig_proxy(state: ProcessState) -> Process {
