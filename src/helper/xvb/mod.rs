@@ -799,6 +799,19 @@ fn show_private_stats(gui_api: &Mutex<PubXvbApi>, pub_api: &Mutex<PubXvbApi>) {
     let stats_priv = pub_api.lock().unwrap().stats_priv.clone();
     gui_api.lock().unwrap().stats_priv = stats_priv;
 }
+// Takes the signal to check the XvB pool and tells whether XvB was alive. A stop or a restart
+// raised since the loop read the signal stays for its next pass.
+fn take_pool_check(process: &Mutex<Process>) -> Option<bool> {
+    let mut xvb = process.lock().unwrap();
+    if !matches!(xvb.signal, ProcessSignal::UpdatePools(_)) {
+        return None;
+    }
+    let was_alive = xvb.state == ProcessState::Alive;
+    // so it won't execute another signal of update pools if it is already doing it.
+    xvb.state = ProcessState::Waiting;
+    xvb.signal = ProcessSignal::None;
+    Some(was_alive)
+}
 // A check of the XvB pool writes the state of XvB when it ends: the one in [slot] is cancelled.
 fn replace_check(slot: &Mutex<Option<JoinHandle<()>>>, check: JoinHandle<()>) {
     if let Some(previous) = slot.lock().unwrap().replace(check) {
@@ -1094,10 +1107,9 @@ fn signal_interrupt(
             // if the XvB pool fails after checking, process will be partially stopped and a new spawn will verify if the pool is again online and so will continue the process completely if that's the case.
             // if P2pool, the process has to stop the algo and continue partially. The process will continue completely if the confitions are met again.
             // if XvB was not alive, then if it is for the XvB pool, it will check it and set XMRig to P2pool if that's not the case.
-            let was_alive = process.lock().unwrap().state == ProcessState::Alive;
-            // so it won't execute another signal of update pools if it is already doing it.
-            process.lock().unwrap().state = ProcessState::Waiting;
-            process.lock().unwrap().signal = ProcessSignal::None;
+            let Some(was_alive) = take_pool_check(process) else {
+                return false;
+            };
             let check = spawn(
                 enc!((pool, process, client, gui_api, pub_api, was_alive, address, token_xmrig, process_xrig, xmrig_img, proxy_img, process_p2pool, state_p2pool, p2pool_img, hashrate_provider) async move {
                     match pool {
@@ -2402,6 +2414,26 @@ mod tests {
         assert!(api.try_lock().is_ok());
         drop(held);
         shown.join().unwrap();
+    }
+
+    #[test]
+    fn xvb_waits_while_it_checks_its_pool() {
+        let xvb = xvb(ProcessState::Alive);
+        xvb.lock().unwrap().signal = ProcessSignal::UpdatePools(Pool::XvBEurope(String::new()));
+        assert_eq!(take_pool_check(&xvb), Some(true));
+        let xvb = xvb.lock().unwrap();
+        assert_eq!(xvb.signal, ProcessSignal::None);
+        assert_eq!(xvb.state, ProcessState::Waiting);
+    }
+
+    #[test]
+    fn a_stop_raised_as_xvb_takes_the_check_of_its_pool_is_left_for_its_loop() {
+        let xvb = xvb(ProcessState::Alive);
+        Process::raise(&xvb, ProcessSignal::Stop);
+        assert_eq!(take_pool_check(&xvb), None);
+        let xvb = xvb.lock().unwrap();
+        assert_eq!(xvb.signal, ProcessSignal::Stop);
+        assert_eq!(xvb.state, ProcessState::Middle);
     }
 
     fn xmrig_proxy(state: ProcessState) -> Process {
