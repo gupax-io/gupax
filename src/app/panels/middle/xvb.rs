@@ -19,7 +19,7 @@ use crate::helper::xvb::algorithm::{ManualDonationLevel, XvbModeChoice};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use egui::{Align, Image, Label, RichText, ScrollArea, TextStyle, Ui};
+use egui::{Align, Image, RichText, ScrollArea, TextStyle, Ui};
 use log::debug;
 use readable::num::Float;
 use readable::up::Uptime;
@@ -27,7 +27,6 @@ use strum::EnumCount;
 
 use crate::app::panels::middle::common::console::console;
 use crate::app::panels::middle::common::header_tab::header_tab;
-use crate::app::panels::middle::common::toggle::toggle_ui_compact;
 use crate::helper::ProcessName;
 use crate::helper::xvb::PubXvbApi;
 use crate::helper::xvb::algorithm::{ManualDonationMetric, XvbMode};
@@ -35,7 +34,7 @@ use crate::miscs::height_txt_before_button;
 use crate::utils::constants::{
     ORANGE, XVB_DONATED_1H_FIELD, XVB_DONATED_24H_FIELD, XVB_DONATION_LEVEL_DONOR_HELP,
     XVB_DONATION_LEVEL_MEGA_DONOR_HELP, XVB_DONATION_LEVEL_VIP_DONOR_HELP,
-    XVB_DONATION_LEVEL_WHALE_DONOR_HELP, XVB_FAILURE_FIELD, XVB_HERO_SELECT, XVB_MANUAL_POOL,
+    XVB_DONATION_LEVEL_WHALE_DONOR_HELP, XVB_FAILURE_FIELD, XVB_HERO_SELECT,
     XVB_MANUAL_SLIDER_MANUAL_P2POOL_HELP, XVB_MANUAL_SLIDER_MANUAL_XVB_HELP,
     XVB_MODE_MANUAL_DONATION_LEVEL_HELP, XVB_MODE_MANUAL_P2POOL_HELP, XVB_MODE_MANUAL_XVB_HELP,
     XVB_ROUND_TYPE_FIELD, XVB_TIMEFRAME, XVB_URL_RULES, XVB_WINNER_FIELD,
@@ -262,18 +261,6 @@ impl crate::disk::state::Xvb {
             }
 
             });
-        // Allow user to choose XvB pool manually
-        // checkbox to enable
-        ui.checkbox(&mut self.manual_pool_enabled, "Manual selection of the XvB pool").on_hover_text(XVB_MANUAL_POOL);
-        // slider for EU or NA
-            ui.horizontal(|ui|{
-        ui.add_enabled_ui(self.manual_pool_enabled, |ui|{
-                ui.style_mut().override_text_style = Some(TextStyle::Heading);
-                ui.add_sized([0.0, text_height], Label::new(" [ NA"));
-                toggle_ui_compact(&mut self.manual_pool_eu, ui);
-                ui.add_sized([0.0, text_height], Label::new("EU ]"));
-            });
-        });
 
         }
 

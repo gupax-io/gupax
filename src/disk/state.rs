@@ -705,8 +705,6 @@ pub struct Xvb {
     pub manual_timeframe_minutes: u32,
     pub console_height: u32,
     pub algo_config: AlgoConfig,
-    pub manual_pool_enabled: bool,
-    pub manual_pool_eu: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -901,8 +899,6 @@ impl Default for Xvb {
             manual_timeframe_minutes: 5,
             algo_config: AlgoConfig::default(),
             console_height: APP_DEFAULT_CONSOLE_HEIGHT,
-            manual_pool_enabled: false,
-            manual_pool_eu: true,
             manual_xvb_slider_amount: 0.0,
             manual_p2pool_slider_amount: 0.0,
         }

@@ -852,9 +852,7 @@ impl Helper {
             Some(Pool::P2pool(port)) if *port != p2pool_port => {
                 Some("p2pool listens on another port")
             }
-            Some(Pool::XvBEurope(_) | Pool::XvBNorthAmerica(_))
-                if sent_to.is_some() && lost_jobs =>
-            {
+            Some(Pool::XvBEurope(_)) if sent_to.is_some() && lost_jobs => {
                 Some("its XvB pool gives no job")
             }
             _ => None,
@@ -907,7 +905,7 @@ impl Helper {
         sent_to: Option<&Pool>,
         since_sent: Duration,
     ) -> Option<Pool> {
-        let to_xvb = matches!(sent_to, Some(Pool::XvBEurope(_) | Pool::XvBNorthAmerica(_)));
+        let to_xvb = matches!(sent_to, Some(Pool::XvBEurope(_)));
         let overdue = to_xvb && since_sent >= Duration::from_secs(10);
         shown.filter(|pool| !overdue || Some(pool) == sent_to || Self::dev_donation(pool))
     }

@@ -22,6 +22,15 @@ mod test {
     }
 
     #[test]
+    fn state_that_holds_the_removed_selection_of_the_xvb_pool() {
+        let state = State::to_string(&State::new()).unwrap();
+        let selection = "[xvb]\nmanual_pool_enabled = true\nmanual_pool_eu = false\n";
+        let previous = state.replace("[xvb]\n", selection);
+        assert_ne!(previous, state);
+        assert!(State::from_str(&previous).is_ok());
+    }
+
+    #[test]
     fn serde_default_state() {
         let state = State::new();
         let string = State::to_string(&state).unwrap();

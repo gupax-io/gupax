@@ -321,7 +321,6 @@ impl Helper {
                     state_p2pool,
                     state_xmrig,
                     state_xp,
-                    state_xvb,
                     xp_alive,
                     xmrig_img,
                     proxy_img,
@@ -605,7 +604,7 @@ async fn check_conditions_for_start(
             ProcessName::Xvb,
         );
     }
-    // will update the preferred pool for the first loop, even if partially started.
+    // will check the XvB pool for the first loop, even if partially started.
     process_xvb.lock().unwrap().signal =
         ProcessSignal::UpdatePools(Pool::XvBEurope(state_p2pool.address.clone()));
 
@@ -778,7 +777,6 @@ fn signal_interrupt(
     state_p2pool: &crate::disk::state::P2pool,
     state_xmrig: &crate::disk::state::Xmrig,
     state_xp: &crate::disk::state::XmrigProxy,
-    state_xvb: &crate::disk::state::Xvb,
     xp_alive: bool,
     xmrig_img: &Arc<Mutex<ImgXmrig>>,
     proxy_img: &Arc<Mutex<ImgProxy>>,
@@ -834,27 +832,26 @@ fn signal_interrupt(
             };
             let address = state_p2pool.address.clone();
             // check if state is alive. If it is and it is receiving such a signal, it means something a pool (XvB or P2Pool) has failed.
-            // if XvB, xmrig needs to be switch to the other pool (both will be checked though to be sure).
-            // if both XvB pools fail after checking, process will be partially stopped and a new spawn will verify if pools are again online and so will continue the process completely if that's the case.
+            // if the XvB pool fails after checking, process will be partially stopped and a new spawn will verify if the pool is again online and so will continue the process completely if that's the case.
             // if P2pool, the process has to stop the algo and continue partially. The process will continue completely if the confitions are met again.
-            // if XvB was not alive, then if it is for XvB pools, it will check and update preferred pool and set XMRig to P2pool if that's not the case.
+            // if XvB was not alive, then if it is for the XvB pool, it will check it and set XMRig to P2pool if that's not the case.
             let was_alive = process.lock().unwrap().state == ProcessState::Alive;
             // so it won't execute another signal of update pools if it is already doing it.
             process.lock().unwrap().state = ProcessState::Waiting;
             process.lock().unwrap().signal = ProcessSignal::None;
             spawn(
-                enc!((pool, process, client, gui_api, pub_api, was_alive, address, token_xmrig, process_xrig, xmrig_img, proxy_img, process_p2pool, state_p2pool, p2pool_img, state_xvb, hashrate_provider) async move {
+                enc!((pool, process, client, gui_api, pub_api, was_alive, address, token_xmrig, process_xrig, xmrig_img, proxy_img, process_p2pool, state_p2pool, p2pool_img, hashrate_provider) async move {
                     match pool {
-                        Pool::XvBNorthAmerica(_)|Pool::XvBEurope(_) if was_alive => {
+                        Pool::XvBEurope(_) if was_alive => {
                             // a pool is failing. We need to first verify if a pool is available
-                        Pool::update_fastest_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool, &state_xvb).await;
+                        Pool::check_xvb_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool).await;
                             if process.lock().unwrap().state == ProcessState::Unresponsive {
                                 // No available pools, so launch a process to verify periodically.
                     sleep(Duration::from_secs(10)).await;
                     warn!("pool fail, set spawn that will retry pools and update state.");
                     while process.lock().unwrap().state == ProcessState::Unresponsive {
                         // this spawn will stay alive until pools are joignable or XvB process is stopped or failed.
-                        Pool::update_fastest_pool( &pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool, &state_xvb).await;
+                        Pool::check_xvb_pool( &pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool).await;
                         sleep(Duration::from_secs(10)).await;
                     }
                                 
@@ -863,11 +860,10 @@ fn signal_interrupt(
 
                             
                         },
-                        Pool::XvBNorthAmerica(_)|Pool::XvBEurope(_) if !was_alive => {
+                        Pool::XvBEurope(_) if !was_alive => {
                         // Probably a start. We don't consider XMRig using XvB pools without algo.
                         // can update xmrig and check status of state in the same time.
-                        // update prefred pool
-                        Pool::update_fastest_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool, &state_xvb).await;
+                        Pool::check_xvb_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool).await;
                         // Need to set XMRig to P2Pool if it wasn't. XMRig should have populated this value at his start.
                         // but if xmrig didn't start, don't update it.
                 
