@@ -21,7 +21,6 @@ use crate::helper::xvb::priv_stats::XvbPrivStats;
 use crate::helper::xvb::public_stats::XvbPubStats;
 use crate::helper::{ProcessName, sleep_end_loop};
 use crate::miscs::{client, local_client, output_console};
-use bounded_vec_deque::BoundedVecDeque;
 use enclose::enc;
 use log::{debug, info, warn};
 use readable::up::Uptime;
@@ -35,7 +34,7 @@ use tokio::spawn;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
-use crate::utils::constants::{XVB_PUBLIC_ONLY, XVB_TIME_ALGO};
+use crate::utils::constants::XVB_PUBLIC_ONLY;
 use crate::{
     helper::{ProcessSignal, ProcessState},
     utils::macros::sleep,
@@ -507,37 +506,43 @@ pub struct PubXvbApi {
     // updated by UI
     pub runtime_mode: XvbMode,
 }
+// The hashrate that one run of the algorithm sent to P2Pool.
 #[derive(Debug, Clone)]
-pub struct SamplesAverageHour(BoundedVecDeque<f32>);
-impl Default for SamplesAverageHour {
-    fn default() -> Self {
-        let capacity = (3600 / (XVB_TIME_ALGO / 1000)) as usize;
-        let mut vec = BoundedVecDeque::new(capacity);
-        for _ in 0..capacity {
-            vec.push_back(0.0f32);
-        }
-        SamplesAverageHour(vec)
-    }
+struct Sample {
+    ended: std::time::Instant,
+    lasted: Duration,
+    hashrate: f32,
 }
+#[derive(Debug, Clone, Default)]
+pub struct SamplesAverageHour(Vec<Sample>);
 
 impl SamplesAverageHour {
-    pub fn average(&self) -> f32 {
-        self.0.iter().sum::<f32>() / self.0.len() as f32
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    pub fn push(&mut self, ended: std::time::Instant, lasted: Duration, hashrate: f32) {
+        self.0
+            .retain(|sample| ended.saturating_duration_since(sample.ended) < Self::HOUR);
+        self.0.push(Sample {
+            ended,
+            lasted,
+            hashrate,
+        });
+    }
+
+    // The time of the last hour without a run counts as zero.
+    pub fn average(&self, now: std::time::Instant) -> f32 {
+        let sent = self.0.iter().map(|sample| {
+            let since_end = now.saturating_duration_since(sample.ended);
+            let inside_hour = Self::HOUR.saturating_sub(since_end).min(sample.lasted);
+            sample.hashrate * inside_hour.as_secs_f32()
+        });
+        sent.sum::<f32>() / Self::HOUR.as_secs_f32()
     }
 }
 
 impl PubXvbApi {
     pub fn new() -> Self {
         Self::default()
-    }
-    pub fn update_samples_timeframe(&mut self) {
-        let timeframe_secs = self.algo_config.timeframe.as_secs();
-        let capacity = (3600 / timeframe_secs) as usize;
-        let mut vec = BoundedVecDeque::new(capacity);
-        for _ in 0..capacity {
-            vec.push_back(0.0f32);
-        }
-        self.p2pool_sent_last_hour_samples = SamplesAverageHour(vec);
     }
     // The issue with just doing [gui_api = pub_api] is that values get overwritten.
     // This doesn't matter for any of the values EXCEPT for the output,  so we must
@@ -550,6 +555,9 @@ impl PubXvbApi {
         let algo_config = std::mem::take(&mut gui_api.algo_config);
         // The console readers of the miners read the timeframe there.
         pub_api.algo_config = algo_config.clone();
+        // The algorithm writes both in the GUI API.
+        pub_api.p2pool_sent_last_hour_samples = gui_api.p2pool_sent_last_hour_samples.clone();
+        pub_api.stats_priv.time_donated = gui_api.stats_priv.time_donated;
         let runtime_mode = std::mem::take(&mut gui_api.runtime_mode);
         if !buf.is_empty() {
             output.push_str(&buf);
@@ -1705,6 +1713,66 @@ mod tests {
         PubXvbApi::combine_gui_pub_api(&mut gui, &mut api);
         assert_eq!(api.algo_config.timeframe, Duration::from_mins(30));
         assert_eq!(gui.algo_config.timeframe, Duration::from_mins(30));
+    }
+
+    #[test]
+    fn the_values_that_the_algorithm_keeps_between_its_runs_outlive_a_refresh_of_the_gui_api() {
+        let mut gui = PubXvbApi::new();
+        let ended = std::time::Instant::now();
+        let samples = &mut gui.p2pool_sent_last_hour_samples;
+        samples.push(ended, 5 * MINUTE, 1200.0);
+        gui.stats_priv.time_donated = 60.0;
+        let mut api = PubXvbApi::new();
+        PubXvbApi::combine_gui_pub_api(&mut gui, &mut api);
+        assert_eq!(gui.p2pool_sent_last_hour_samples.average(ended), 100.0);
+        let (gui, api) = (Mutex::new(gui), Mutex::new(api));
+        show_private_stats(&gui, &api);
+        assert_eq!(gui.lock().unwrap().stats_priv.time_donated, 60.0);
+    }
+
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn an_hour_of_xvb_runs_averages_the_hashrate_they_sent_to_p2pool() {
+        let start = std::time::Instant::now();
+        let mut samples = SamplesAverageHour::default();
+        samples.push(start + 30 * MINUTE, 30 * MINUTE, 1000.0);
+        samples.push(start + 60 * MINUTE, 30 * MINUTE, 2000.0);
+        assert_eq!(samples.average(start + 60 * MINUTE), 1500.0);
+    }
+
+    #[test]
+    fn the_time_of_the_last_hour_without_an_xvb_run_counts_as_zero() {
+        let start = std::time::Instant::now();
+        let mut samples = SamplesAverageHour::default();
+        samples.push(start + 5 * MINUTE, 5 * MINUTE, 1200.0);
+        assert_eq!(samples.average(start + 5 * MINUTE), 100.0);
+    }
+
+    #[test]
+    fn an_xvb_run_partly_inside_the_last_hour_counts_for_that_part() {
+        let start = std::time::Instant::now();
+        let mut samples = SamplesAverageHour::default();
+        samples.push(start + 10 * MINUTE, 10 * MINUTE, 3600.0);
+        // The last five minutes of the run are inside the hour.
+        assert_eq!(samples.average(start + 65 * MINUTE), 300.0);
+    }
+
+    #[test]
+    fn an_xvb_run_that_ended_more_than_an_hour_ago_counts_for_nothing() {
+        let start = std::time::Instant::now();
+        let mut samples = SamplesAverageHour::default();
+        samples.push(start + 5 * MINUTE, 5 * MINUTE, 1200.0);
+        assert_eq!(samples.average(start + 66 * MINUTE), 0.0);
+    }
+
+    #[test]
+    fn the_sample_of_an_xvb_run_is_dropped_once_a_run_ends_an_hour_after_it() {
+        let start = std::time::Instant::now();
+        let mut samples = SamplesAverageHour::default();
+        samples.push(start + 5 * MINUTE, 5 * MINUTE, 1200.0);
+        samples.push(start + 66 * MINUTE, 5 * MINUTE, 1200.0);
+        assert_eq!(samples.0.len(), 1);
     }
 
     #[test]

@@ -18,7 +18,7 @@
 use std::{
     fmt::{Debug, Display},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use log::info;
@@ -80,7 +80,7 @@ impl Algorithm {
             .lock()
             .unwrap()
             .p2pool_sent_last_hour_samples
-            .average() as u64;
+            .average(Instant::now()) as u64;
         let p2pool_local_hashrate = p2pool_api.lock().unwrap().hashrate_15m;
         let p2pool_sidechain_hashrate = p2pool_api.lock().unwrap().sidechain_ehr as u64;
         let xvb_24h_avg = xvb_api.lock().unwrap().stats_priv.donor_24hr_avg;
@@ -136,6 +136,7 @@ impl Algorithm {
         };
         info!("Run of a decision of the distribution algorithm");
 
+        let started = Instant::now();
         if let Err(e) = distributor.run_decision(gui_api_xvb).await {
             output_console(
                 &mut gui_api_xvb.lock().unwrap().output,
@@ -163,8 +164,7 @@ impl Algorithm {
             .lock()
             .unwrap()
             .p2pool_sent_last_hour_samples
-            .0
-            .push_back(hr_sent_p2pool);
+            .push(Instant::now(), started.elapsed(), hr_sent_p2pool);
     }
     fn decision_cause_msg(&self, cause: DecisionCause) -> String {
         match cause {
