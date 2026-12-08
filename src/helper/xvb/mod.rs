@@ -412,7 +412,7 @@ impl Helper {
                                     let win_current = pub_api.lock().unwrap().stats_pub.winner == Helper::head_tail_of_monero_address(&state_p2pool.address).as_str();                                    pub_api.lock().unwrap().stats_priv.win_current = win_current;
                                    // apply private data immediately to gui_api as we need to use gui_api for the algorithm because some
                                    // options in the UI can be changed by the user without a restart
-                                   gui_api.lock().unwrap().stats_priv = pub_api.lock().unwrap().stats_priv.clone();
+                                   show_private_stats(&gui_api, &pub_api);
                                 }
                                 let hashrate = hashrate_provider.current_controllable_hr();
                                 let difficulty_data_is_ready = gui_api_p2pool.lock().unwrap().p2pool_difficulty_u64 > 100_000;
@@ -793,6 +793,11 @@ fn retry_leave(
             sleep(pause).await;
         }
     })));
+}
+// The helper loop holds [gui_api] while it waits for [pub_api].
+fn show_private_stats(gui_api: &Mutex<PubXvbApi>, pub_api: &Mutex<PubXvbApi>) {
+    let stats_priv = pub_api.lock().unwrap().stats_priv.clone();
+    gui_api.lock().unwrap().stats_priv = stats_priv;
 }
 // A check of the XvB pool writes the state of XvB when it ends: the one in [slot] is cancelled.
 fn replace_check(slot: &Mutex<Option<JoinHandle<()>>>, check: JoinHandle<()>) {
@@ -2384,6 +2389,19 @@ mod tests {
         let left = tokio::time::timeout(Duration::from_secs(2), leaving).await;
         left.expect("the tries go on").unwrap();
         change.assert_async().await;
+    }
+
+    #[test]
+    fn the_private_stats_of_xvb_are_shown_while_the_helper_loop_holds_the_gui_api() {
+        let gui = Arc::new(Mutex::new(PubXvbApi::new()));
+        let api = Arc::new(Mutex::new(PubXvbApi::new()));
+        let held = gui.lock().unwrap();
+        let shown = thread::spawn(enc!((gui, api) move || show_private_stats(&gui, &api)));
+        thread::sleep(Duration::from_millis(100));
+        // The helper loop takes the public API next.
+        assert!(api.try_lock().is_ok());
+        drop(held);
+        shown.join().unwrap();
     }
 
     fn xmrig_proxy(state: ProcessState) -> Process {
