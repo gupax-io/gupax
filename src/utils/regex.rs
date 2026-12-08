@@ -118,14 +118,53 @@ pub struct XmrigRegex {
 impl XmrigRegex {
     fn new() -> Self {
         Self {
-            not_mining: Regex::new("no active pools, stop mining").unwrap(),
+            // XMRig-Proxy ends the line at `stop`.
+            not_mining: Regex::new("no active pools, stop").unwrap(),
             timeout: Regex::new("timeout").unwrap(),
             new_job: Regex::new("new job").unwrap(),
-            valid_conn: Regex::new("upstreams active: 1").unwrap(),
-            invalid_conn: Regex::new("error: 1").unwrap(),
-            // we don't want to include connections status from xmrig-proxy that show the number of errors
-            error: Regex::new(r"error: \D").unwrap(),
+            valid_conn: Regex::new("upstreams active: [1-9]").unwrap(),
+            invalid_conn: Regex::new("error: [1-9]").unwrap(),
+            // What XMRig and XMRig-Proxy print about their pool. XMRig-Proxy prints other errors
+            // about its miners.
+            error: Regex::new(
+                r#"(DNS|connect|read|write|job) error: |login error code: |error: ".*", code: "#,
+            )
+            .unwrap(),
         }
+    }
+
+    pub fn failure(&self, line: &str) -> bool {
+        !self.valid_conn.is_match(line)
+            && (self.timeout.is_match(line)
+                || self.invalid_conn.is_match(line)
+                || self.error.is_match(line)
+                || self.not_mining.is_match(line))
+    }
+
+    // A connect error names its pool before the address tried.
+    pub fn failed_pool(&self, line: &str, proxy_port: u16, p2pool_port: u16) -> Option<Pool> {
+        let failure = self.error.find(line).or_else(|| self.timeout.find(line))?;
+        line[..failure.start()].split_whitespace().find_map(|word| {
+            let word = word
+                .strip_prefix('[')
+                .and_then(|word| word.strip_suffix(']'))
+                .unwrap_or(word);
+            Pool::at(word, proxy_port, p2pool_port)
+        })
+    }
+
+    // A failure line that names a pool is about that pool.
+    pub fn lost_pool(
+        &self,
+        line: &str,
+        held: Option<&Pool>,
+        proxy_port: u16,
+        p2pool_port: u16,
+    ) -> bool {
+        self.failure(line)
+            && self
+                .failed_pool(line, proxy_port, p2pool_port)
+                .is_none_or(|failed| held.is_none_or(|held| failed.same_as(held)))
     }
 }
 
@@ -191,10 +230,29 @@ pub fn contains_no_payout(s: &str) -> bool {
 pub fn detect_pool_xmrig(s: &str, proxy_port: u16, p2pool_port: u16) -> Option<Pool> {
     static CURRENT_SHARE: Lazy<Regex> =
         Lazy::new(|| Regex::new(r"(use pool|new job from) (?P<pool>.*:\d{1,5})(| diff)").unwrap());
-    if let Some(c) = CURRENT_SHARE.captures(s)
-        && let Some(m) = c.name("pool")
-    {
-        match m.as_str() {
+    let pool_of = |address: &str| Pool::at(address, proxy_port, p2pool_port);
+    let lines: Vec<_> = CURRENT_SHARE.captures_iter(s).collect();
+    // [s] can hold the lines of a second. Its last connection gives the pool: an upstream that
+    // has yet to move still prints jobs of the pool it leaves.
+    let mut connections = lines.iter().rev().filter(|c| &c[1] == "use pool");
+    if let Some(pool) = connections.find_map(|c| pool_of(&c["pool"])) {
+        return Some(pool);
+    }
+    if let Some(pool) = lines.iter().rev().find_map(|c| pool_of(&c["pool"])) {
+        return Some(pool);
+    }
+    if !lines.is_empty() {
+        warn!(
+            "a line on xmrig console was detected as using a new pool but the syntax was not recognized or it was not a pool useable for the algorithm."
+        );
+    }
+    None
+}
+impl Pool {
+    // XMRig and XMRig-Proxy never use port 0 for a pool.
+    pub const NO_PORT: u16 = 0;
+    pub fn at(address: &str, proxy_port: u16, p2pool_port: u16) -> Option<Self> {
+        match address {
             // if user change address of local p2pool, it could create issue
             x if x.contains("127.0.0.1") || x.starts_with("localhost:") => {
                 let port = x.split_once(":").unwrap_or_default().1.parse::<u16>();
@@ -218,11 +276,8 @@ pub fn detect_pool_xmrig(s: &str, proxy_port: u16, p2pool_port: u16) -> Option<P
                 }
             }
         }
+        None
     }
-    warn!(
-        "a line on xmrig console was detected as using a new pool but the syntax was not recognized or it was not a pool useable for the algorithm."
-    );
-    None
 }
 pub fn estimated_hr(s: &str) -> Option<f32> {
     static CURRENT_SHARE: Lazy<Regex> = Lazy::new(|| {
@@ -270,14 +325,6 @@ pub fn pplns_window_nb_blocks(l: &str) -> Option<u64> {
 }
 pub fn contains_node(l: &str) -> bool {
     static LINE_SHARE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(Monero node|host )").unwrap());
-    LINE_SHARE.is_match(l)
-}
-pub fn contains_timeout(l: &str) -> bool {
-    static LINE_SHARE: Lazy<Regex> = Lazy::new(|| Regex::new(r"timeout").unwrap());
-    LINE_SHARE.is_match(l)
-}
-pub fn contains_error(l: &str) -> bool {
-    static LINE_SHARE: Lazy<Regex> = Lazy::new(|| Regex::new(r"error").unwrap());
     LINE_SHARE.is_match(l)
 }
 pub fn contains_usepool(l: &str) -> bool {
@@ -390,9 +437,95 @@ mod test {
         let text2 = "[2022-02-12 12:49:30.311]  net      new job from 192.168.2.1:3333 diff 402K algo rx/0 height 2241142 (11 tx)";
         assert_eq!(
             r.not_mining.find(text).unwrap().as_str(),
-            "no active pools, stop mining"
+            "no active pools, stop"
         );
         assert_eq!(r.new_job.find(text2).unwrap().as_str(), "new job");
+    }
+
+    // Lines of XMRig 6.26.0 and XMRig-Proxy 6.27.0, read from their console.
+    const REFUSED: &str = "[2026-12-07 22:02:55.200]  net      127.0.0.1:4301 127.0.0.1 connect error: \"connection refused\"";
+    const READ_ERROR: &str =
+        "[2026-12-07 22:05:17.929]  net      127.0.0.1:4302 read error: \"end of file\"";
+    const NO_POOL: &str = "[2026-12-07 22:05:17.929]  net      0000 no active pools, stop";
+
+    #[test]
+    fn xmrig_error_matches_the_failures_of_a_pool() {
+        for line in [
+            "[2026-12-07 22:08:12.959]  net      nonexistent.invalid:3333 DNS error: \"unknown node or service\"",
+            REFUSED,
+            READ_ERROR,
+            "[2026-12-07 22:08:07.950]  net      127.0.0.1:4306 login error code: 6",
+            "[2026-12-07 22:08:02.950]  net      127.0.0.1:4305 error: \"Unauthenticated\", code: -1",
+            // Written after the format strings of both binaries.
+            "net      eu.xmrvsbeast.com:4247 write error: \"broken pipe\"",
+            "net      eu.xmrvsbeast.com:4247 job error: \"Invalid algorithm.\"",
+        ] {
+            assert!(XMRIG_REGEX.error.is_match(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn failure_of_another_pool_keeps_the_held_one() {
+        let held = Pool::XvBEurope(String::new());
+        assert!(!XMRIG_REGEX.lost_pool(REFUSED, Some(&held), 3355, 4301));
+        assert!(!XMRIG_REGEX.lost_pool(READ_ERROR, Some(&held), 3355, 4301));
+    }
+
+    #[test]
+    fn failure_of_the_held_pool_loses_it() {
+        let held = Pool::P2pool(4301);
+        assert!(XMRIG_REGEX.lost_pool(REFUSED, Some(&held), 3355, 4301));
+        let held = Pool::XvBEurope(String::new());
+        let refused = REFUSED.replace(
+            "127.0.0.1:4301 127.0.0.1",
+            "eu.xmrvsbeast.com:4247 2001:db8::1",
+        );
+        assert!(XMRIG_REGEX.lost_pool(&refused, Some(&held), 3355, 3333));
+    }
+
+    #[test]
+    fn failure_of_the_held_port_of_p2pool_loses_it_once_p2pool_listens_on_another_one() {
+        // The line names a custom pool at the address of the held one.
+        let held = Pool::P2pool(4301);
+        assert!(XMRIG_REGEX.lost_pool(REFUSED, Some(&held), 3355, 4302));
+    }
+
+    #[test]
+    fn failure_of_another_custom_pool_keeps_the_held_one() {
+        let refused = REFUSED.replace("127.0.0.1:4301", "main.example:3333");
+        let backup = Pool::Custom("backup.example".to_string(), 3333);
+        assert!(!XMRIG_REGEX.lost_pool(&refused, Some(&backup), 3355, 4301));
+        let main = Pool::Custom("main.example".to_string(), 3333);
+        assert!(XMRIG_REGEX.lost_pool(&refused, Some(&main), 3355, 4301));
+    }
+
+    #[test]
+    fn xmrig_proxy_without_active_pool_lost_the_held_one() {
+        let held = Pool::XvBEurope(String::new());
+        assert!(XMRIG_REGEX.lost_pool(NO_POOL, Some(&held), 3355, 3333));
+    }
+
+    #[test]
+    fn timeout_names_its_pool() {
+        // Format held by the XMRig-Proxy binary.
+        let line = "[eu.xmrvsbeast.com:4247] timeout";
+        let p2pool = Pool::P2pool(3333);
+        assert!(!XMRIG_REGEX.lost_pool(line, Some(&p2pool), 3355, 3333));
+        let xvb = Pool::XvBEurope(String::new());
+        assert!(XMRIG_REGEX.lost_pool(line, Some(&xvb), 3355, 3333));
+    }
+
+    #[test]
+    fn xmrig_error_skips_the_other_lines_of_xmrig_proxy() {
+        for line in [
+            "[miner] accept error: \"too many open files\"",
+            "[0.0.0.0:3355] listen error: \"address already in use\"",
+            "[192.0.2.7:51000] new connection error: \"too many open files\"",
+            "Failed to bind \"0.0.0.0:3355\" error: \"TLS not available\".",
+            "* upstreams active: 1 sleep: 0 error: 0 total: 1",
+        ] {
+            assert!(!XMRIG_REGEX.error.is_match(line), "{line}");
+        }
     }
 
     #[test]
@@ -403,5 +536,37 @@ mod test {
             matches!(&pool, Some(Pool::Custom(host, 4247)) if host == "na.xmrvsbeast.com"),
             "{pool:?}"
         );
+    }
+
+    #[test]
+    fn several_active_upstreams_are_a_valid_connection() {
+        let line = "* upstreams active: 2 sleep: 0 error: 0 total: 2";
+        assert!(XMRIG_REGEX.valid_conn.is_match(line));
+    }
+
+    #[test]
+    fn several_failed_upstreams_are_a_lost_pool() {
+        let line = "* upstreams active: 0 sleep: 0 error: 2 total: 2";
+        assert!(XMRIG_REGEX.lost_pool(line, None, 3355, 3333));
+    }
+
+    const XVB_JOB: &str =
+        "net      0000 new job from eu.xmrvsbeast.com:4247 diff 100001 algo rx/0 height 3368000\n";
+
+    #[test]
+    fn pool_line_that_is_not_understood_keeps_the_pool_of_the_lines_before_it() {
+        let lines = format!("{XVB_JOB}net      0000 use pool example.com:99999  192.0.2.1 \n");
+        let pool = detect_pool_xmrig(&lines, 3355, 3333);
+        assert!(matches!(pool, Some(Pool::XvBEurope(_))), "{pool:?}");
+    }
+
+    #[test]
+    fn last_connection_gives_the_pool_while_an_upstream_still_gets_jobs_of_the_previous_one() {
+        let lines = format!(
+            "net      0000 use pool eu.xmrvsbeast.com:4247 TLSv1.3 192.0.2.1 \n{XVB_JOB}\
+             net      0001 new job from 127.0.0.1:3333 diff 100001 algo rx/0 height 3368000\n"
+        );
+        let pool = detect_pool_xmrig(&lines, 3355, 3333);
+        assert!(matches!(pool, Some(Pool::XvBEurope(_))), "{pool:?}");
     }
 }

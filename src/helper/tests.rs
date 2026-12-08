@@ -1044,7 +1044,6 @@ Uptime         = 0h 2m 4s
             &not_alive(ProcessName::P2pool).lock().unwrap(),
             &Arc::new(Mutex::new(ImgP2pool::new())),
             &P2pool::default(),
-            &XmrigProxy::default(),
         );
         assert_eq!(public.output, "to show\n");
         assert!(
@@ -1076,7 +1075,6 @@ Uptime         = 0h 2m 4s
             not_alive(ProcessName::P2pool),
             &P2pool::default(),
             &Arc::new(Mutex::new(ImgP2pool::new())),
-            &XmrigProxy::default(),
         ));
         assert_eq!(
             *output_pub.lock().unwrap(),

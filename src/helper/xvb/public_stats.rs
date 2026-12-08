@@ -90,7 +90,16 @@ impl XvbPubStats {
         process: &Arc<Mutex<Process>>,
     ) {
         debug!("XvB Watchdog | Attempting HTTP public API request...");
-        match XvbPubStats::request_api(client).await {
+        let stats = XvbPubStats::request_api(client).await;
+        Self::after_request(stats, gui_api, pub_api, process);
+    }
+    fn after_request(
+        stats: anyhow::Result<Self>,
+        gui_api: &Mutex<PubXvbApi>,
+        pub_api: &Mutex<PubXvbApi>,
+        process: &Mutex<Process>,
+    ) {
+        match stats {
             Ok(new_data) => {
                 debug!("XvB Watchdog | HTTP API request OK");
                 pub_api.lock().unwrap().stats_pub = new_data;
@@ -102,7 +111,7 @@ impl XvbPubStats {
                         "requests for public API are now working",
                         ProcessName::Xvb,
                     );
-                    process.lock().unwrap().state = ProcessState::Syncing;
+                    super::nodes::set_state(process, ProcessState::Syncing);
                 }
             }
             Err(err) => {
@@ -126,6 +135,38 @@ impl XvbPubStats {
                 );
                 pub_api.lock().unwrap().stats_pub = XvbPubStats::default();
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::XvbPubStats;
+    use crate::helper::xvb::PubXvbApi;
+    use crate::helper::{Process, ProcessName, ProcessSignal, ProcessState};
+
+    // The state of an XvB whose requests failed, with `signal` raised, once its public stats
+    // answer.
+    fn after_answer(signal: ProcessSignal) -> ProcessState {
+        let mut xvb = Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+        (xvb.state, xvb.signal) = (ProcessState::Failed, signal);
+        let xvb = Mutex::new(xvb);
+        let api = || Mutex::new(PubXvbApi::new());
+        XvbPubStats::after_request(Ok(XvbPubStats::default()), &api(), &api(), &xvb);
+        xvb.into_inner().unwrap().state
+    }
+
+    #[test]
+    fn xvb_leaves_the_failed_state_once_its_public_stats_answer() {
+        assert_eq!(after_answer(ProcessSignal::None), ProcessState::Syncing);
+    }
+
+    #[test]
+    fn a_stop_or_a_restart_of_xvb_keeps_its_state_when_its_public_stats_answer() {
+        for signal in [ProcessSignal::Stop, ProcessSignal::Restart] {
+            assert_eq!(after_answer(signal), ProcessState::Failed);
         }
     }
 }

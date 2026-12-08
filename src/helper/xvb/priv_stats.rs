@@ -96,7 +96,15 @@ impl XvbPrivStats {
         gui_api: &Arc<Mutex<PubXvbApi>>,
         process: &Arc<Mutex<Process>>,
     ) {
-        match XvbPrivStats::request_api(client, address).await {
+        let stats = XvbPrivStats::request_api(client, address).await;
+        Self::after_request(stats, gui_api, process);
+    }
+    fn after_request(
+        stats: anyhow::Result<Self>,
+        gui_api: &Mutex<PubXvbApi>,
+        process: &Mutex<Process>,
+    ) {
+        match stats {
             Ok(new_data) => {
                 debug!("XvB Watchdog | HTTP API request OK");
                 gui_api.lock().unwrap().stats_priv.fails = new_data.fails;
@@ -110,7 +118,7 @@ impl XvbPrivStats {
                         "requests for public API are now working",
                         ProcessName::Xvb,
                     );
-                    process.lock().unwrap().state = ProcessState::Syncing;
+                    super::nodes::set_state(process, ProcessState::Syncing);
                 }
                 // if last request failed, we are now ready to show stats again and maybe be alive next loop.
             }
@@ -118,7 +126,8 @@ impl XvbPrivStats {
                 warn!(
                     "XvB Watchdog | Could not send HTTP private API request to: {XVB_URL}\n:{err}"
                 );
-                if process.lock().unwrap().state != ProcessState::Failed {
+                let state = process.lock().unwrap().state;
+                if !matches!(state, ProcessState::Failed | ProcessState::Unresponsive) {
                     output_console(
                         &mut gui_api.lock().unwrap().output,
                         "Failure to retrieve private stats \nWill retry shortly...",
@@ -131,8 +140,79 @@ impl XvbPrivStats {
                     "request to get private API failed",
                     ProcessName::Xvb,
                 );
-                process.lock().unwrap().state = ProcessState::Failed;
+                super::nodes::set_state(process, ProcessState::Failed);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::XvbPrivStats;
+    use crate::helper::xvb::PubXvbApi;
+    use crate::helper::{Process, ProcessName, ProcessSignal, ProcessState};
+
+    fn xvb(state: ProcessState, signal: ProcessSignal) -> Process {
+        let mut xvb = Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+        (xvb.state, xvb.signal) = (state, signal);
+        xvb
+    }
+
+    // The state of `xvb` once a request of its private stats ended with `stats`.
+    fn after_request(xvb: Process, stats: anyhow::Result<XvbPrivStats>) -> ProcessState {
+        let xvb = Mutex::new(xvb);
+        XvbPrivStats::after_request(stats, &Mutex::new(PubXvbApi::new()), &xvb);
+        xvb.into_inner().unwrap().state
+    }
+
+    fn answer() -> anyhow::Result<XvbPrivStats> {
+        Ok(XvbPrivStats::default())
+    }
+
+    fn failure() -> anyhow::Result<XvbPrivStats> {
+        Err(anyhow::anyhow!("no answer"))
+    }
+
+    #[test]
+    fn xvb_fails_with_the_request_of_its_private_stats_until_the_next_answer() {
+        let alive = xvb(ProcessState::Alive, ProcessSignal::None);
+        assert_eq!(after_request(alive, failure()), ProcessState::Failed);
+        let failed = xvb(ProcessState::Failed, ProcessSignal::None);
+        assert_eq!(after_request(failed, answer()), ProcessState::Syncing);
+    }
+
+    #[test]
+    fn a_failed_request_of_the_private_stats_keeps_the_checks_of_an_offline_xvb_pool() {
+        let offline = xvb(ProcessState::Unresponsive, ProcessSignal::None);
+        assert_eq!(
+            after_request(offline, failure()),
+            ProcessState::Unresponsive
+        );
+    }
+
+    #[test]
+    fn the_private_stats_failures_of_an_offline_xvb_pool_tell_their_retry_at_most_once() {
+        let offline = Mutex::new(xvb(ProcessState::Unresponsive, ProcessSignal::None));
+        let gui = Mutex::new(PubXvbApi::new());
+        for _ in 0..2 {
+            XvbPrivStats::after_request(failure(), &gui, &offline);
+        }
+        let console = gui.into_inner().unwrap().output;
+        assert!(
+            console.matches("Will retry shortly").count() <= 1,
+            "{console}"
+        );
+    }
+
+    #[test]
+    fn a_stop_or_a_restart_of_xvb_keeps_its_state_when_a_request_of_its_private_stats_ends() {
+        for signal in [ProcessSignal::Stop, ProcessSignal::Restart] {
+            let alive = xvb(ProcessState::Alive, signal.clone());
+            assert_eq!(after_request(alive, failure()), ProcessState::Alive);
+            let failed = xvb(ProcessState::Failed, signal);
+            assert_eq!(after_request(failed, answer()), ProcessState::Failed);
         }
     }
 }
