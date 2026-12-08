@@ -84,7 +84,7 @@ impl Distributor {
                 &format!("Sending {duration_fallback:.2}s to {}", fallback),
                 ProcessName::Xvb,
             );
-            if hp.current_pool().as_ref() != Some(fallback) {
+            if !hp.is_on(fallback) {
                 hp.update_config(fallback).await?;
             }
             info!("sleeping for fallback");
@@ -110,7 +110,7 @@ impl Distributor {
                     &format!("Sending {duration_target:.2}s to {}", target.pool),
                     ProcessName::Xvb,
                 );
-                if hp.current_pool().as_ref() != Some(&target.pool) {
+                if !hp.is_on(&target.pool) {
                     hp.update_config(&target.pool).await?;
                 }
                 info!("sleeping for target");

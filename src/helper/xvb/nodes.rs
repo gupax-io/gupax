@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use std::time::Instant;
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -36,7 +37,7 @@ use crate::{
     },
     utils::{
         node_latency::port_ping,
-        regex::{contains_error, contains_timeout, contains_usepool, detect_pool_xmrig},
+        regex::{XMRIG_REGEX, contains_usepool, detect_pool_xmrig},
     },
 };
 
@@ -100,6 +101,11 @@ impl Pool {
         }
     }
 
+    // [Pool] compares by kind: pools are told apart by their address.
+    pub fn same_as(&self, other: &Self) -> bool {
+        (self.url(), self.port()) == (other.url(), other.port())
+    }
+
     pub async fn check_xvb_pool(
         pub_api_xvb: &Arc<Mutex<PubXvbApi>>,
         gui_api_xvb: &Arc<Mutex<PubXvbApi>>,
@@ -146,9 +152,7 @@ impl Pool {
             // could be used by xmrig who signal that a node is not joignable
             // or by the start of xvb
             // next iteration of the loop of XvB process will verify if all conditions are met to be alive.
-            if process_xvb.lock().unwrap().state != ProcessState::Syncing {
-                process_xvb.lock().unwrap().state = ProcessState::Syncing;
-            }
+            set_state(process_xvb, ProcessState::Syncing);
             xvb_pool
         } else {
             warn!("XvB | ping for {xvb_pool} failed !");
@@ -158,7 +162,7 @@ impl Pool {
                 "XvB pool ping failed, switching back to local P2Pool",
                 ProcessName::Xvb,
             );
-            process_xvb.lock().unwrap().state = ProcessState::Unresponsive;
+            set_state(process_xvb, ProcessState::Unresponsive);
             p2pool
         };
         pub_api_xvb.lock().unwrap().stats_priv.pool = chosen_pool;
@@ -172,36 +176,101 @@ impl Pool {
         process: ProcessName,
         address: String,
     ) {
-        if contains_error(line) || contains_timeout(line) {
-            let current_node = pub_api_xvb.lock().unwrap().current_pool.clone();
-            if let Some(current_node) = current_node {
-                // updating current node to None, will stop sending signal of FailedNode until new node is set
-                // send signal to update node.
-                warn!("{process} PTY Parse | pool is offline, sending signal to update nodes.");
-                if current_node != Pool::P2pool(p2pool_port) {
-                    process_xvb.lock().unwrap().signal = ProcessSignal::UpdatePools(current_node);
-                }
+        // A local pool read before P2Pool gave its port is held as a custom pool.
+        let p2pool = Pool::P2pool(p2pool_port);
+        if let Some(held @ Pool::Custom(..)) = &mut pub_api_xvb.lock().unwrap().current_pool
+            && held.same_as(&p2pool)
+        {
+            info!("{process} PTY Parse | new pool detected");
+            *held = p2pool;
+        }
+        if XMRIG_REGEX.failure(line) {
+            let (held, selected, checked, timeframe) = {
+                let xvb = pub_api_xvb.lock().unwrap();
+                (
+                    xvb.current_pool.clone(),
+                    xvb.stats_priv.pool.clone(),
+                    xvb.pool_checked,
+                    xvb.algo_config.timeframe,
+                )
+            };
+            let lost = held.as_ref().is_some_and(|held| {
+                XMRIG_REGEX.lost_pool(line, Some(held), proxy_port, p2pool_port)
+            });
+            // A pool that the algorithm sends the hashrate to, which the miner fails to reach.
+            let unreached = XMRIG_REGEX
+                .failed_pool(line, proxy_port, p2pool_port)
+                .filter(|failed| *failed == selected || *failed == Pool::P2pool(p2pool_port));
+            if lost {
+                warn!("{process} PTY Parse | pool is offline.");
+            }
+            // XMRig leaves its pool for the one it is sent to.
+            if lost || (process == ProcessName::Xmrig && unreached.is_some()) {
                 pub_api_xvb.lock().unwrap().current_pool = None;
+            }
+            if let Some(failed) = if lost { held } else { unreached }
+                && matches!(failed, Pool::XvBEurope(_))
+                && !checked_lately(checked, Instant::now(), timeframe)
+            {
+                pub_api_xvb.lock().unwrap().pool_checked = Some(Instant::now());
+                if raise_pool_check(process_xvb, failed.clone()) {
+                    warn!("{process} PTY Parse | sending signal to update nodes for {failed}.");
+                }
             }
         }
         if contains_usepool(line) {
             // need to update current pool because it was updated.
             // if custom pool made by user, it is not supported because algo is deciding which pool to use.
             let pool = detect_pool_xmrig(line, proxy_port, p2pool_port);
+            let held = pub_api_xvb.lock().unwrap().current_pool.clone();
 
             if pool.is_none() {
                 error!("{process} PTY Parse | pool is not understood, switching to backup.");
                 // update with default will check the XvB pool. Will update XvB to use p2pool.
-                process_xvb.lock().unwrap().signal =
-                    ProcessSignal::UpdatePools(Pool::XvBEurope(address));
+                raise_pool_check(process_xvb, Pool::XvBEurope(address));
             } else if
             // if pool detected is different than current pool known by XvB
-            pool != pub_api_xvb.lock().unwrap().current_pool {
-                info!("XMRig PTY Parse | new pool detected");
-                pub_api_xvb.lock().unwrap().current_pool = pool;
+            pool
+                .as_ref()
+                .zip(held.as_ref())
+                .is_none_or(|(pool, held)| pool != held || !pool.same_as(held))
+            {
+                info!("{process} PTY Parse | new pool detected");
+                let mut xvb = pub_api_xvb.lock().unwrap();
+                if matches!(pool, Some(Pool::XvBEurope(_))) {
+                    xvb.pool_checked = None;
+                }
+                xvb.current_pool = pool;
             }
         }
     }
+}
+
+// The loop reads a stop or a restart in the state that raising it set.
+pub(super) fn set_state(process_xvb: &Mutex<Process>, state: ProcessState) {
+    let mut xvb = process_xvb.lock().unwrap();
+    let stopping = matches!(xvb.signal, ProcessSignal::Stop | ProcessSignal::Restart);
+    // The checks of an offline XvB pool go on until it answers.
+    let offline = xvb.state == ProcessState::Unresponsive && state == ProcessState::Failed;
+    if !stopping && !offline {
+        xvb.state = state;
+    }
+}
+
+// Keeps a stop or a restart that XvB has yet to carry out. Tells whether XvB will check its pool.
+pub(super) fn raise_pool_check(process_xvb: &Mutex<Process>, failed: Pool) -> bool {
+    let mut xvb = process_xvb.lock().unwrap();
+    let free = xvb.signal == ProcessSignal::None;
+    if free {
+        xvb.signal = ProcessSignal::UpdatePools(failed);
+    }
+    free
+}
+
+// A check of the pool restarts the run of the algorithm: XvB checks its pool once per
+// [timeframe] while the pool fails for the miner, until the miner reaches it.
+fn checked_lately(checked: Option<Instant>, now: Instant, timeframe: Duration) -> bool {
+    checked.is_some_and(|at| now.duration_since(at) < timeframe)
 }
 
 async fn in_time<T>(
@@ -260,6 +329,8 @@ mod tests {
             String::new(),
             std::path::PathBuf::new(),
         ));
+        // The state of XvB as it starts.
+        xvb.lock().unwrap().state = ProcessState::Middle;
         let xvb_pool = Pool::XvBEurope(String::new());
         Pool::after_ping(online, xvb_pool, Pool::P2pool(3333), &api, &gui, &xvb);
         let pool = api.lock().unwrap().stats_priv.pool.clone();
@@ -285,6 +356,122 @@ mod tests {
             "{console}"
         );
         assert_eq!(state, ProcessState::Unresponsive);
+    }
+
+    #[test]
+    fn a_stop_or_a_restart_of_xvb_keeps_its_state_when_a_check_of_the_pool_ends() {
+        for signal in [ProcessSignal::Stop, ProcessSignal::Restart] {
+            for online in [true, false] {
+                let mut xvb =
+                    Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+                xvb.signal = signal.clone();
+                xvb.state = ProcessState::Middle;
+                let xvb = Mutex::new(xvb);
+                let api = Mutex::new(PubXvbApi::new());
+                let xvb_pool = Pool::XvBEurope(String::new());
+                Pool::after_ping(online, xvb_pool, Pool::P2pool(3333), &api, &api, &xvb);
+                assert_eq!(xvb.lock().unwrap().state, ProcessState::Middle);
+            }
+        }
+    }
+
+    #[test]
+    fn xvb_checks_its_pool_once_per_run_while_the_pool_fails() {
+        let now = Instant::now();
+        let timeframe = Duration::from_mins(1);
+        let before_the_end = now + timeframe - Duration::from_secs(1);
+        assert!(checked_lately(Some(now), before_the_end, timeframe));
+        assert!(!checked_lately(Some(now), now + timeframe, timeframe));
+        assert!(!checked_lately(None, now, timeframe));
+    }
+
+    #[test]
+    fn xvb_checks_its_pool_again_once_the_timeframe_set_by_the_user_has_passed() {
+        let xvb = Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+        let xvb = Arc::new(Mutex::new(xvb));
+        let mut api = PubXvbApi::new();
+        api.current_pool = Some(Pool::XvBEurope(String::new()));
+        api.algo_config.timeframe = Duration::from_mins(1);
+        api.pool_checked = Instant::now().checked_sub(Duration::from_mins(2));
+        let api = Arc::new(Mutex::new(api));
+        // Format held by the XMRig-Proxy binary.
+        let line = "[eu.xmrvsbeast.com:4247] timeout";
+        let reader = ProcessName::XmrigProxy;
+        Pool::update_current_pool(line, 3355, 3333, &xvb, &api, reader, String::new());
+        let signal = xvb.lock().unwrap().signal.clone();
+        assert!(
+            matches!(signal, ProcessSignal::UpdatePools(_)),
+            "{signal:?}"
+        );
+    }
+
+    #[test]
+    fn xvb_holds_the_custom_pool_that_its_miner_changed_to() {
+        let xvb = Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+        let xvb = Arc::new(Mutex::new(xvb));
+        let api = Arc::new(Mutex::new(PubXvbApi {
+            current_pool: Some(Pool::Custom("a.example".to_string(), 3333)),
+            ..PubXvbApi::new()
+        }));
+        let line = "net      use pool b.example:3333 TLSv1.3 192.0.2.1";
+        let reader = ProcessName::Xmrig;
+        Pool::update_current_pool(line, 3355, 3333, &xvb, &api, reader, String::new());
+        let held = api.lock().unwrap().current_pool.clone();
+        assert!(
+            matches!(&held, Some(Pool::Custom(host, 3333)) if host == "b.example"),
+            "{held:?}"
+        );
+    }
+
+    #[test]
+    fn xvb_holds_the_port_of_p2pool_that_its_miner_changed_to() {
+        let xvb = Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+        let xvb = Arc::new(Mutex::new(xvb));
+        let api = Arc::new(Mutex::new(PubXvbApi {
+            current_pool: Some(Pool::P2pool(3333)),
+            ..PubXvbApi::new()
+        }));
+        let line = "net      use pool 127.0.0.1:3334  127.0.0.1";
+        let reader = ProcessName::Xmrig;
+        Pool::update_current_pool(line, 3355, 3334, &xvb, &api, reader, String::new());
+        let held = api.lock().unwrap().current_pool.clone();
+        assert!(matches!(held, Some(Pool::P2pool(3334))), "{held:?}");
+    }
+
+    #[test]
+    fn xvb_holds_a_local_pool_as_custom_once_p2pool_listens_on_another_port() {
+        let xvb = Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+        let xvb = Arc::new(Mutex::new(xvb));
+        let api = Arc::new(Mutex::new(PubXvbApi {
+            current_pool: Some(Pool::P2pool(3334)),
+            ..PubXvbApi::new()
+        }));
+        let line = "net      use pool 127.0.0.1:3334  127.0.0.1";
+        let reader = ProcessName::Xmrig;
+        Pool::update_current_pool(line, 3355, 3333, &xvb, &api, reader, String::new());
+        let held = api.lock().unwrap().current_pool.clone();
+        assert!(
+            matches!(&held, Some(Pool::Custom(host, 3334)) if host == "127.0.0.1"),
+            "{held:?}"
+        );
+    }
+
+    #[test]
+    fn xvb_holds_a_custom_pool_as_p2pool_once_p2pool_listens_on_its_port() {
+        let xvb = Process::new(ProcessName::Xvb, String::new(), std::path::PathBuf::new());
+        let xvb = Arc::new(Mutex::new(xvb));
+        let api = Arc::new(Mutex::new(PubXvbApi {
+            current_pool: Some(Pool::Custom("127.0.0.1".to_string(), 3334)),
+            ..PubXvbApi::new()
+        }));
+        let line = "miner    speed 10s/60s/15m 1000.0 1000.0 n/a H/s max 1000.0 H/s";
+        let reader = ProcessName::Xmrig;
+        Pool::update_current_pool(line, 3355, 3333, &xvb, &api, reader, String::new());
+        let held = api.lock().unwrap().current_pool.clone();
+        assert!(matches!(held, Some(Pool::Custom(_, 3334))), "{held:?}");
+        Pool::update_current_pool(line, 3355, 3334, &xvb, &api, reader, String::new());
+        let held = api.lock().unwrap().current_pool.clone();
+        assert!(matches!(held, Some(Pool::P2pool(3334))), "{held:?}");
     }
 
     #[tokio::test]

@@ -17,9 +17,13 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 use std::time::Instant;
 
 use crate::XMRIG_API_CONFIG_ENDPOINT;
+use crate::helper::Helper;
 use crate::helper::Pool;
 use crate::helper::xrig::xmrig::PubXmrigApi;
 use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
@@ -134,10 +138,67 @@ impl HashrateProvider {
         }
     }
 
+    // The console shows a pool once connected to it: the pool is unknown from a change until the
+    // console shows it, and while changes to several pools are on record.
     pub fn current_pool(&self) -> Option<Pool> {
-        match self {
+        let shown = match self {
             Self::Xmrig(api, _, _) => api.lock().unwrap().pool.clone(),
             Self::Proxy(api, _, _) => api.lock().unwrap().pool.clone(),
+        };
+        let mut sent = self.may_be_on().into_iter().map(|(pool, _)| pool);
+        let Some(sent_to) = sent.next().flatten() else {
+            // With no change answered, the pool of the start options is one more pool on record.
+            return if sent.next().is_some() { None } else { shown };
+        };
+        if sent.flatten().any(|pool| !pool.same_as(&sent_to)) {
+            return None;
+        }
+        // A miner goes back to the pool it was sent to once its dev donation ends.
+        if shown.as_ref().is_some_and(Helper::dev_donation) {
+            return Some(sent_to);
+        }
+        let on_sent_to = shown.is_some_and(|pool| pool.same_as(&sent_to));
+        on_sent_to.then_some(sent_to)
+    }
+
+    pub fn is_on(&self, pool: &Pool) -> bool {
+        self.current_pool()
+            .is_some_and(|current| current.same_as(pool))
+    }
+
+    pub fn may_be_on(&self) -> Vec<(Option<Pool>, Instant)> {
+        self.with_record(|record| {
+            let answered = (record.sent_to.clone(), *record.sent_at);
+            let unanswered = record.unanswered.iter();
+            let unanswered = unanswered.map(|change| (Some(change.pool.clone()), change.at));
+            [answered].into_iter().chain(unanswered).collect()
+        })
+    }
+
+    pub fn may_be_on_xvb(&self) -> bool {
+        let sent = self.may_be_on();
+        sent.iter()
+            .any(|(pool, _)| matches!(pool, Some(Pool::XvBEurope(_))))
+    }
+
+    fn with_record<T>(&self, edit: impl FnOnce(Record) -> T) -> T {
+        match self {
+            Self::Xmrig(_, img, _) => {
+                let img = &mut *img.lock().unwrap();
+                edit(Record {
+                    sent_to: &mut img.sent_to,
+                    sent_at: &mut img.sent_at,
+                    unanswered: &mut img.unanswered,
+                })
+            }
+            Self::Proxy(_, img, _) => {
+                let img = &mut *img.lock().unwrap();
+                edit(Record {
+                    sent_to: &mut img.sent_to,
+                    sent_at: &mut img.sent_at,
+                    unanswered: &mut img.unanswered,
+                })
+            }
         }
     }
 
@@ -150,8 +211,13 @@ impl HashrateProvider {
 
     /// Update config of the hashrate provider using it's HTTP API
     pub async fn update_config(&self, target_pool: &Pool) -> Result<(), WorkerError> {
+        self.change_pool(target_pool, API_TIMEOUT).await
+    }
+
+    async fn change_pool(&self, target_pool: &Pool, timeout: Duration) -> Result<(), WorkerError> {
         let url_api = self.url_api_config();
-        edit_config(self.client(), &url_api, &self.token(), |config| {
+        let mut sent = None;
+        let answer = edit_config(self.client(), &url_api, &self.token(), timeout, |config| {
             // modify node configuration
             let uri = format!("{}:{}", target_pool.url(), target_pool.port());
             info!("replacing {self} config from api url {url_api} config with node {target_pool}");
@@ -159,26 +225,128 @@ impl HashrateProvider {
             set_field(config, "/pools/0/user", target_pool.user())?;
             set_field(config, "/pools/0/rig-id", target_pool.user())?;
             set_field(config, "/pools/0/tls", target_pool.tls())?;
-            set_field(config, "/pools/0/keepalive", target_pool.keepalive())
+            set_field(config, "/pools/0/keepalive", target_pool.keepalive())?;
+            // The miner applies a change that is cancelled once sent: its pool is recorded as
+            // the request leaves.
+            let id = self.with_record(|record| record.send(target_pool.clone(), Instant::now()));
+            sent = Some(Sent(self, id));
+            Ok(())
         })
-        .await?;
-        if let Self::Xmrig(_, img, _) = self {
-            img.lock().unwrap().sent_at = Instant::now();
-            img.lock().unwrap().sent_to = Some(target_pool.clone());
+        .await;
+        if let Some(Sent(_, id)) = &sent {
+            self.with_record(|record| record.settle(*id, &answer));
         }
+        answer?;
         info!("{self} | Successfully updated the {self} config");
         Ok(())
     }
 }
+
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+// `at` is the time from which the miner may be on `pool`.
+#[derive(Debug, Clone)]
+pub struct Unanswered {
+    id: u64,
+    pool: Pool,
+    at: Instant,
+    ended: Option<Instant>,
+}
+
+impl Unanswered {
+    pub fn new(pool: Pool, at: Instant) -> Self {
+        Self {
+            id: CHANGES.fetch_add(1, Ordering::Relaxed),
+            pool,
+            at,
+            ended: None,
+        }
+    }
+}
+
+// The request of a pool change, from its send to its end.
+struct Sent<'a>(&'a HashrateProvider, u64);
+
+impl Drop for Sent<'_> {
+    fn drop(&mut self) {
+        self.0.with_record(|record| record.end(self.1));
+    }
+}
+
+// The last pool change that a miner answered, with the time of the answer, then the others that
+// it may have taken after it: it may be on the pool of any of them.
+struct Record<'a> {
+    sent_to: &'a mut Option<Pool>,
+    sent_at: &'a mut Instant,
+    unanswered: &'a mut Vec<Unanswered>,
+}
+
+impl Record<'_> {
+    fn send(self, pool: Pool, at: Instant) -> u64 {
+        let change = Unanswered::new(pool, at);
+        let id = change.id;
+        self.unanswered.push(change);
+        id
+    }
+
+    fn take(&mut self, id: u64) -> Option<Unanswered> {
+        let change = self.unanswered.iter().position(|change| change.id == id)?;
+        Some(self.unanswered.remove(change))
+    }
+
+    fn settle(mut self, id: u64, answer: &Result<(), WorkerError>) {
+        match answer {
+            Ok(()) => {
+                let Some(answered) = self.take(id) else {
+                    return;
+                };
+                if let Some(pool) = self.sent_to.replace(answered.pool) {
+                    // The miner may have taken last the change it answered before, when that
+                    // answer came once this change was sent.
+                    let mut previous = Unanswered::new(pool, *self.sent_at);
+                    previous.ended = Some(*self.sent_at);
+                    self.unanswered.push(previous);
+                }
+                *self.sent_at = Instant::now();
+                // A change that ended before this one was sent reached the miner before it or
+                // never will.
+                let sent = answered.at;
+                self.unanswered
+                    .retain(|change| change.ended.is_none_or(|ended| ended > sent));
+            }
+            Err(err) if err.refused() => {
+                self.take(id);
+            }
+            // A try of the change may have reached the miner.
+            Err(_) => {}
+        }
+    }
+
+    // The miner may still apply a change whose request ended with no answer.
+    fn end(mut self, id: u64) {
+        let Some(mut ended) = self.take(id) else {
+            return;
+        };
+        ended.ended = Some(Instant::now());
+        // This change stands for the ones to the same pool that ended before it.
+        self.unanswered
+            .retain(|change| change.ended.is_none() || !change.pool.same_as(&ended.pool));
+        self.unanswered.push(ended);
+    }
+}
+
+const API_TIMEOUT: Duration = Duration::from_secs(5);
 
 // A PUT replaces the whole config, so each edit starts from the running config.
 async fn edit_config(
     client: &Client,
     url_api: &str,
     token: &str,
+    timeout: Duration,
     edit: impl FnOnce(&mut Value) -> Result<(), WorkerError>,
 ) -> Result<(), WorkerError> {
     let mut config = with_token(client.get(url_api), token)
+        .timeout(timeout)
         .send()
         .await?
         .error_for_status()?
@@ -187,7 +355,7 @@ async fn edit_config(
     edit(&mut config)?;
     with_token(client.put(url_api), token)
         .header("Content-Type", "application/json")
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(timeout)
         .body(config.to_string())
         .send()
         .await?
@@ -247,6 +415,18 @@ pub enum WorkerError {
     Reqwest(#[from] reqwest_middleware::Error),
     #[error("Path {0} does not exist in worker config")]
     MissingField(String),
+}
+
+impl WorkerError {
+    // The miner refuses a change with a client error status.
+    fn refused(&self) -> bool {
+        let status = match self {
+            Self::Json(err) => err.status(),
+            Self::Reqwest(_) => None,
+            Self::MissingField(_) => return true,
+        };
+        status.is_some_and(|status| status.is_client_error())
+    }
 }
 
 #[cfg(test)]

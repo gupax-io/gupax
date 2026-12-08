@@ -2,6 +2,7 @@ use crate::constants::*;
 use crate::disk::state::{P2pool, StartOptionsMode, XmrigProxy, option_values};
 use crate::helper::p2pool::ImgP2pool;
 use crate::helper::xrig::HashrateProvider;
+use crate::helper::xvb::{follows_console, proxy_provides};
 use crate::helper::{Helper, ProcessName, ProcessSignal, ProcessState, check_died};
 use crate::helper::{Pool, PubXvbApi, output, signal_end};
 use crate::helper::{Process, check_user_input, sleep, sleep_end_loop};
@@ -26,6 +27,7 @@ use std::{
 };
 
 use super::Hashrate;
+use super::Unanswered;
 use super::xmrig_proxy::ImgProxy;
 #[cfg(not(target_os = "windows"))]
 use std::process::Command;
@@ -108,8 +110,12 @@ impl Helper {
             }
             // need to verify if pool still working
             // for that need to catch "connect error"
-            // only check if xvb process is used and xmrig-proxy is not.
-            if process_xvb.lock().unwrap().is_alive() && !process_xp.lock().unwrap().is_alive() {
+            // only check if xvb process is used and takes its hashrate from xmrig.
+            let provides = pub_api_xvb.lock().unwrap().proxy_provides;
+            if follows_console(&process_xvb.lock().unwrap())
+                && !provides
+                && !proxy_provides(&process_xp.lock().unwrap(), provides)
+            {
                 let proxy_port = proxy_state
                     .current_ports(
                         process_xp.lock().unwrap().is_alive(),
@@ -801,14 +807,17 @@ impl Helper {
             let p2pool_alive = p2pool_alive && !process_p2pool.lock().unwrap().is_starting();
             let xp_alive = process_xp.lock().unwrap().is_alive().to_owned();
             let xmrig_pool = pub_api.lock().unwrap().pool.to_owned();
-            let sent_to = xmrig_img.lock().unwrap().sent_to.clone();
-            let since_sent = xmrig_img.lock().unwrap().sent_at.elapsed();
-            let xmrig_pool = Self::reached_pool(xmrig_pool, sent_to.as_ref(), since_sent);
             let connection_overdue = pub_api.lock().unwrap().connection_overdue;
-            let sent_to = Self::given_pool(sent_to, start_pool.as_ref(), connection_overdue);
             let p2pool_port = p2pool_state.current_port(p2pool_alive, &p2pool_img.lock().unwrap());
-            let lost =
-                Self::lost_local_pool(&mut mined_pool, xmrig_pool, sent_to, xp_alive, p2pool_port);
+            let lost = Self::lost_pool(
+                hashrate_provider.may_be_on(),
+                &mut mined_pool,
+                xmrig_pool,
+                start_pool.as_ref(),
+                connection_overdue,
+                xp_alive,
+                p2pool_port,
+            );
             if let Some(reason) = Self::move_reason(lost, p2pool_alive, &mut start_pool) {
                 info!(
                     "XMRig Process |  redirect xmrig to p2pool since {reason} and p2pool is alive"
@@ -832,6 +841,22 @@ impl Helper {
 
         // 5. If loop broke, we must be done here.
         info!("XMRig Watchdog | Watchdog thread exiting... Goodbye!");
+    }
+
+    fn lost_pool(
+        sent: Vec<(Option<Pool>, Instant)>,
+        mined: &mut Option<Pool>,
+        shown: Option<Pool>,
+        start_pool: Option<&Pool>,
+        connection_overdue: bool,
+        xp_alive: bool,
+        p2pool_port: u16,
+    ) -> Option<&'static str> {
+        sent.into_iter().find_map(|(sent_to, sent_at)| {
+            let shown = Self::reached_pool(shown.clone(), sent_to.as_ref(), sent_at.elapsed());
+            let sent_to = Self::given_pool(sent_to, start_pool, connection_overdue);
+            Self::lost_local_pool(mined, shown, sent_to, xp_alive, p2pool_port)
+        })
     }
 
     // XMRig is on the pool Gupax last gave it, or else on the last one it showed. `mined` keeps
@@ -891,7 +916,7 @@ impl Helper {
     }
 
     // XMRig also reports its dev donation pool in its output.
-    fn dev_donation(pool: &Pool) -> bool {
+    pub(super) fn dev_donation(pool: &Pool) -> bool {
         let Pool::Custom(host, _) = pool else {
             return false;
         };
@@ -938,7 +963,7 @@ impl Helper {
         let edit = async {
             // The XMRig API answers once XMRig mines.
             summary?;
-            super::edit_config(client, url_api, token, |config| {
+            super::edit_config(client, url_api, token, super::API_TIMEOUT, |config| {
                 // The XMRig --threads option writes to this profile.
                 super::set_field(config, "/cpu/*/threads", threads)
             })
@@ -964,8 +989,9 @@ pub struct ImgXmrig {
     pub api_host: String,
     pub api_port: u16,
     pub token: String,
-    pub sent_to: Option<Pool>, // The pool set by a Simple start or by the last config change
+    pub sent_to: Option<Pool>, // The pool of a Simple start or of the last change XMRig answered
     pub sent_at: Instant,
+    pub unanswered: Vec<Unanswered>,
 }
 
 impl Default for ImgXmrig {
@@ -984,6 +1010,7 @@ impl ImgXmrig {
             token: String::new(),
             sent_to: None,
             sent_at: Instant::now(),
+            unanswered: Vec::new(),
         }
     }
 }
@@ -1203,7 +1230,9 @@ struct Connection {
 
 #[cfg(test)]
 mod tests {
+    use super::super::WorkerError;
     use super::super::url_api_xrig;
+    use super::super::xmrig_proxy::PubXmrigProxyApi;
     use super::*;
     use crate::app::panels::middle::ThreadsGiven;
     use crate::helper::{block_on, not_alive, shell_command, within};
@@ -1345,7 +1374,7 @@ mod tests {
         })
     }
 
-    fn xmrig_answers(api: &mut mockito::ServerGuard, config: &Value) -> mockito::Mock {
+    fn xmrig_answers(api: &mut mockito::Server, config: &Value) -> mockito::Mock {
         api.mock("GET", "/1/config")
             .match_header("authorization", format!("Bearer {TOKEN}").as_str())
             .with_body(config.to_string())
@@ -1360,7 +1389,7 @@ mod tests {
     }
 
     // XMRig as XvB accesses it, with `api` as its API.
-    fn hashrate_provider(api: &mockito::ServerGuard) -> HashrateProvider {
+    fn hashrate_provider(api: &mockito::Server) -> HashrateProvider {
         let img = ImgXmrig {
             api_port: api.socket_address().port(),
             token: TOKEN.to_string(),
@@ -1382,12 +1411,49 @@ mod tests {
         received.assert();
     }
 
-    // The pool recorded for the XMRig watchdog after a pool change.
-    fn sent_to(xmrig: &HashrateProvider) -> Option<Pool> {
-        match xmrig {
-            HashrateProvider::Xmrig(_, img, _) => img.lock().unwrap().sent_to.clone(),
-            HashrateProvider::Proxy(..) => None,
+    // XMRig-Proxy as XvB accesses it, with `api` as its API.
+    fn proxy_provider(api: &mockito::Server) -> HashrateProvider {
+        let img = ImgProxy {
+            api_port: api.socket_address().port(),
+            token: TOKEN.to_string(),
+            ..ImgProxy::new()
+        };
+        HashrateProvider::Proxy(
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            Arc::new(Mutex::new(img)),
+            local_client(),
+        )
+    }
+
+    // Both miners take a pool change the same way.
+    const MINERS: [fn(&mockito::Server) -> HashrateProvider; 2] =
+        [hashrate_provider, proxy_provider];
+
+    fn answered(miner: &HashrateProvider) -> Option<Pool> {
+        miner.with_record(|record| record.sent_to.clone())
+    }
+
+    // The record of a change that `miner` answered at `at`.
+    fn sent_earlier(miner: &HashrateProvider, pool: Pool, at: Instant) {
+        match miner {
+            HashrateProvider::Xmrig(_, img, _) => {
+                let mut img = img.lock().unwrap();
+                (img.sent_to, img.sent_at) = (Some(pool), at);
+            }
+            HashrateProvider::Proxy(_, img, _) => {
+                let mut img = img.lock().unwrap();
+                (img.sent_to, img.sent_at) = (Some(pool), at);
+            }
         }
+    }
+
+    fn unanswered(miner: &HashrateProvider) -> bool {
+        miner.with_record(|record| !record.unanswered.is_empty())
+    }
+
+    fn ended(miner: &HashrateProvider, pool: Pool, at: Instant) {
+        let id = miner.with_record(|record| record.send(pool, at));
+        miner.with_record(|record| record.end(id));
     }
 
     #[test]
@@ -1397,17 +1463,545 @@ mod tests {
         api.mock("PUT", "/1/config").create();
         let xmrig = hashrate_provider(&api);
         block_on(xmrig.update_config(&Pool::XmrigProxy(3355))).unwrap();
-        assert!(matches!(sent_to(&xmrig), Some(Pool::XmrigProxy(3355))));
+        assert!(matches!(answered(&xmrig), Some(Pool::XmrigProxy(3355))));
+    }
+
+    #[test]
+    fn the_pool_of_xmrig_is_unknown_from_a_pool_change_until_its_console_shows_it() {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        api.mock("PUT", "/1/config").create();
+        let xmrig = hashrate_provider(&api);
+        let HashrateProvider::Xmrig(shown, ..) = &xmrig else {
+            unreachable!()
+        };
+        shown.lock().unwrap().pool = Some(Pool::P2pool(3333));
+        block_on(xmrig.update_config(&Pool::XmrigProxy(3355))).unwrap();
+        assert_eq!(xmrig.current_pool(), None);
+        shown.lock().unwrap().pool = Some(Pool::XmrigProxy(3355));
+        assert_eq!(xmrig.current_pool(), Some(Pool::XmrigProxy(3355)));
+    }
+
+    #[test]
+    fn xmrig_in_its_dev_donation_is_on_the_pool_it_was_sent_to() {
+        let shown = PubXmrigApi {
+            pool: Some(Pool::Custom("donate.v2.xmrig.com".to_string(), 3333)),
+            ..PubXmrigApi::new()
+        };
+        let img = ImgXmrig {
+            sent_to: Some(Pool::P2pool(3333)),
+            ..ImgXmrig::new()
+        };
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(shown)),
+            Arc::new(Mutex::new(img)),
+            local_client(),
+        );
+        let pool = xmrig.current_pool();
+        assert!(matches!(pool, Some(Pool::P2pool(3333))), "{pool:?}");
+    }
+
+    #[test]
+    fn the_pool_of_xmrig_is_unknown_while_it_may_take_a_change_to_another_pool() {
+        let dev_donation = Pool::Custom("donate.v2.xmrig.com".to_string(), 3333);
+        for shown in [Pool::P2pool(3333), dev_donation] {
+            let shown = PubXmrigApi {
+                pool: Some(shown),
+                ..PubXmrigApi::new()
+            };
+            let img = Arc::new(Mutex::new(ImgXmrig::new()));
+            let xmrig = HashrateProvider::Xmrig(Arc::new(Mutex::new(shown)), img, local_client());
+            let changes = [Pool::P2pool(3333), Pool::XvBEurope(String::new())];
+            let ids =
+                changes.map(|pool| xmrig.with_record(|record| record.send(pool, Instant::now())));
+            // The change to P2Pool is answered once the change to the XvB pool was sent.
+            xmrig.with_record(|record| record.settle(ids[0], &Ok(())));
+            xmrig.with_record(|record| record.end(ids[1]));
+            assert_eq!(xmrig.current_pool(), None);
+        }
+    }
+
+    #[test]
+    fn xmrig_in_its_dev_donation_may_go_back_to_the_pool_of_its_start_options() {
+        let shown = PubXmrigApi {
+            pool: Some(Pool::Custom("donate.v2.xmrig.com".to_string(), 3333)),
+            ..PubXmrigApi::new()
+        };
+        let img = Arc::new(Mutex::new(ImgXmrig::new()));
+        let xmrig = HashrateProvider::Xmrig(Arc::new(Mutex::new(shown)), img, local_client());
+        ended(&xmrig, Pool::XvBEurope(String::new()), Instant::now());
+        assert_eq!(xmrig.current_pool(), None);
+    }
+
+    // XMRig whose console shows the port 3333 of P2Pool, sent last to `sent_to`.
+    fn on_p2pool(sent_to: Pool) -> HashrateProvider {
+        let shown = PubXmrigApi {
+            pool: Some(Pool::P2pool(3333)),
+            ..PubXmrigApi::new()
+        };
+        let img = ImgXmrig {
+            sent_to: Some(sent_to),
+            ..ImgXmrig::new()
+        };
+        HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(shown)),
+            Arc::new(Mutex::new(img)),
+            local_client(),
+        )
+    }
+
+    #[test]
+    fn xmrig_is_on_the_port_of_p2pool_that_its_console_shows() {
+        let xmrig = on_p2pool(Pool::P2pool(3333));
+        assert!(xmrig.is_on(&Pool::P2pool(3333)));
+        assert!(!xmrig.is_on(&Pool::P2pool(3334)));
+    }
+
+    #[test]
+    fn xmrig_is_on_the_pool_it_was_sent_to_once_its_console_shows_its_address() {
+        let shown = PubXmrigApi {
+            pool: Some(Pool::Custom("127.0.0.1".to_string(), 3334)),
+            ..PubXmrigApi::new()
+        };
+        let img = ImgXmrig {
+            sent_to: Some(Pool::P2pool(3334)),
+            ..ImgXmrig::new()
+        };
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(shown)),
+            Arc::new(Mutex::new(img)),
+            local_client(),
+        );
+        let pool = xmrig.current_pool();
+        assert!(matches!(pool, Some(Pool::P2pool(3334))), "{pool:?}");
+    }
+
+    #[test]
+    fn the_port_of_p2pool_that_xmrig_is_on_is_unknown_until_its_console_shows_it() {
+        let xmrig = on_p2pool(Pool::P2pool(3334));
+        assert_eq!(xmrig.current_pool(), None);
+    }
+
+    #[test]
+    fn the_pool_of_xmrig_is_unknown_while_it_may_take_a_change_to_another_port() {
+        let xmrig = on_p2pool(Pool::P2pool(3333));
+        ended(&xmrig, Pool::P2pool(3334), Instant::now());
+        assert_eq!(xmrig.current_pool(), None);
+    }
+
+    #[test]
+    fn an_xvb_slot_on_another_port_of_p2pool_reaches_xmrig() {
+        use crate::helper::xvb::distri_algo::{Distributor, Target};
+        let to_3334 = Pool::P2pool(3334);
+        let target = Target {
+            pool: to_3334.clone(),
+            target_hr: 1.0,
+        };
+        // The slot of the fallback pool, then the slot of a target.
+        for (fallback_pool, pools_with_target) in
+            [(to_3334, Vec::new()), (Pool::P2pool(3333), vec![target])]
+        {
+            let mut api = mockito::Server::new();
+            xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+            let received = xmrig_receives(&mut api, xmrig_config("127.0.0.1:3334"));
+            let xmrig = hashrate_provider(&api);
+            let HashrateProvider::Xmrig(shown, ..) = &xmrig else {
+                unreachable!()
+            };
+            shown.lock().unwrap().pool = Some(Pool::P2pool(3333));
+            sent_earlier(&xmrig, Pool::P2pool(3333), Instant::now());
+            let slot = Distributor {
+                fallback_pool,
+                pools_with_target,
+                hashrate_provider: xmrig,
+                timeframe: Duration::from_millis(1),
+                min_time: Duration::from_millis(1),
+            };
+            let gui_api = Arc::new(Mutex::new(crate::helper::xvb::PubXvbApi::new()));
+            block_on(slot.run_decision(&gui_api)).unwrap();
+            received.assert();
+        }
     }
 
     #[test]
     fn a_refused_pool_change_is_not_recorded() {
+        for miner in MINERS {
+            let mut api = mockito::Server::new();
+            xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+            api.mock("PUT", "/1/config").with_status(400).create();
+            let miner = miner(&api);
+            let _ = block_on(miner.update_config(&Pool::XmrigProxy(3355)));
+            assert!(answered(&miner).is_none(), "{miner}");
+            assert!(!unanswered(&miner), "{miner}");
+        }
+    }
+
+    #[test]
+    fn a_refused_pool_change_keeps_the_time_of_the_earlier_one() {
+        for miner in MINERS {
+            let mut api = mockito::Server::new();
+            xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+            api.mock("PUT", "/1/config").with_status(400).create();
+            let miner = miner(&api);
+            let earlier = Instant::now() - Duration::from_secs(5);
+            sent_earlier(&miner, Pool::XvBEurope(String::new()), earlier);
+            let _ = block_on(miner.update_config(&Pool::P2pool(3333)));
+            assert!(
+                matches!(answered(&miner), Some(Pool::XvBEurope(_))),
+                "{miner}"
+            );
+            assert_eq!(sent_at(&miner), earlier, "{miner}");
+        }
+    }
+
+    // XMRig sent to the XvB pool, whose API holds its answer to the read of the config.
+    fn xmrig_with_a_silent_api() -> (std::net::TcpListener, HashrateProvider) {
+        let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let img = ImgXmrig {
+            api_port: api.local_addr().unwrap().port(),
+            sent_to: Some(Pool::XvBEurope(String::new())),
+            ..ImgXmrig::new()
+        };
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            Arc::new(Mutex::new(img)),
+            local_client(),
+        );
+        (api, xmrig)
+    }
+
+    fn timed_out(answer: &Result<(), WorkerError>) -> bool {
+        let Err(WorkerError::Reqwest(reqwest_middleware::Error::Reqwest(err))) = answer else {
+            return false;
+        };
+        err.is_timeout()
+    }
+
+    #[tokio::test]
+    async fn a_pool_change_fails_once_the_api_took_too_long_to_give_the_config() {
+        let (_api, xmrig) = xmrig_with_a_silent_api();
+        let change = xmrig.change_pool(&Pool::P2pool(3333), Duration::from_millis(50));
+        let late = tokio::time::timeout(Duration::from_secs(2), change).await;
+        let late = late.expect("the read of the config has no time limit");
+        assert!(timed_out(&late), "{late:?}");
+        assert!(matches!(answered(&xmrig), Some(Pool::XvBEurope(_))));
+    }
+
+    #[tokio::test]
+    async fn a_pool_change_cancelled_before_it_is_sent_keeps_the_earlier_record() {
+        let (_api, xmrig) = xmrig_with_a_silent_api();
+        let change = xmrig.update_config(&Pool::P2pool(3333));
+        let cancelled = tokio::time::timeout(Duration::from_millis(100), change).await;
+        assert!(cancelled.is_err());
+        assert!(matches!(answered(&xmrig), Some(Pool::XvBEurope(_))));
+        assert!(!unanswered(&xmrig));
+    }
+
+    // The API holds its answer to a pool change, of status `status`, until the sender is dropped.
+    fn xmrig_holds_the_change(
+        api: &mut mockito::Server,
+        status: usize,
+    ) -> std::sync::mpsc::Sender<()> {
+        let (answer, held) = std::sync::mpsc::channel();
+        let held = Mutex::new(held);
+        api.mock("PUT", "/1/config")
+            .with_status(status)
+            .with_body_from_request(move |_| {
+                let _ = held.lock().unwrap().recv();
+                Vec::new()
+            })
+            .create();
+        answer
+    }
+
+    // A server kept out of the pool that the tests share. A change cancelled once sent can reach
+    // the API after its test ended, when the pool has given the server to another test.
+    async fn own_api() -> mockito::Server {
+        mockito::Server::new_with_opts_async(mockito::ServerOpts::default()).await
+    }
+
+    // Waits for the change of [xmrig] to `pool` to be recorded, which is when it is sent.
+    async fn recorded(xmrig: &HashrateProvider, pool: &Pool) {
+        let recorded = async {
+            while !xmrig
+                .may_be_on()
+                .iter()
+                .any(|(sent, _)| sent.as_ref() == Some(pool))
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let recorded = tokio::time::timeout(Duration::from_secs(2), recorded).await;
+        recorded.expect("the change is not recorded while it is sent");
+    }
+
+    #[tokio::test]
+    async fn a_pool_change_cancelled_once_sent_stays_recorded() {
+        let mut api = own_api().await;
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        let _answer = xmrig_holds_the_change(&mut api, 200);
+        let xmrig = hashrate_provider(&api);
+        let sending = xmrig.clone();
+        let change = tokio::spawn(async move {
+            let _ = sending.update_config(&Pool::XvBEurope(String::new())).await;
+        });
+        recorded(&xmrig, &Pool::XvBEurope(String::new())).await;
+        change.abort();
+        assert!(change.await.unwrap_err().is_cancelled());
+        assert!(xmrig.may_be_on_xvb());
+        assert!(unanswered(&xmrig));
+    }
+
+    #[tokio::test]
+    async fn a_pool_change_answered_too_late_stays_recorded() {
+        let mut api = mockito::Server::new_async().await;
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        let _answer = xmrig_holds_the_change(&mut api, 200);
+        let xmrig = hashrate_provider(&api);
+        // The read of the config gets the same time.
+        let in_time = Duration::from_secs(1);
+        let late = xmrig
+            .change_pool(&Pool::XvBEurope(String::new()), in_time)
+            .await;
+        assert!(timed_out(&late), "{late:?}");
+        assert!(xmrig.may_be_on_xvb());
+        assert!(unanswered(&xmrig));
+    }
+
+    #[test]
+    fn a_pool_change_answered_with_a_server_error_stays_recorded() {
         let mut api = mockito::Server::new();
         xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
-        api.mock("PUT", "/1/config").with_status(400).create();
+        api.mock("PUT", "/1/config").with_status(500).create();
         let xmrig = hashrate_provider(&api);
-        let _ = block_on(xmrig.update_config(&Pool::XmrigProxy(3355)));
-        assert!(sent_to(&xmrig).is_none());
+        let answer = block_on(xmrig.update_config(&Pool::XvBEurope(String::new())));
+        assert!(answer.is_err());
+        assert!(xmrig.may_be_on_xvb());
+    }
+
+    // XMRig that answered its change to `answered` and has yet to answer the one to `unanswered`.
+    // Tells whether its watchdog sends it to P2Pool, with XMRig-Proxy stopped.
+    fn lost_with_an_unanswered_change(answered: Pool, unanswered: Pool) -> bool {
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            Arc::new(Mutex::new(ImgXmrig::new())),
+            local_client(),
+        );
+        sent_earlier(&xmrig, answered, Instant::now());
+        xmrig.with_record(|record| record.send(unanswered, Instant::now()));
+        let sent = xmrig.may_be_on();
+        Helper::lost_pool(sent, &mut None, None, None, false, false, P2POOL_PORT).is_some()
+    }
+
+    #[test]
+    fn xmrig_is_sent_again_from_a_stopped_xmrig_proxy_while_its_change_has_no_answer() {
+        let (proxy, p2pool) = (Pool::XmrigProxy(PROXY_PORT), Pool::P2pool(P2POOL_PORT));
+        assert!(lost_with_an_unanswered_change(proxy, p2pool));
+    }
+
+    #[test]
+    fn xmrig_leaves_a_stopped_xmrig_proxy_that_it_was_sent_to_without_an_answer() {
+        let (proxy, p2pool) = (Pool::XmrigProxy(PROXY_PORT), Pool::P2pool(P2POOL_PORT));
+        assert!(lost_with_an_unanswered_change(p2pool, proxy));
+    }
+
+    #[test]
+    fn xmrig_keeps_its_pool_while_no_pool_it_may_be_on_is_lost() {
+        let p2pool = || Pool::P2pool(P2POOL_PORT);
+        assert!(!lost_with_an_unanswered_change(p2pool(), p2pool()));
+    }
+
+    #[test]
+    fn pool_changes_that_ended_with_no_answer_are_recorded_once_for_each_pool() {
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            Arc::new(Mutex::new(ImgXmrig::new())),
+            local_client(),
+        );
+        let other_port = P2POOL_PORT + 1;
+        for port in [P2POOL_PORT, P2POOL_PORT, other_port] {
+            ended(&xmrig, Pool::P2pool(port), Instant::now());
+        }
+        let sent = xmrig.may_be_on();
+        assert!(
+            matches!(sent[..], [(None, _), (Some(Pool::P2pool(P2POOL_PORT)), _), (Some(Pool::P2pool(port)), _)] if port == other_port),
+            "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn a_refused_pool_change_keeps_the_cancelled_one_that_it_followed() {
+        let again = [Pool::P2pool(3333), Pool::XvBEurope(String::new())];
+        for (miner, refused) in MINERS
+            .iter()
+            .flat_map(|miner| again.iter().map(move |pool| (miner, pool)))
+        {
+            let mut api = mockito::Server::new();
+            xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+            api.mock("PUT", "/1/config").with_status(400).create();
+            let miner = miner(&api);
+            sent_earlier(
+                &miner,
+                Pool::P2pool(3333),
+                Instant::now() - Duration::from_secs(5),
+            );
+            let cancelled = Instant::now() - Duration::from_secs(1);
+            ended(&miner, Pool::XvBEurope(String::new()), cancelled);
+            let _ = block_on(miner.update_config(refused));
+            assert_eq!(sent_at(&miner), cancelled, "{miner}");
+            assert!(miner.may_be_on_xvb(), "{miner}");
+            assert!(unanswered(&miner), "{miner}");
+        }
+    }
+
+    #[test]
+    fn two_pool_changes_sent_at_the_same_time_take_their_own_answer() {
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            Arc::new(Mutex::new(ImgXmrig::new())),
+            local_client(),
+        );
+        let at = Instant::now();
+        let changes = [Pool::XvBEurope(String::new()), Pool::P2pool(3333)];
+        let ids = changes.map(|pool| xmrig.with_record(|record| record.send(pool, at)));
+        xmrig.with_record(|record| record.settle(ids[1], &refused()));
+        assert!(xmrig.may_be_on_xvb());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_pool_change_is_forgotten_once_a_later_one_is_answered() {
+        let mut api = own_api().await;
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        let answer = xmrig_holds_the_change(&mut api, 200);
+        let xmrig = hashrate_provider(&api);
+        let sending = xmrig.clone();
+        let change = tokio::spawn(async move {
+            let _ = sending.update_config(&Pool::XvBEurope(String::new())).await;
+        });
+        recorded(&xmrig, &Pool::XvBEurope(String::new())).await;
+        change.abort();
+        assert!(change.await.unwrap_err().is_cancelled());
+        drop(answer);
+        xmrig.update_config(&Pool::P2pool(3333)).await.unwrap();
+        assert!(matches!(answered(&xmrig), Some(Pool::P2pool(_))));
+        assert!(!unanswered(&xmrig));
+    }
+
+    #[test]
+    fn an_answered_pool_change_keeps_the_doubt_of_one_whose_request_still_runs() {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        api.mock("PUT", "/1/config").create();
+        let xmrig = hashrate_provider(&api);
+        xmrig.with_record(|record| record.send(Pool::XvBEurope(String::new()), Instant::now()));
+        block_on(xmrig.update_config(&Pool::P2pool(3333))).unwrap();
+        assert!(xmrig.may_be_on_xvb());
+    }
+
+    #[test]
+    fn an_answered_pool_change_ends_the_doubt_that_an_earlier_one_left() {
+        let mut api = mockito::Server::new();
+        xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+        api.mock("PUT", "/1/config").create();
+        let xmrig = hashrate_provider(&api);
+        let cancelled = Instant::now() - Duration::from_secs(1);
+        ended(&xmrig, Pool::XvBEurope(String::new()), cancelled);
+        block_on(xmrig.update_config(&Pool::P2pool(3333))).unwrap();
+        assert!(!unanswered(&xmrig));
+        assert!(!xmrig.may_be_on_xvb());
+    }
+
+    #[tokio::test]
+    async fn a_refused_pool_change_keeps_the_record_of_a_change_that_followed_it() {
+        for miner in MINERS {
+            let mut api = mockito::Server::new_async().await;
+            xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
+            let answer = xmrig_holds_the_change(&mut api, 400);
+            let miner = miner(&api);
+            sent_earlier(&miner, Pool::XvBEurope(String::new()), Instant::now());
+            let sending = miner.clone();
+            let refused = tokio::spawn(async move {
+                let change = sending.update_config(&Pool::P2pool(3333)).await;
+                change.is_err()
+            });
+            recorded(&miner, &Pool::P2pool(3333)).await;
+            // Another task sends the miner to the same pool.
+            let followed = Instant::now();
+            miner.with_record(|record| record.send(Pool::P2pool(3333), followed));
+            drop(answer);
+            assert!(refused.await.unwrap());
+            assert!(unanswered(&miner), "{miner}");
+            assert_eq!(sent_at(&miner), followed, "{miner}");
+        }
+    }
+
+    // The answers to two changes of XMRig, sent to the XvB pool (0) then to XMRig-Proxy (1) while
+    // it has yet to answer the first, in the order they come. Returns XMRig, which was on P2Pool
+    // since `earlier`.
+    fn answered_together(
+        earlier: Instant,
+        answers: [(usize, Result<(), WorkerError>); 2],
+    ) -> HashrateProvider {
+        let img = Arc::new(Mutex::new(ImgXmrig::new()));
+        let xmrig = HashrateProvider::Xmrig(
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            img,
+            local_client(),
+        );
+        sent_earlier(&xmrig, Pool::P2pool(3333), earlier);
+        let changes = [Pool::XvBEurope(String::new()), Pool::XmrigProxy(3355)];
+        let sent = [1, 2].map(|ms| earlier + Duration::from_millis(ms));
+        let sent = changes.iter().zip(sent);
+        let ids: Vec<_> = sent
+            .map(|(pool, at)| xmrig.with_record(|record| record.send(pool.clone(), at)))
+            .collect();
+        for (change, answer) in &answers {
+            xmrig.with_record(|record| record.settle(ids[*change], answer));
+        }
+        xmrig
+    }
+
+    fn refused() -> Result<(), WorkerError> {
+        Err(WorkerError::MissingField(String::new()))
+    }
+
+    #[test]
+    fn two_refused_pool_changes_sent_together_keep_the_earlier_record() {
+        let earlier = Instant::now() - Duration::from_secs(5);
+        let xmrig = answered_together(earlier, [(0, refused()), (1, refused())]);
+        assert!(matches!(answered(&xmrig), Some(Pool::P2pool(_))));
+        assert_eq!(sent_at(&xmrig), earlier);
+        assert!(!unanswered(&xmrig));
+    }
+
+    #[test]
+    fn a_refused_pool_change_gives_back_the_pool_of_the_change_answered_meanwhile() {
+        let earlier = Instant::now() - Duration::from_secs(5);
+        let xmrig = answered_together(earlier, [(0, Ok(())), (1, refused())]);
+        assert!(matches!(answered(&xmrig), Some(Pool::XvBEurope(_))));
+        assert!(!unanswered(&xmrig));
+    }
+
+    #[test]
+    fn a_pool_change_answered_after_the_refusal_of_the_next_one_is_recorded() {
+        let earlier = Instant::now() - Duration::from_secs(5);
+        let xmrig = answered_together(earlier, [(1, refused()), (0, Ok(()))]);
+        assert!(matches!(answered(&xmrig), Some(Pool::XvBEurope(_))));
+        assert!(sent_at(&xmrig) > earlier + Duration::from_secs(1));
+        assert!(!unanswered(&xmrig));
+    }
+
+    #[test]
+    fn two_pool_changes_answered_together_both_stay_possible() {
+        let earlier = Instant::now() - Duration::from_secs(5);
+        for (first, last) in [(0, 1), (1, 0)] {
+            let xmrig = answered_together(earlier, [(first, Ok(())), (last, Ok(()))]);
+            let sent = xmrig.may_be_on();
+            assert_eq!(sent.len(), 2, "{sent:?}");
+            assert!(xmrig.may_be_on_xvb());
+            let to_xvb = matches!(answered(&xmrig), Some(Pool::XvBEurope(_)));
+            assert_eq!(to_xvb, last == 0);
+        }
     }
 
     #[test]
@@ -1455,11 +2049,9 @@ mod tests {
     }
 
     // When the pool change was recorded for the XMRig watchdog.
-    fn sent_at(xmrig: &HashrateProvider) -> Option<Instant> {
-        match xmrig {
-            HashrateProvider::Xmrig(_, img, _) => Some(img.lock().unwrap().sent_at),
-            HashrateProvider::Proxy(..) => None,
-        }
+    fn sent_at(miner: &HashrateProvider) -> Instant {
+        let sent = miner.may_be_on().into_iter();
+        sent.map(|(_, at)| at).max().unwrap()
     }
 
     #[test]
@@ -1470,7 +2062,7 @@ mod tests {
         let xmrig = hashrate_provider(&api);
         let before = Instant::now();
         block_on(xmrig.update_config(&Pool::XvBEurope(String::new()))).unwrap();
-        assert!(sent_at(&xmrig) >= Some(before));
+        assert!(sent_at(&xmrig) >= before);
     }
 
     // One watchdog pass of the XMRig of `xmrig_img`, which answers `summary` and printed `output`,
@@ -1822,6 +2414,120 @@ mod tests {
             &P2pool::default(),
         );
         assert_eq!(process.lock().unwrap().state, ProcessState::Middle);
+    }
+
+    #[test]
+    fn xmrig_shows_the_last_pool_of_a_second() {
+        let process = xmrig();
+        *process.lock().unwrap().output_parse.lock().unwrap() =
+            "net      new job from eu.xmrvsbeast.com:4247 diff 402K algo rx/0 height 2241142\n\
+             net      use pool 127.0.0.1:3333  127.0.0.1\n\
+             net      new job from 127.0.0.1:3333 diff 402K algo rx/0 height 2241142\n"
+                .to_string();
+        let mut shown = PubXmrigApi::new();
+        PubXmrigApi::update_from_output(
+            &mut shown,
+            Duration::ZERO,
+            &mut process.lock().unwrap(),
+            &not_alive(ProcessName::P2pool).lock().unwrap(),
+            &not_alive(ProcessName::XmrigProxy).lock().unwrap(),
+            &Arc::new(Mutex::new(ImgProxy::new())),
+            &Arc::new(Mutex::new(ImgP2pool::new())),
+            &XmrigProxy::default(),
+            &P2pool::default(),
+        );
+        assert!(
+            matches!(shown.pool, Some(Pool::P2pool(_))),
+            "{:?}",
+            shown.pool
+        );
+    }
+
+    // Read from the console of XMRig 6.26.0, with the pool of these tests.
+    const XVB_CONNECTION: &str =
+        "[2026-12-07 22:06:23.238]  net      use pool eu.xmrvsbeast.com:4247  192.0.2.1\n";
+
+    fn xvb(state: ProcessState) -> Arc<Mutex<Process>> {
+        let xvb = not_alive(ProcessName::Xvb);
+        xvb.lock().unwrap().state = state;
+        xvb
+    }
+
+    // The console reader of XMRig over `lines`, while XMRig-Proxy is in the state `proxy`.
+    fn read_console(
+        lines: &str,
+        xvb: &Arc<Mutex<Process>>,
+        proxy: ProcessState,
+        xvb_api: &Arc<Mutex<PubXvbApi>>,
+    ) {
+        let xmrig_proxy = not_alive(ProcessName::XmrigProxy);
+        xmrig_proxy.lock().unwrap().state = proxy;
+        Helper::read_pty_xmrig(
+            Arc::new(Mutex::new(String::new())),
+            Arc::new(Mutex::new(String::new())),
+            Box::new(std::io::Cursor::new(lines.to_string())),
+            Arc::clone(xvb),
+            xmrig_proxy,
+            not_alive(ProcessName::P2pool),
+            xvb_api,
+            &P2pool::default(),
+            &Arc::new(Mutex::new(ImgP2pool::new())),
+            &Arc::new(Mutex::new(ImgProxy::new())),
+            &XmrigProxy::default(),
+        );
+    }
+
+    #[test]
+    fn xvb_forgets_the_pool_that_xmrig_left_for_one_that_refuses_it() {
+        let (xvb, xvb_api) = (
+            xvb(ProcessState::Alive),
+            Arc::new(Mutex::new(PubXvbApi::new())),
+        );
+        read_console(XVB_CONNECTION, &xvb, ProcessState::Dead, &xvb_api);
+        let shown = xvb_api.lock().unwrap().current_pool.clone();
+        assert!(matches!(shown, Some(Pool::XvBEurope(_))), "{shown:?}");
+        let refused = format!(
+            "[2026-12-07 22:06:35.240]  net      127.0.0.1:{P2POOL_PORT} 127.0.0.1 connect error: \"connection refused\"\n"
+        );
+        read_console(&refused, &xvb, ProcessState::Dead, &xvb_api);
+        assert_eq!(xvb_api.lock().unwrap().current_pool, None);
+    }
+
+    #[test]
+    fn xvb_follows_the_console_of_xmrig_until_xmrig_proxy_provides_its_hashrate() {
+        let xvb = xvb(ProcessState::Alive);
+        // XMRig-Proxy has yet to receive its first job.
+        let xvb_api = Arc::new(Mutex::new(PubXvbApi::new()));
+        read_console(XVB_CONNECTION, &xvb, ProcessState::NotMining, &xvb_api);
+        let shown = xvb_api.lock().unwrap().current_pool.clone();
+        assert!(matches!(shown, Some(Pool::XvBEurope(_))), "{shown:?}");
+        // XMRig-Proxy lost its pool.
+        let xvb_api = Arc::new(Mutex::new(PubXvbApi {
+            proxy_provides: true,
+            ..PubXvbApi::new()
+        }));
+        read_console(XVB_CONNECTION, &xvb, ProcessState::NotMining, &xvb_api);
+        assert_eq!(xvb_api.lock().unwrap().current_pool, None);
+    }
+
+    #[test]
+    fn xvb_leaves_the_console_of_xmrig_until_it_changes_its_provider_from_a_stopped_xmrig_proxy() {
+        let xvb_api = Arc::new(Mutex::new(PubXvbApi {
+            proxy_provides: true,
+            ..PubXvbApi::new()
+        }));
+        let xvb = xvb(ProcessState::Alive);
+        read_console(XVB_CONNECTION, &xvb, ProcessState::Dead, &xvb_api);
+        assert_eq!(xvb_api.lock().unwrap().current_pool, None);
+    }
+
+    #[test]
+    fn xvb_sees_the_pool_that_xmrig_reaches_while_xvb_checks_its_pool() {
+        let xvb_api = Arc::new(Mutex::new(PubXvbApi::new()));
+        let checking = xvb(ProcessState::Waiting);
+        read_console(XVB_CONNECTION, &checking, ProcessState::Dead, &xvb_api);
+        let shown = xvb_api.lock().unwrap().current_pool.clone();
+        assert!(matches!(shown, Some(Pool::XvBEurope(_))), "{shown:?}");
     }
 
     #[test]
