@@ -279,6 +279,7 @@ pub fn init_auto(app: &mut App) {
                 &app.helper,
                 &app.state.xmrig_proxy,
                 &app.state.p2pool,
+                &app.state.gupax.absolute_p2pool_path,
                 &app.state.gupax.absolute_xp_path,
             );
         }
@@ -309,6 +310,7 @@ pub fn init_auto(app: &mut App) {
                 &app.helper,
                 &app.state.xmrig,
                 &app.state.p2pool,
+                &app.state.gupax.absolute_p2pool_path,
                 &app.state.xmrig_proxy,
                 &app.state.gupax.absolute_xmrig_path,
             );
@@ -327,6 +329,7 @@ pub fn init_auto(app: &mut App) {
             &app.helper,
             &app.state.xvb,
             &app.state.p2pool,
+            &app.state.gupax.absolute_p2pool_path,
             &app.state.xmrig,
             &app.state.xmrig_proxy,
         );

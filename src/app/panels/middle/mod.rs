@@ -25,6 +25,7 @@ use crate::utils::constants::*;
 use common::state_edit_field::StateTextEdit;
 use egui::*;
 use log::debug;
+use std::time::{Duration, Instant};
 mod about;
 pub mod common;
 mod node;
@@ -105,6 +106,7 @@ impl crate::app::App {
                 }
                 Tab::Xmrig => {
                     debug!("App | Entering [XMRig] Tab");
+                    let p2pool_stratum_port = self.p2pool_stratum_port(states, Instant::now());
                     crate::disk::state::Xmrig::show(
                         &mut self.state.xmrig,
                         &mut self.pool_vec,
@@ -112,13 +114,14 @@ impl crate::app::App {
                         &self.xmrig_api,
                         &mut self.xmrig_stdin,
                         ui,
-                        self.state.p2pool.stratum_port(),
+                        p2pool_stratum_port,
                         &mut self.xmrig_threads,
                         key.is_esc(),
                     );
                 }
                 Tab::XmrigProxy => {
                     debug!("App | Entering [XMRig-Proxy] Tab");
+                    let p2pool_stratum_port = self.p2pool_stratum_port(states, Instant::now());
                     crate::disk::state::XmrigProxy::show(
                         &mut self.state.xmrig_proxy,
                         &self.xmrig_proxy,
@@ -126,7 +129,7 @@ impl crate::app::App {
                         &self.xmrig_proxy_api,
                         &mut self.xmrig_proxy_stdin,
                         ui,
-                        self.state.p2pool.stratum_port(),
+                        p2pool_stratum_port,
                         &self.ip_local,
                         &self.ip_public,
                         &self.proxy_port_reachable,
@@ -146,6 +149,26 @@ impl crate::app::App {
             }
         });
         self.follow_threads();
+    }
+
+    // A running P2Pool listens on the port it started with.
+    fn p2pool_stratum_port(&mut self, states: &ProcessStatesGui, now: Instant) -> u16 {
+        if states.is_alive(ProcessName::P2pool) {
+            return self.p2pool_img.lock().unwrap().stratum_port;
+        }
+        let p2pool = &self.state.p2pool;
+        let path = &self.state.gupax.absolute_p2pool_path;
+        if let Some((read, read_path, read_at, port)) = &self.p2pool_settings_port
+            && read == p2pool
+            && read_path == path
+            // An edit of the params file shows within a second.
+            && now.duration_since(*read_at) < Duration::from_secs(1)
+        {
+            return *port;
+        }
+        let port = p2pool.with_params_file(path).stratum_port();
+        self.p2pool_settings_port = Some((p2pool.clone(), path.clone(), now, port));
+        port
     }
 }
 
@@ -193,4 +216,43 @@ fn zmq_bind_field(field: &mut String, ui: &mut Ui) -> bool {
         .help_msg(NODE_ZMQ_BIND)
         .validations(&[|x| REGEXES.ipv4.is_match(x), |x| REGEXES.domain.is_match(x)])
         .build(ui, field)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::App;
+    use crate::app::eframe_impl::ProcessStatesGui;
+    use crate::app::submenu_enum::SubmenuP2pool;
+    use crate::helper::ProcessState;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn xmrig_tabs_show_the_stratum_port_of_the_running_p2pool() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+        app.state.p2pool.stratum_port = 3335;
+        app.p2pool_img.lock().unwrap().stratum_port = 3334;
+        app.p2pool.lock().unwrap().state = ProcessState::Alive;
+        let states = ProcessStatesGui::new(&app);
+        assert_eq!(app.p2pool_stratum_port(&states, Instant::now()), 3334);
+    }
+
+    #[test]
+    fn xmrig_tabs_read_the_params_file_of_p2pool_each_second_or_on_a_settings_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state.gupax.absolute_p2pool_path = dir.path().join("p2pool");
+        app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+        app.state.p2pool.arguments = "--params-file p2pool.conf".to_string();
+        let states = ProcessStatesGui::new(&app);
+        let now = Instant::now();
+        assert_eq!(app.p2pool_stratum_port(&states, now), 3333);
+        std::fs::write(dir.path().join("p2pool.conf"), "stratum 0.0.0.0:3334\n").unwrap();
+        assert_eq!(app.p2pool_stratum_port(&states, now), 3333);
+        let now = now + Duration::from_secs(1);
+        assert_eq!(app.p2pool_stratum_port(&states, now), 3334);
+        std::fs::write(dir.path().join("other.conf"), "stratum 0.0.0.0:3335\n").unwrap();
+        app.state.p2pool.arguments = "--params-file other.conf".to_string();
+        assert_eq!(app.p2pool_stratum_port(&states, now), 3335);
+    }
 }

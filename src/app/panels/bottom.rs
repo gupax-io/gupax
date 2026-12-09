@@ -288,6 +288,7 @@ impl crate::app::App {
                                     &self.helper,
                                     &self.state.xmrig,
                                     &self.state.p2pool,
+                                    &self.state.gupax.absolute_p2pool_path,
                                     &self.state.xmrig_proxy,
                                     &self.state.gupax.absolute_xmrig_path,
                                 );
@@ -297,6 +298,7 @@ impl crate::app::App {
                                 &self.helper,
                                 &self.state.xmrig_proxy,
                                 &self.state.p2pool,
+                                &self.state.gupax.absolute_p2pool_path,
                                 &self.state.gupax.absolute_xp_path,
                             );
                         }
@@ -305,6 +307,7 @@ impl crate::app::App {
                                 &self.helper,
                                 &self.state.xvb,
                                 &self.state.p2pool,
+                                &self.state.gupax.absolute_p2pool_path,
                                 &self.state.xmrig,
                                 &self.state.xmrig_proxy,
                             );
@@ -434,6 +437,7 @@ impl crate::app::App {
                                         &self.helper,
                                         &self.state.xmrig,
                                         &self.state.p2pool,
+                                        &self.state.gupax.absolute_p2pool_path,
                                         &self.state.xmrig_proxy,
                                         &self.state.gupax.absolute_xmrig_path,
                                     );
@@ -443,12 +447,14 @@ impl crate::app::App {
                                 &self.helper,
                                 &self.state.xmrig_proxy,
                                 &self.state.p2pool,
+                                &self.state.gupax.absolute_p2pool_path,
                                 &self.state.gupax.absolute_xp_path,
                             ),
                             ProcessName::Xvb => Helper::start_xvb(
                                 &self.helper,
                                 &self.state.xvb,
                                 &self.state.p2pool,
+                                &self.state.gupax.absolute_p2pool_path,
                                 &self.state.xmrig,
                                 &self.state.xmrig_proxy,
                             ),

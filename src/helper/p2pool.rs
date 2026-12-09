@@ -262,6 +262,17 @@ impl Helper {
             }),
         );
     }
+    // P2Pool counts as alive from its Middle state on, while its image gets filled after the wait
+    // for the crawler.
+    fn set_middle_p2pool(helper: &Arc<Mutex<Self>>, state: &P2pool, path: &Path) {
+        let img = ImgP2pool {
+            stratum_port: state.with_params_file(path).stratum_port(),
+            ..ImgP2pool::new()
+        };
+        let helper = helper.lock().unwrap();
+        *helper.img_p2pool.lock().unwrap() = img;
+        helper.p2pool.lock().unwrap().state = ProcessState::Middle;
+    }
     #[tokio::main]
     pub async fn prestart_p2pool(
         helper: &Arc<Mutex<Self>>,
@@ -272,7 +283,7 @@ impl Helper {
         override_to_local_node: bool,
         crawler: &Arc<Mutex<Crawler>>,
     ) {
-        helper.lock().unwrap().p2pool.lock().unwrap().state = ProcessState::Middle;
+        Self::set_middle_p2pool(helper, state, path);
 
         let simple = state.submenu != SubmenuP2pool::Advanced;
         let mode = if simple {
@@ -383,15 +394,18 @@ impl Helper {
     }
     // [args], with the arguments of their --params-file, read from the directory of P2Pool [dir].
     pub fn read_params_file(args: &[String], dir: &Path) -> Vec<String> {
+        Self::try_read_params_file(args, dir).unwrap_or_else(|e| {
+            warn!("P2Pool | Reading --params-file ... FAIL ... {e}");
+            args.to_vec()
+        })
+    }
+    pub fn try_read_params_file(args: &[String], dir: &Path) -> std::io::Result<Vec<String>> {
         if let [option, file] = args
             && option == "--params-file"
         {
-            match std::fs::read_to_string(dir.join(file)) {
-                Ok(params) => return params_file_args(&params),
-                Err(e) => warn!("P2Pool | Reading --params-file ... FAIL ... {e}"),
-            }
+            return std::fs::read_to_string(dir.join(file)).map(|params| params_file_args(&params));
         }
-        args.to_vec()
+        Ok(args.to_vec())
     }
     pub fn mutate_img_p2pool(
         state: &P2pool,
@@ -415,9 +429,10 @@ impl Helper {
             // This parses the input and attempts to fill out
             // the [ImgP2pool]... This is pretty bad code...
             let mut last = "";
-            let (mut wallet, mut subaddress) = ("", "");
+            let (mut wallet, mut subaddress, mut stratum) = ("", "", None);
             let lock = helper.lock().unwrap();
             let mut p2pool_image = lock.img_p2pool.lock().unwrap();
+            *p2pool_image = ImgP2pool::new();
             let mut chain = P2poolChain::Main;
             for arg in args.iter().map(String::as_str) {
                 match arg {
@@ -439,24 +454,26 @@ impl Helper {
                     "--out-peers" => p2pool_image.out_peers = arg.to_string(),
                     "--in-peers" => p2pool_image.in_peers = arg.to_string(),
                     "--data-api" => api_path = path.parent().unwrap_or(path).join(arg),
-                    "--stratum" => {
-                        p2pool_image.stratum_port = arg
-                            .split(":")
-                            .last()
-                            .unwrap_or(&P2POOL_PORT_DEFAULT.to_string())
-                            .parse()
-                            .unwrap_or(P2POOL_PORT_DEFAULT)
-                    }
+                    "--stratum" => stratum = Some(arg),
                     _ => (),
                 }
                 p2pool_image.chain = chain.to_string();
                 let arg = if arg == "localhost" { "127.0.0.1" } else { arg };
                 last = arg;
             }
+            if let Some(stratum) = stratum {
+                p2pool_image.stratum_port = stratum_port_of(stratum);
+                if !accepts_localhost(stratum) {
+                    warn!(
+                        "P2Pool | No --stratum address accepts the miners started by Gupax, which connect to 127.0.0.1"
+                    );
+                }
+            }
             // The wallet is missing when Gupax could not read the --params-file: use the address
             // set in Gupax.
             if wallet.is_empty() {
                 wallet = state.address.as_str();
+                p2pool_image.address = Self::head_tail_of_monero_address(wallet);
             }
             (chain, payout_sync::payout_address(wallet, subaddress))
         } else {
@@ -1005,7 +1022,8 @@ impl P2poolNodes {
 }
 
 // Arguments of the --params-file [params] of P2Pool, read like P2Pool does: each line holds a
-// name and its values, separated by spaces, tabs or "=", and "#" starts a comment.
+// name and its values. Spaces, tabs or "=" come before a value, a space ends it, and "#" starts a
+// comment.
 fn params_file_args(params: &str) -> Vec<String> {
     #[derive(Clone, Copy)]
     enum Read {
@@ -1056,6 +1074,33 @@ fn params_file_args(params: &str) -> Vec<String> {
         }
     }
     args
+}
+// IPs and ports of the addresses P2Pool keeps in the --stratum list [addresses]. P2Pool reads a
+// port from its leading digits after spaces and one "+", and skips an address without a port in
+// 1..=65535.
+fn stratum_addresses(addresses: &str) -> impl Iterator<Item = (&str, u16)> {
+    addresses.split(',').filter_map(|address| {
+        let (ip, port) = address.rsplit_once(':')?;
+        let port = port.trim_start();
+        let port = port.strip_prefix('+').unwrap_or(port);
+        let end = port
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(port.len());
+        let port = port[..end].parse().ok().filter(|&port| port != 0)?;
+        Some((ip, port))
+    })
+}
+// P2Pool listens on the port of the first address it keeps, and fails on another port.
+pub fn stratum_port_of(addresses: &str) -> u16 {
+    stratum_addresses(addresses)
+        .next()
+        .map_or(P2POOL_PORT_DEFAULT, |(_, port)| port)
+}
+// The miners Gupax starts connect to 127.0.0.1. P2Pool binds an IPv6 address for IPv6 only.
+fn accepts_localhost(addresses: &str) -> bool {
+    let port = stratum_port_of(addresses);
+    stratum_addresses(addresses)
+        .any(|address| address == ("0.0.0.0", port) || address == ("127.0.0.1", port))
 }
 //---------------------------------------------------------------------------------------------------- [ImgP2pool]
 // A static "image" of data that P2Pool started with.
@@ -1646,7 +1691,7 @@ fn reset_data_p2pool(pub_api: &Arc<Mutex<PubP2poolApi>>, gui_api: &Arc<Mutex<Pub
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::{ends_with_gupax, not_alive, play_gupax, shell};
+    use crate::helper::{ends_with_gupax, helper_with, not_alive, play_gupax, shell};
 
     // Runs the watchdog of `process` until P2Pool ends.
     fn watch(
@@ -1702,5 +1747,132 @@ mod tests {
             ends_with_gupax("helper::p2pool::tests::p2pool_ends_once_gupax_is_gone"),
             "P2Pool kept running"
         );
+    }
+
+    #[test]
+    fn p2pool_started_with_custom_arguments_keeps_none_of_the_values_of_its_previous_run() {
+        let img = Arc::new(Mutex::new(ImgP2pool {
+            out_peers: "50".to_string(),
+            stratum_port: 3334,
+            ..ImgP2pool::new()
+        }));
+        let helper = Arc::new(Mutex::new(helper_with(Arc::clone(&img))));
+        let state = P2pool {
+            submenu: SubmenuP2pool::Advanced,
+            arguments: "--mini".to_string(),
+            ..P2pool::default()
+        };
+        let args = ["--mini".to_string()];
+        Helper::mutate_img_p2pool(&state, &helper, Path::new("p2pool/p2pool"), &args);
+        let img = img.lock().unwrap();
+        assert_eq!(img.stratum_port, P2POOL_PORT_DEFAULT);
+        assert_eq!(img.out_peers, ImgP2pool::new().out_peers);
+    }
+
+    #[test]
+    fn p2pool_started_with_an_unread_params_file_shows_the_address_set_in_gupax() {
+        let img = Arc::new(Mutex::new(ImgP2pool::new()));
+        let helper = Arc::new(Mutex::new(helper_with(Arc::clone(&img))));
+        let state = P2pool {
+            submenu: SubmenuP2pool::Advanced,
+            arguments: "--params-file p2pool.conf".to_string(),
+            address: "4".repeat(95),
+            ..P2pool::default()
+        };
+        let args = ["--params-file".to_string(), "p2pool.conf".to_string()];
+        Helper::mutate_img_p2pool(&state, &helper, Path::new("p2pool/p2pool"), &args);
+        assert_eq!(
+            img.lock().unwrap().address,
+            Helper::head_tail_of_monero_address(&state.address)
+        );
+    }
+
+    #[test]
+    fn stratum_port_followed_by_a_tab_in_the_params_file_of_p2pool() {
+        let img = Arc::new(Mutex::new(ImgP2pool::new()));
+        let helper = Arc::new(Mutex::new(helper_with(Arc::clone(&img))));
+        let state = P2pool {
+            submenu: SubmenuP2pool::Advanced,
+            arguments: "--params-file p2pool.conf".to_string(),
+            ..P2pool::default()
+        };
+        let args = ["--stratum".to_string(), "0.0.0.0:3334\t".to_string()];
+        Helper::mutate_img_p2pool(&state, &helper, Path::new("p2pool/p2pool"), &args);
+        assert_eq!(img.lock().unwrap().stratum_port, 3334);
+    }
+
+    #[test]
+    fn stratum_port_of_the_first_address_p2pool_keeps() {
+        assert_eq!(stratum_port_of("[::],0.0.0.0:3334"), 3334);
+        assert_eq!(stratum_port_of("[::]:0,0.0.0.0:3334"), 3334);
+        assert_eq!(stratum_port_of("[::]:65536,0.0.0.0:3334"), 3334);
+        assert_eq!(stratum_port_of("0.0.0.0:3334,0.0.0.0:3335"), 3334);
+        assert_eq!(stratum_port_of("0.0.0.0:+3334"), 3334);
+        assert_eq!(stratum_port_of("[::]:0"), P2POOL_PORT_DEFAULT);
+    }
+
+    #[test]
+    fn stratum_addresses_that_accept_the_miners_started_by_gupax() {
+        assert!(accepts_localhost("[::]:3334,0.0.0.0:3334"));
+        assert!(accepts_localhost("127.0.0.1:3334"));
+        assert!(!accepts_localhost("192.168.1.10:3334"));
+        assert!(!accepts_localhost("[::]:3334,[::1]:3334"));
+        assert!(!accepts_localhost("0.0.0.0:0,[::]:3334"));
+        assert!(!accepts_localhost("[::]:3334,0.0.0.0:3335"));
+    }
+
+    #[test]
+    fn p2pool_starting_shows_the_stratum_port_of_its_params_file() {
+        let img = Arc::new(Mutex::new(ImgP2pool::new()));
+        let helper = Arc::new(Mutex::new(helper_with(Arc::clone(&img))));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("p2pool.conf"), "stratum 0.0.0.0:3334\n").unwrap();
+        let state = P2pool {
+            submenu: SubmenuP2pool::Advanced,
+            arguments: "--params-file p2pool.conf".to_string(),
+            ..P2pool::default()
+        };
+        Helper::set_middle_p2pool(&helper, &state, &dir.path().join("p2pool"));
+        assert_eq!(img.lock().unwrap().stratum_port, 3334);
+    }
+
+    #[test]
+    fn p2pool_waiting_for_the_crawler_shows_none_of_the_values_of_its_previous_run() {
+        let img = Arc::new(Mutex::new(ImgP2pool {
+            chain: P2poolChain::Mini.to_string(),
+            address: "4AAAAAAA...AAAAAAAA".to_string(),
+            out_peers: "50".to_string(),
+            in_peers: "50".to_string(),
+            stratum_port: 3335,
+        }));
+        let helper = Arc::new(Mutex::new(helper_with(Arc::clone(&img))));
+        let crawler = Crawler::new();
+        crawler.lock().unwrap().crawling = true;
+        let state = P2pool {
+            submenu: SubmenuP2pool::Advanced,
+            stratum_port: 3334,
+            backup_host: true,
+            ..P2pool::default()
+        };
+        // The P2Pool binary is missing: its start fails once the crawler ends.
+        let dir = tempfile::tempdir().unwrap();
+        let start = thread::spawn(enc!((helper, crawler) move || {
+            let path = dir.path().join("p2pool");
+            Helper::prestart_p2pool(&helper, &state, &Node::default(), &path, &Arc::new(Mutex::new(vec![])), true, &crawler);
+        }));
+        let process = Arc::clone(&helper.lock().unwrap().p2pool);
+        let waiting = (0..500).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            process.lock().unwrap().state == ProcessState::Middle
+        });
+        let shown = format!("{:?}", img.lock().unwrap());
+        crawler.lock().unwrap().crawling = false;
+        start.join().unwrap();
+        assert!(waiting, "P2Pool did not wait for the crawler");
+        let expected = ImgP2pool {
+            stratum_port: 3334,
+            ..ImgP2pool::new()
+        };
+        assert_eq!(shown, format!("{expected:?}"));
     }
 }

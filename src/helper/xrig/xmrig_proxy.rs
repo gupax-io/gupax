@@ -239,12 +239,14 @@ impl Helper {
         helper: &Arc<Mutex<Self>>,
         state: &crate::disk::state::XmrigProxy,
         state_p2pool: &P2pool,
+        p2pool_path: &Path,
         path: &Path,
     ) {
         info!("XMRig-Proxy | Attempting to restart...");
         Process::raise(&helper.lock().unwrap().xmrig_proxy, ProcessSignal::Restart);
 
         let path = path.to_path_buf();
+        let p2pool_path = p2pool_path.to_path_buf();
         // This thread lives to wait, start xmrig_proxy then die.
         thread::spawn(enc!((helper, state,  state_p2pool, path)move || {
             while helper.lock().unwrap().xmrig_proxy.lock().unwrap().state != ProcessState::Waiting
@@ -254,7 +256,7 @@ impl Helper {
             }
             // Ok, process is not alive, start the new one!
             info!("XMRig-Proxy | Old process seems dead, starting new one!");
-            Self::start_xp(&helper, &state,  &state_p2pool, &path);
+            Self::start_xp(&helper, &state,  &state_p2pool, &p2pool_path, &path);
         }));
         info!("XMRig-Proxy | Restart ... OK");
     }
@@ -262,8 +264,10 @@ impl Helper {
         helper: &Arc<Mutex<Self>>,
         state_proxy: &crate::disk::state::XmrigProxy,
         state_p2pool: &P2pool,
+        p2pool_path: &Path,
         path: &Path,
     ) {
+        let state_p2pool = &state_p2pool.with_params_file(p2pool_path);
         helper.lock().unwrap().xmrig_proxy.lock().unwrap().state = ProcessState::Middle;
 
         let mode = if state_proxy.simple {
@@ -843,6 +847,44 @@ mod tests {
                 &p2pool,
             )
         });
+    }
+
+    // Echo prints the arguments of XMRig-Proxy.
+    #[cfg(unix)]
+    #[test]
+    fn xmrig_proxy_connects_to_the_stratum_port_in_the_params_file_of_p2pool() {
+        use crate::helper::helper_with;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("p2pool.conf"), "stratum 0.0.0.0:3334\n").unwrap();
+        let p2pool = P2pool {
+            submenu: crate::app::submenu_enum::SubmenuP2pool::Advanced,
+            arguments: "--params-file p2pool.conf".to_string(),
+            ..P2pool::default()
+        };
+        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+            ImgP2pool::new(),
+        )))));
+        let gui_api = Arc::clone(&helper.lock().unwrap().gui_api_xp);
+        let p2pool_path = dir.path().join("p2pool");
+        let echo = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("echo"))
+            .find(|echo| echo.is_file())
+            .unwrap();
+        Helper::start_xp(
+            &helper,
+            &XmrigProxy::default(),
+            &p2pool,
+            &p2pool_path,
+            &echo,
+        );
+        let output = within(move || {
+            while !gui_api.lock().unwrap().output.contains("Exit status") {
+                thread::sleep(Duration::from_millis(10));
+            }
+            gui_api.lock().unwrap().output.clone()
+        });
+        assert!(output.contains("-o 127.0.0.1:3334 "), "{output}");
     }
 
     #[test]

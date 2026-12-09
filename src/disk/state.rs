@@ -14,7 +14,7 @@ use crate::{
         Helper, ProcessName,
         crawler::CrawlerRequirements,
         node::ImgNode,
-        p2pool::ImgP2pool,
+        p2pool::{ImgP2pool, stratum_port_of},
         xrig::xmrig_proxy::ImgProxy,
         xvb::algorithm::{AlgoConfig, ManualDonationLevel, ManualDonationMetric, XvbModeChoice},
     },
@@ -527,6 +527,9 @@ pub struct P2pool {
     pub crawl_settings: CrawlerRequirements,
     #[serde(default)]
     pub observers: Vec<Observer>,
+    // [arguments] with those of their --params-file.
+    #[serde(skip)]
+    pub read_arguments: Option<Vec<String>>,
 }
 
 // compatible for P2Pool and Xmrig/Proxy
@@ -799,6 +802,7 @@ impl Default for P2pool {
             console_height: APP_DEFAULT_CONSOLE_HEIGHT,
             crawl_settings: CrawlerRequirements::default(),
             observers: Vec::new(),
+            read_arguments: None,
         }
     }
 }
@@ -993,6 +997,22 @@ impl P2pool {
         )
         .join(" ")
     }
+    pub fn with_params_file(&self, p2pool_path: &Path) -> Self {
+        let args: Vec<String> = self
+            .arguments
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let dir = p2pool_path.parent().unwrap_or(p2pool_path);
+        // Simple mode ignores [arguments].
+        let advanced = self.submenu == SubmenuP2pool::Advanced;
+        Self {
+            read_arguments: advanced
+                .then(|| Helper::try_read_params_file(&args, dir).ok())
+                .flatten(),
+            ..self.clone()
+        }
+    }
     /// get the port that the p2pool process would use for stratum if it were using the current settings
     pub fn stratum_port(&self) -> u16 {
         // If in the crawler tab, it means the use does not use advanced tab because he won't set a custom node.
@@ -1000,25 +1020,19 @@ impl P2pool {
         if simple {
             P2POOL_PORT_DEFAULT
         } else if !self.arguments.is_empty() {
-            let mut last = "";
-            for arg in self.arguments.split_whitespace() {
-                if last == "--stratum" {
-                    return arg
-                        .split(":")
-                        .last()
-                        .unwrap_or(&P2POOL_PORT_DEFAULT.to_string())
-                        .parse()
-                        .unwrap_or(P2POOL_PORT_DEFAULT);
-                }
-                last = arg;
-            }
-            P2POOL_PORT_DEFAULT
+            let args: Vec<&str> = match &self.read_arguments {
+                Some(args) => args.iter().map(String::as_str).collect(),
+                None => self.arguments.split_whitespace().collect(),
+            };
+            args.windows(2)
+                .rfind(|pair| pair[0] == "--stratum")
+                .map_or(P2POOL_PORT_DEFAULT, |pair| stratum_port_of(pair[1]))
         } else {
             self.stratum_port
         }
     }
 
-    /// get the ports that the node process is currently using or that it will use if started with current settings
+    /// get the stratum port that the P2Pool process is currently using or that it will use if started with current settings
     pub fn current_port(&self, alive: bool, img_p2pool: &ImgP2pool) -> u16 {
         if alive {
             img_p2pool.stratum_port

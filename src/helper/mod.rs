@@ -1331,6 +1331,41 @@ pub(crate) fn not_alive(name: ProcessName) -> Arc<Mutex<Process>> {
     )))
 }
 
+#[cfg(test)]
+pub(crate) fn helper_with(img_p2pool: Arc<Mutex<ImgP2pool>>) -> Helper {
+    use crate::disk::state::{Node, StartOptionsMode};
+    Helper::new(
+        std::time::Instant::now(),
+        Arc::new(Mutex::new(Sys::new())),
+        not_alive(ProcessName::P2pool),
+        not_alive(ProcessName::Xmrig),
+        not_alive(ProcessName::XmrigProxy),
+        not_alive(ProcessName::Xvb),
+        not_alive(ProcessName::Node),
+        Arc::new(Mutex::new(PubP2poolApi::new())),
+        Arc::new(Mutex::new(PubXmrigApi::new())),
+        Arc::new(Mutex::new(PubXvbApi::new())),
+        Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+        Arc::new(Mutex::new(PubNodeApi::new())),
+        Arc::new(Mutex::new(ImgNode::new(
+            &Node::default(),
+            &StartOptionsMode::Simple,
+        ))),
+        img_p2pool,
+        Arc::new(Mutex::new(ImgXmrig::new())),
+        Arc::new(Mutex::new(ImgProxy::new())),
+        Arc::new(Mutex::new(GupaxP2poolApi::new())),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(false)),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(sysinfo::System::new())),
+        Arc::new(Mutex::new(NotificationApi {
+            notifications: vec![],
+        })),
+    )
+}
+
 // Fails a test that would wait forever on the call.
 #[cfg(test)]
 fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {

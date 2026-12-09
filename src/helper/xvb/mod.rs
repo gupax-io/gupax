@@ -27,6 +27,7 @@ use readable::up::Uptime;
 use reqwest_middleware::ClientWithMiddleware as Client;
 use std::time::Duration;
 use std::{
+    path::Path,
     sync::{Arc, Mutex},
     thread,
 };
@@ -64,6 +65,7 @@ impl Helper {
         helper: &Arc<Mutex<Self>>,
         state_xvb: &crate::disk::state::Xvb,
         state_p2pool: &crate::disk::state::P2pool,
+        p2pool_path: &Path,
         state_xmrig: &crate::disk::state::Xmrig,
         state_xp: &crate::disk::state::XmrigProxy,
     ) {
@@ -72,6 +74,7 @@ impl Helper {
         let helper = helper.clone();
         let state_xvb = state_xvb.clone();
         let state_p2pool = state_p2pool.clone();
+        let p2pool_path = p2pool_path.to_path_buf();
         let state_xmrig = state_xmrig.clone();
         let state_xp = state_xp.clone();
         // This thread lives to wait, start XvB then die.
@@ -82,7 +85,14 @@ impl Helper {
             }
             // Ok, process is not alive, start the new one!
             info!("XvB | Old process seems dead, starting new one!");
-            Self::start_xvb(&helper, &state_xvb, &state_p2pool, &state_xmrig, &state_xp);
+            Self::start_xvb(
+                &helper,
+                &state_xvb,
+                &state_p2pool,
+                &p2pool_path,
+                &state_xmrig,
+                &state_xp,
+            );
         });
         info!("XvB | Restart ... OK");
     }
@@ -90,9 +100,11 @@ impl Helper {
         helper: &Arc<Mutex<Self>>,
         state_xvb: &crate::disk::state::Xvb,
         state_p2pool: &crate::disk::state::P2pool,
+        p2pool_path: &Path,
         state_xmrig: &crate::disk::state::Xmrig,
         state_xp: &crate::disk::state::XmrigProxy,
     ) {
+        let state_p2pool = &state_p2pool.with_params_file(p2pool_path);
         // 1. Clone Arc value from Helper
         // pub for writing new values that will show up on UI after helper thread update. (every seconds.)
         // gui for reading values from other thread and writing directly without waiting one second (terminal output).
