@@ -258,6 +258,48 @@ mod test {
     }
 
     #[test]
+    fn stratum_port_of_a_p2pool_params_file() {
+        use crate::app::submenu_enum::SubmenuP2pool;
+        use crate::disk::state::P2pool;
+        use crate::helper::p2pool::ImgP2pool;
+        use crate::utils::constants::P2POOL_PORT_DEFAULT;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("p2pool.conf"),
+            "stratum 0.0.0.0:3333\nstratum 0.0.0.0:3334\t# local\n",
+        )
+        .unwrap();
+        let p2pool = P2pool {
+            submenu: SubmenuP2pool::Advanced,
+            arguments: "--params-file p2pool.conf".to_string(),
+            ..P2pool::default()
+        };
+        let read = p2pool.with_params_file(&dir.path().join("p2pool"));
+        std::fs::remove_file(dir.path().join("p2pool.conf")).unwrap();
+        assert_eq!(read.stratum_port(), 3334);
+        assert_eq!(read.current_port(false, &ImgP2pool::new()), 3334);
+        let unread = p2pool.with_params_file(&dir.path().join("p2pool"));
+        assert_eq!(unread.stratum_port(), P2POOL_PORT_DEFAULT);
+    }
+
+    #[test]
+    fn params_file_of_p2pool_read_only_in_advanced_mode() {
+        use crate::app::submenu_enum::SubmenuP2pool;
+        use crate::disk::state::P2pool;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("p2pool.conf"), "stratum 0.0.0.0:3334\n").unwrap();
+        let p2pool = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            arguments: "--params-file p2pool.conf".to_string(),
+            ..P2pool::default()
+        };
+        let read = p2pool.with_params_file(&dir.path().join("p2pool"));
+        assert_eq!(read.read_arguments, None);
+    }
+
+    #[test]
     fn local_node_ports_in_p2pool_default_arguments() {
         use crate::disk::state::{P2pool, StartOptionsMode};
 

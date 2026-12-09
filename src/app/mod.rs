@@ -182,6 +182,9 @@ pub struct App {
     pub xmrig_stdin: String, // The buffer between the xmrig console and the [Helper]
     pub xmrig_proxy_stdin: String, // The buffer between the xmrig-proxy console and the [Helper]
     pub xmrig_threads: ThreadsGiven,
+    // Stratum port of the P2Pool settings, with the settings and P2Pool path it was read for, and
+    // the time of the read.
+    pub p2pool_settings_port: Option<(crate::disk::state::P2pool, PathBuf, Instant, u16)>,
     // State from [--flags]
     pub no_startup: bool,
     pub daemon: bool,
@@ -423,6 +426,7 @@ impl App {
             xmrig_stdin: String::with_capacity(10),
             xmrig_proxy_stdin: String::with_capacity(10),
             xmrig_threads: ThreadsGiven::default(),
+            p2pool_settings_port: None,
             no_startup: false,
             daemon: false,
             start_in_tray_flag: false,

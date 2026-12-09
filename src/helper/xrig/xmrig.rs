@@ -166,6 +166,7 @@ impl Helper {
         helper: &Arc<Mutex<Self>>,
         state: &crate::disk::state::Xmrig,
         state_p2pool: &P2pool,
+        p2pool_path: &Path,
         state_proxy: &XmrigProxy,
         path: &Path,
     ) {
@@ -173,6 +174,7 @@ impl Helper {
         Process::raise(&helper.lock().unwrap().xmrig, ProcessSignal::Restart);
 
         let path = path.to_path_buf();
+        let p2pool_path = p2pool_path.to_path_buf();
         // This thread lives to wait, start xmrig then die.
         thread::spawn(enc!((helper, state, state_p2pool, state_proxy)move || {
             while helper.lock().unwrap().xmrig.lock().unwrap().state != ProcessState::Waiting {
@@ -182,7 +184,7 @@ impl Helper {
             // Ok, process is not alive, start the new one!
             info!("XMRig | Old process seems dead, starting new one!");
             let state = Self::restart_state(state, &helper.lock().unwrap().xmrig);
-            Self::start_xmrig(&helper, &state, &state_p2pool, &state_proxy, &path);
+            Self::start_xmrig(&helper, &state, &state_p2pool, &p2pool_path, &state_proxy, &path);
         }));
         info!("XMRig | Restart ... OK");
     }
@@ -203,9 +205,11 @@ impl Helper {
         helper: &Arc<Mutex<Self>>,
         state: &crate::disk::state::Xmrig,
         p2pool_state: &P2pool,
+        p2pool_path: &Path,
         proxy_state: &XmrigProxy,
         path: &Path,
     ) {
+        let p2pool_state = &p2pool_state.with_params_file(p2pool_path);
         // get the stratum port of p2pool
         //
         let process_p2pool = Arc::clone(&helper.lock().unwrap().p2pool);
@@ -803,8 +807,9 @@ impl Helper {
             debug!("update from priv ok");
             // unlock first process_xp and then pub_api
             let p2pool_alive = process_p2pool.lock().unwrap().is_alive().to_owned();
-            // P2Pool records its port at the end of its start.
-            let p2pool_alive = p2pool_alive && !process_p2pool.lock().unwrap().is_starting();
+            // A starting, stopping or restarting P2Pool can have no process.
+            let p2pool_alive =
+                p2pool_alive && process_p2pool.lock().unwrap().state != ProcessState::Middle;
             let xp_alive = process_xp.lock().unwrap().is_alive().to_owned();
             let xmrig_pool = pub_api.lock().unwrap().pool.to_owned();
             let connection_overdue = pub_api.lock().unwrap().connection_overdue;
@@ -2069,11 +2074,12 @@ mod tests {
     }
 
     // One watchdog pass of the XMRig of `xmrig_img`, which answers `summary` and printed `output`,
-    // beside a P2Pool on port 3333 in the `p2pool` state. Returns whether XMRig is sent to that
-    // P2Pool.
+    // beside a P2Pool on port 3333 in the `p2pool` state with `signal` raised. Returns whether
+    // XMRig is sent to that P2Pool.
     fn moved_to_p2pool(
         xmrig_img: ImgXmrig,
         p2pool: ProcessState,
+        signal: ProcessSignal,
         summary: PrivXmrigApi,
         output: &'static str,
     ) -> bool {
@@ -2096,6 +2102,7 @@ mod tests {
         };
         let p2pool_process = not_alive(ProcessName::P2pool);
         p2pool_process.lock().unwrap().state = p2pool;
+        p2pool_process.lock().unwrap().signal = signal;
         let (child, stdin, _) = stand_in(until_ctrl_c());
         let output = Box::new(std::io::Cursor::new(output));
         watch_with((child, stdin, output), &process, xmrig_img, p2pool_process);
@@ -2118,16 +2125,33 @@ mod tests {
     fn an_advanced_xmrig_on_a_local_port_without_p2pool_is_moved_to_p2pool() {
         let never_connected = xmrig_summary(60, "");
         let img = advanced_on_port_3334();
-        let moved = moved_to_p2pool(img, ProcessState::Alive, never_connected, "");
+        let moved = moved_to_p2pool(
+            img,
+            ProcessState::Alive,
+            ProcessSignal::None,
+            never_connected,
+            "",
+        );
         assert!(moved);
     }
 
     #[test]
-    fn xmrig_is_not_moved_to_a_p2pool_that_is_still_starting() {
-        let never_connected = xmrig_summary(60, "");
-        let img = advanced_on_port_3334();
-        let moved = moved_to_p2pool(img, ProcessState::Middle, never_connected, "");
-        assert!(!moved);
+    fn xmrig_is_not_moved_to_a_p2pool_that_is_starting_stopping_or_restarting() {
+        let signals = [
+            ProcessSignal::None,
+            ProcessSignal::Stop,
+            ProcessSignal::Restart,
+        ];
+        let passes = signals.clone().map(|signal| {
+            thread::spawn(move || {
+                let never_connected = xmrig_summary(60, "");
+                let img = advanced_on_port_3334();
+                moved_to_p2pool(img, ProcessState::Middle, signal, never_connected, "")
+            })
+        });
+        for (pass, signal) in passes.into_iter().zip(signals) {
+            assert!(!pass.join().unwrap(), "{signal:?}");
+        }
     }
 
     #[test]
@@ -2136,7 +2160,13 @@ mod tests {
             sent_to: Some(Pool::XmrigProxy(PROXY_PORT)),
             ..ImgXmrig::new()
         };
-        let moved = moved_to_p2pool(img, ProcessState::Alive, xmrig_summary(60, ""), "");
+        let moved = moved_to_p2pool(
+            img,
+            ProcessState::Alive,
+            ProcessSignal::None,
+            xmrig_summary(60, ""),
+            "",
+        );
         assert!(moved);
     }
 
@@ -2150,7 +2180,13 @@ mod tests {
         // XMRig still shows the P2Pool it left.
         let on_p2pool = xmrig_summary(60, "127.0.0.1:3333");
         let output = "net      new job from 127.0.0.1:3333 diff 402K algo rx/0 height 2241142\n";
-        assert!(moved_to_p2pool(img, ProcessState::Alive, on_p2pool, output));
+        assert!(moved_to_p2pool(
+            img,
+            ProcessState::Alive,
+            ProcessSignal::None,
+            on_p2pool,
+            output
+        ));
     }
 
     const POOL: &str = "127.0.0.1:3333";
