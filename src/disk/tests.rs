@@ -31,6 +31,19 @@ mod test {
     }
 
     #[test]
+    fn stratum_port_0_in_the_state_gives_the_default_port() {
+        use crate::utils::constants::P2POOL_PORT_DEFAULT;
+
+        let mut state = State::new();
+        state.p2pool.stratum_port = 0;
+        let saved = State::to_string(&state).unwrap();
+        let loaded = State::from_str(&saved).unwrap();
+        assert_eq!(loaded.p2pool.stratum_port, P2POOL_PORT_DEFAULT);
+        let merged = State::merge(&saved).unwrap();
+        assert_eq!(merged.p2pool.stratum_port, P2POOL_PORT_DEFAULT);
+    }
+
+    #[test]
     fn serde_default_state() {
         let state = State::new();
         let string = State::to_string(&state).unwrap();
@@ -312,6 +325,26 @@ mod test {
         let args =
             p2pool.start_options(path, &backup_nodes, StartOptionsMode::Simple, 18084, 18089);
         assert!(args.contains("--host 127.0.0.1 --rpc-port 18089 --zmq-port 18084"));
+    }
+
+    #[test]
+    fn stratum_port_in_p2pool_advanced_arguments() {
+        use crate::disk::state::{P2pool, StartOptionsMode};
+
+        let p2pool = P2pool {
+            stratum_port: 3334,
+            ..P2pool::default()
+        };
+        let backup_nodes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let path = std::path::Path::new("");
+        let args = p2pool.start_options(
+            path,
+            &backup_nodes,
+            StartOptionsMode::Advanced,
+            18084,
+            18089,
+        );
+        assert!(args.contains("--stratum [::]:3334,0.0.0.0:3334"), "{args}");
     }
 
     #[test]
