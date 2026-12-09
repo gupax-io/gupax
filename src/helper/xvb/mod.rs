@@ -74,7 +74,7 @@ impl Helper {
         let state_p2pool = state_p2pool.clone();
         let state_xmrig = state_xmrig.clone();
         let state_xp = state_xp.clone();
-        // This thread lives to wait, start xmrig then die.
+        // This thread lives to wait, start XvB then die.
         thread::spawn(move || {
             while helper.lock().unwrap().xvb.lock().unwrap().state != ProcessState::Waiting {
                 warn!("XvB | Want to restart but process is still alive, waiting...");
@@ -84,7 +84,7 @@ impl Helper {
             info!("XvB | Old process seems dead, starting new one!");
             Self::start_xvb(&helper, &state_xvb, &state_p2pool, &state_xmrig, &state_xp);
         });
-        info!("XMRig | Restart ... OK");
+        info!("XvB | Restart ... OK");
     }
     pub fn start_xvb(
         helper: &Arc<Mutex<Self>>,
