@@ -520,6 +520,7 @@ pub struct P2pool {
     pub ip: String,
     pub rpc: String,
     pub zmq: String,
+    #[serde(deserialize_with = "stratum_port_or_default")]
     pub stratum_port: u16,
     pub selected_node: SelectedPoolNode,
     pub prefer_local_node: bool,
@@ -530,6 +531,14 @@ pub struct P2pool {
     // [arguments] with those of their --params-file.
     #[serde(skip)]
     pub read_arguments: Option<Vec<String>>,
+}
+
+// A state file can hold port 0, which P2Pool rejects.
+fn stratum_port_or_default<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u16, D::Error> {
+    let port = u16::deserialize(deserializer)?;
+    Ok(if port == 0 { P2POOL_PORT_DEFAULT } else { port })
 }
 
 // compatible for P2Pool and Xmrig/Proxy

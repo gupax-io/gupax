@@ -611,6 +611,10 @@ impl Helper {
                 args.push(state.rpc.to_string()); // RPC
                 args.push("--zmq-port".to_string());
                 args.push(state.zmq.to_string()); // ZMQ
+                args.push("--stratum".to_string());
+                // The addresses P2Pool listens on by default.
+                let port = state.stratum_port;
+                args.push(format!("[::]:{port},0.0.0.0:{port}"));
 
                 // Add backup hosts
                 if state.backup_host {

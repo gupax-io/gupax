@@ -202,9 +202,53 @@ impl P2pool {
             .help_msg(HELP_STRATUM_PORT)
             .validations(&[|x| REGEXES.port.is_match(x)])
             .build(ui, &mut port);
-        if let Ok(port) = port.parse() {
+        if REGEXES.port.is_match(&port)
+            && let Ok(port) = port.parse()
+        {
             self.stratum_port = port;
         }
         valid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::disk::state::P2pool;
+    use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    // Types [text] over the whole STRATUM PORT field.
+    fn type_stratum_port(p2pool: &mut P2pool, text: &str) {
+        let ctx = Context::default();
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        for events in [
+            vec![],
+            vec![key(Key::Tab, Modifiers::NONE)],
+            vec![key(Key::A, Modifiers::COMMAND)],
+            vec![Event::Text(text.to_string())],
+        ] {
+            let input = RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                p2pool.stratum_port_field(ui);
+            })
+            .drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn stratum_port_typed_in_advanced_mode_is_kept_only_when_valid() {
+        let mut p2pool = P2pool::default();
+        type_stratum_port(&mut p2pool, "3334");
+        assert_eq!(p2pool.stratum_port, 3334);
+        type_stratum_port(&mut p2pool, "0");
+        assert_eq!(p2pool.stratum_port, 3334);
     }
 }
