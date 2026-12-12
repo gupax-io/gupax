@@ -175,6 +175,9 @@ pub struct Process {
     // Pid of process if needed
     // Only used for Node for now to check if it still exist without an expensive operation, but can allow a lot more in the future by getting data about the process.
     pid: Option<Pid>,
+
+    // Starts of P2Pool: the count identifies its current run.
+    runs: u32,
 }
 
 //---------------------------------------------------------------------------------------------------- [Process] Impl
@@ -193,6 +196,7 @@ impl Process {
             output_pub: Arc::new(Mutex::new(String::with_capacity(500))),
             input: vec![String::new()],
             pid: None,
+            runs: 0,
         }
     }
 
@@ -211,10 +215,24 @@ impl Process {
         self.state == ProcessState::Middle || self.state == ProcessState::Waiting
     }
 
+    // Whether a restart starts the process, None while its run ends. A Stop replaces the restart.
+    pub fn restart_ready(&self) -> Option<bool> {
+        if self.state == ProcessState::Waiting {
+            Some(true)
+        } else if self.signal == ProcessSignal::Restart {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
     // A signal reaches a watchdog only while the process runs, so the check and the writes share
     // one lock. Tells whether the signal will be carried out.
     pub fn raise(process: &Mutex<Process>, signal: ProcessSignal) -> bool {
-        let mut process = process.lock().unwrap();
+        Self::raise_held(&mut process.lock().unwrap(), signal)
+    }
+
+    pub fn raise_held(process: &mut Process, signal: ProcessSignal) -> bool {
         let restart = signal == ProcessSignal::Restart;
         // The XvB loop keeps running while its requests fail.
         let exited = process.state == ProcessState::Dead

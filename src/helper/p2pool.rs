@@ -204,10 +204,41 @@ impl Helper {
         backup_hosts: BackupNodes,
         override_to_local_node: bool,
         crawler: &Arc<Mutex<Crawler>>,
-    ) {
+    ) -> bool {
         info!("P2Pool | Attempting to restart...");
-        Process::raise(&helper.lock().unwrap().p2pool, ProcessSignal::Restart);
+        let run = {
+            let helper = helper.lock().unwrap();
+            let mut process = helper.p2pool.lock().unwrap();
+            if !Process::raise_held(&mut process, ProcessSignal::Restart) {
+                return false;
+            }
+            process.runs
+        };
+        Self::start_p2pool_after(
+            helper,
+            run,
+            state,
+            state_node,
+            path,
+            backup_hosts,
+            override_to_local_node,
+            crawler,
+        );
+        true
+    }
 
+    // Starts P2Pool once its run [run] ended for a restart.
+    #[allow(clippy::too_many_arguments)]
+    fn start_p2pool_after(
+        helper: &Arc<Mutex<Self>>,
+        run: u32,
+        state: &P2pool,
+        state_node: &Node,
+        path: &Path,
+        backup_hosts: BackupNodes,
+        override_to_local_node: bool,
+        crawler: &Arc<Mutex<Crawler>>,
+    ) {
         let helper = Arc::clone(helper);
         let state = state.clone();
         let state_node = state_node.clone();
@@ -215,9 +246,20 @@ impl Helper {
         let crawler = crawler.clone();
         // This thread lives to wait, start p2pool then die.
         thread::spawn(move || {
-            while helper.lock().unwrap().p2pool.lock().unwrap().state != ProcessState::Waiting {
-                warn!("P2Pool | Want to restart but process is still alive, waiting...");
-                sleep!(1000);
+            loop {
+                let ready =
+                    Self::restart_ready(&helper.lock().unwrap().p2pool.lock().unwrap(), run);
+                match ready {
+                    Some(true) => break,
+                    Some(false) => {
+                        info!("P2Pool | Restart ... cancelled");
+                        return;
+                    }
+                    None => {
+                        warn!("P2Pool | Want to restart but process is still alive, waiting...");
+                        sleep!(1000);
+                    }
+                }
             }
             // Ok, process is not alive, start the new one!
             info!("P2Pool | Old process seems dead, starting new one!");
@@ -230,8 +272,17 @@ impl Helper {
                 override_to_local_node,
                 &crawler,
             );
+            info!("P2Pool | Restart ... OK");
         });
-        info!("P2Pool | Restart ... OK");
+    }
+
+    // As [Process::restart_ready] for the restart of run [run], which another run replaces.
+    fn restart_ready(p2pool: &Process, run: u32) -> Option<bool> {
+        if p2pool.runs != run {
+            Some(false)
+        } else {
+            p2pool.restart_ready()
+        }
     }
 
     #[cold]
@@ -283,6 +334,12 @@ impl Helper {
         override_to_local_node: bool,
         crawler: &Arc<Mutex<Crawler>>,
     ) {
+        let run = {
+            let helper = helper.lock().unwrap();
+            let mut process = helper.p2pool.lock().unwrap();
+            process.runs += 1;
+            process.runs
+        };
         Self::set_middle_p2pool(helper, state, path);
 
         let simple = state.submenu != SubmenuP2pool::Advanced;
@@ -360,7 +417,8 @@ impl Helper {
                         &state_node,
                         &path,
                         backup_hosts,
-                        &crawler
+                        &crawler,
+                        run,
                     );
                 }),
             );
@@ -920,28 +978,30 @@ impl Helper {
         path_p2pool: &Path,
         backup_hosts: BackupNodes,
         crawler: &Arc<Mutex<Crawler>>,
+        run: u32,
     ) {
-        // do not try to restart immediately after a first start, or else the two start will be in conflict.
-        sleep(Duration::from_secs(10)).await;
-
+        let start = Instant::now();
         // check every seconds
         loop {
             let helper_lock = helper.lock().unwrap();
             let node_process = helper_lock.node.lock().unwrap();
-            let process = helper_lock.p2pool.lock().unwrap();
+            let mut process = helper_lock.p2pool.lock().unwrap();
             let gui_api = helper_lock.gui_api_p2pool.lock().unwrap();
-            if gui_api.prefer_local_node
-                && state.submenu != SubmenuP2pool::Advanced
-                && !state.local_node
-                && node_process.state == ProcessState::Alive
-                && process.is_alive()
+            // A later run can start between two checks.
+            if process.runs != run || !process.is_alive() {
+                break;
+            }
+            // do not try to restart immediately after a first start, or else the two start will be in conflict.
+            if start.elapsed() >= Duration::from_secs(10)
+                && Self::switch_to_local_node(state, &gui_api, &node_process, &mut process)
             {
                 drop(gui_api);
                 drop(process);
                 drop(node_process);
                 drop(helper_lock);
-                Helper::restart_p2pool(
+                Helper::start_p2pool_after(
                     helper,
+                    run,
                     state,
                     state_node,
                     path_p2pool,
@@ -957,6 +1017,28 @@ impl Helper {
             drop(helper_lock);
             sleep(Duration::from_secs(1)).await;
         }
+    }
+    // The check and the Restart share one lock: a Restart replaces the signal raised before it.
+    fn switch_to_local_node(
+        state: &P2pool,
+        gui_api: &PubP2poolApi,
+        node: &Process,
+        p2pool: &mut Process,
+    ) -> bool {
+        let switches = gui_api.prefer_local_node
+            && state.submenu != SubmenuP2pool::Advanced
+            && !state.local_node
+            && node.state == ProcessState::Alive
+            && p2pool.is_alive()
+            // The spawn of a starting P2Pool clears its signal.
+            && !p2pool.is_starting()
+            // A pending Stop or Restart already ends the run.
+            && p2pool.signal == ProcessSignal::None;
+        if switches {
+            info!("P2Pool | Attempting to restart...");
+            Process::raise_held(p2pool, ProcessSignal::Restart);
+        }
+        switches
     }
 }
 //---------------------------------------------------------------------------------------------------- [P2poolNodes]
@@ -1838,6 +1920,134 @@ mod tests {
         };
         Helper::set_middle_p2pool(&helper, &state, &dir.path().join("p2pool"));
         assert_eq!(img.lock().unwrap().stratum_port, 3334);
+    }
+
+    #[test]
+    fn each_start_of_p2pool_begins_a_run() {
+        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+            ImgP2pool::new(),
+        )))));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p2pool");
+        for _ in 0..2 {
+            Helper::prestart_p2pool(
+                &helper,
+                &P2pool::default(),
+                &Node::default(),
+                &path,
+                &Arc::new(Mutex::new(vec![])),
+                true,
+                &Crawler::new(),
+            );
+        }
+        assert_eq!(helper.lock().unwrap().p2pool.lock().unwrap().runs, 2);
+    }
+
+    #[test]
+    fn local_node_watcher_of_an_ended_p2pool_run_ends_at_once() {
+        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+            ImgP2pool::new(),
+        )))));
+        let process = Arc::clone(&helper.lock().unwrap().p2pool);
+        helper.lock().unwrap().node.lock().unwrap().state = ProcessState::Alive;
+        helper
+            .lock()
+            .unwrap()
+            .gui_api_p2pool
+            .lock()
+            .unwrap()
+            .prefer_local_node = true;
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: false,
+            ..P2pool::default()
+        };
+        let watch = || {
+            let start = std::time::Instant::now();
+            Helper::watch_switch_p2pool_to_local_node(
+                &helper,
+                &state,
+                &Node::default(),
+                Path::new("p2pool"),
+                Arc::new(Mutex::new(vec![])),
+                &Crawler::new(),
+                1,
+            );
+            start.elapsed()
+        };
+        // A later run is alive.
+        process.lock().unwrap().runs = 2;
+        process.lock().unwrap().state = ProcessState::Alive;
+        assert!(watch() < Duration::from_secs(5));
+        assert_eq!(process.lock().unwrap().signal, ProcessSignal::None);
+        // The run is over.
+        process.lock().unwrap().runs = 1;
+        process.lock().unwrap().state = ProcessState::Dead;
+        assert!(watch() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn p2pool_starting_or_with_a_pending_stop_or_restart_is_not_switched_to_the_local_node() {
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: false,
+            ..P2pool::default()
+        };
+        let mut gui_api = PubP2poolApi::new();
+        gui_api.prefer_local_node = true;
+        let mut node = Process::new(ProcessName::Node, String::new(), PathBuf::new());
+        node.state = ProcessState::Alive;
+        let mut p2pool = Process::new(ProcessName::P2pool, String::new(), PathBuf::new());
+        p2pool.set_starting();
+        assert!(!Helper::switch_to_local_node(
+            &state,
+            &gui_api,
+            &node,
+            &mut p2pool
+        ));
+        assert_eq!(p2pool.signal, ProcessSignal::None);
+        p2pool.state = ProcessState::Alive;
+        assert!(Helper::switch_to_local_node(
+            &state,
+            &gui_api,
+            &node,
+            &mut p2pool
+        ));
+        assert_eq!(p2pool.signal, ProcessSignal::Restart);
+        for signal in [ProcessSignal::Stop, ProcessSignal::Restart] {
+            p2pool.signal = signal.clone();
+            assert!(!Helper::switch_to_local_node(
+                &state,
+                &gui_api,
+                &node,
+                &mut p2pool
+            ));
+            assert_eq!(p2pool.signal, signal);
+        }
+    }
+
+    #[test]
+    fn restart_of_p2pool_starts_it_once_its_run_ended_unless_a_stop_or_another_run_replaced_it() {
+        let mut p2pool = Process::new(ProcessName::P2pool, String::new(), PathBuf::new());
+        p2pool.runs = 1;
+        p2pool.state = ProcessState::Middle;
+        p2pool.signal = ProcessSignal::Restart;
+        assert_eq!(Helper::restart_ready(&p2pool, 1), None);
+        p2pool.state = ProcessState::Waiting;
+        assert_eq!(Helper::restart_ready(&p2pool, 1), Some(true));
+        // The state alone tells that the run ended.
+        p2pool.signal = ProcessSignal::None;
+        assert_eq!(Helper::restart_ready(&p2pool, 1), Some(true));
+        p2pool.state = ProcessState::Middle;
+        p2pool.signal = ProcessSignal::Stop;
+        assert_eq!(Helper::restart_ready(&p2pool, 1), Some(false));
+        p2pool.state = ProcessState::Dead;
+        p2pool.signal = ProcessSignal::None;
+        assert_eq!(Helper::restart_ready(&p2pool, 1), Some(false));
+        p2pool.runs = 2;
+        p2pool.state = ProcessState::Middle;
+        p2pool.signal = ProcessSignal::Restart;
+        assert_eq!(Helper::restart_ready(&p2pool, 1), Some(false));
     }
 
     #[test]
