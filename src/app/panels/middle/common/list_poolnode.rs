@@ -220,7 +220,7 @@ fn add_save_node(
                 let rpc = current.2.clone();
                 // zmq can be rig in case of Pool
                 let zmq = current.3.clone();
-                let poolnode = &mut node_vec[selected.index].1;
+                let poolnode = &mut node_vec[existing_index].1;
                 poolnode.set_ip(ip);
                 poolnode.set_port(rpc);
                 poolnode.set_custom(zmq);
@@ -234,6 +234,7 @@ fn add_save_node(
                     current.3
                 );
                 selected.index = existing_index;
+                selected.name.clone_from(current.0);
                 selected.ip.clone_from(current.1);
                 selected.rpc.clone_from(current.2);
                 selected.zmq_rig.clone_from(current.3);
@@ -333,4 +334,55 @@ fn delete_node(
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PoolNode, list_poolnode};
+    use crate::disk::{pool::Pool, state::SelectedPoolNode};
+    use egui::{Context, RawInput};
+
+    #[test]
+    fn saving_under_the_name_of_another_entry_writes_that_entry() {
+        let pool = |ip: &str| {
+            PoolNode::Pool(Pool {
+                rig: String::new(),
+                ip: ip.to_string(),
+                port: "3333".to_string(),
+            })
+        };
+        let mut pools = vec![
+            ("A".to_string(), pool("10.0.0.1")),
+            ("B".to_string(), pool("10.0.0.2")),
+        ];
+        let mut selected = SelectedPoolNode {
+            index: 0,
+            name: "A".to_string(),
+            ip: "10.0.0.1".to_string(),
+            rpc: "3333".to_string(),
+            zmq_rig: String::new(),
+        };
+        let (mut name, mut ip) = ("B".to_string(), "10.0.0.9".to_string());
+        let (mut port, mut rig) = ("3333".to_string(), String::new());
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut events = Vec::new();
+        // The second frame clicks the button shown by the first one.
+        for _ in 0..2 {
+            let input = RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut current = (&mut name, &mut ip, &mut port, &mut rig);
+                list_poolnode(ui, &mut current, &mut selected, &mut pools, false);
+            });
+            let update = output.platform_output.accesskit_update.take().unwrap();
+            output.drop_without_applying_deltas();
+            events = vec![crate::app::click_on(&update, "Save")];
+        }
+        assert_eq!(pools[0].1, pool("10.0.0.1"));
+        assert_eq!(pools[1].1, pool("10.0.0.9"));
+        assert_eq!((selected.index, selected.name.as_str()), (1, "B"));
+    }
 }
