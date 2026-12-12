@@ -24,7 +24,6 @@ pub enum TomlError {
     Serialize(toml::ser::Error),
     Deserialize(toml::de::Error),
     Merge(figment::Error),
-    Format(std::fmt::Error),
     Parse(&'static str),
 }
 
@@ -37,7 +36,6 @@ impl Display for TomlError {
             Serialize(err) => write!(f, "{ERROR}: Serialize | {err}"),
             Deserialize(err) => write!(f, "{ERROR}: Deserialize | {err}"),
             Merge(err) => write!(f, "{ERROR}: Merge | {err}"),
-            Format(err) => write!(f, "{ERROR}: Format | {err}"),
             Parse(err) => write!(f, "{ERROR}: Parse | {err}"),
         }
     }
@@ -46,11 +44,5 @@ impl Display for TomlError {
 impl From<std::io::Error> for TomlError {
     fn from(err: std::io::Error) -> Self {
         TomlError::Io(err)
-    }
-}
-
-impl From<std::fmt::Error> for TomlError {
-    fn from(err: std::fmt::Error) -> Self {
-        TomlError::Format(err)
     }
 }

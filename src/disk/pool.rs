@@ -97,18 +97,15 @@ impl Pool {
     }
 
     pub fn to_string(vec: &[(String, PoolNode)]) -> Result<String, TomlError> {
-        let mut toml = String::new();
+        let mut toml = toml::Table::new();
         for (key, value) in vec.iter() {
-            write!(
-                toml,
-                "[\'{}\']\nrig = {:#?}\nip = {:#?}\nport = {:#?}\n\n",
-                key,
-                value.custom(),
-                value.ip(),
-                value.port(),
-            )?;
+            let mut pool = toml::Table::new();
+            pool.insert("rig".to_string(), value.custom().into());
+            pool.insert("ip".to_string(), value.ip().into());
+            pool.insert("port".to_string(), value.port().into());
+            toml.insert(key.clone(), pool.into());
         }
-        Ok(toml)
+        toml::to_string(&toml).map_err(TomlError::Serialize)
     }
 
     pub fn get(path: &PathBuf) -> Result<Vec<(String, PoolNode)>, TomlError> {
