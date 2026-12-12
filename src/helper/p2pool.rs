@@ -443,12 +443,10 @@ impl Helper {
     // Takes in a 95-char Monero address, returns the first and last
     // 8 characters separated with dots like so: [4abcdefg...abcdefgh]
     pub fn head_tail_of_monero_address(address: &str) -> String {
-        if address.len() < 95 {
-            return "???".to_string();
+        match (address.get(0..8), address.get(87..95)) {
+            (Some(head), Some(tail)) => head.to_owned() + "..." + tail,
+            _ => "???".to_string(),
         }
-        let head = &address[0..8];
-        let tail = &address[87..95];
-        head.to_owned() + "..." + tail
     }
     // [args], with the arguments of their --params-file, read from the directory of P2Pool [dir].
     pub fn read_params_file(args: &[String], dir: &Path) -> Vec<String> {
@@ -1871,6 +1869,21 @@ mod tests {
             img.lock().unwrap().address,
             Helper::head_tail_of_monero_address(&state.address)
         );
+    }
+
+    #[test]
+    fn p2pool_started_with_a_multi_byte_character_in_its_wallet_shows_no_address() {
+        let img = Arc::new(Mutex::new(ImgP2pool::new()));
+        let helper = Arc::new(Mutex::new(helper_with(Arc::clone(&img))));
+        let wallet = format!("{}é{}", "4".repeat(86), "4".repeat(7));
+        let state = P2pool {
+            submenu: SubmenuP2pool::Advanced,
+            arguments: format!("--wallet {wallet}"),
+            ..P2pool::default()
+        };
+        let args = ["--wallet".to_string(), wallet];
+        Helper::mutate_img_p2pool(&state, &helper, Path::new("p2pool/p2pool"), &args);
+        assert_eq!(img.lock().unwrap().address, "???");
     }
 
     #[test]
