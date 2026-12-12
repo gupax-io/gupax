@@ -99,10 +99,11 @@ impl<'a> StateTextEdit<'a> {
                 symbol = "❌";
                 color = Color32::from_rgb(230, 50, 50);
             }
+            let chars = state_field.chars().count();
             let (len, inside_space) = match self.max_ch {
-                x if x >= 100 => (format!("{:03}", state_field.len()), ""),
-                10..99 => (format!("{:02}", state_field.len()), " "),
-                _ => (format!("{}", state_field.len()), "  "),
+                x if x >= 100 => (format!("{chars:03}"), ""),
+                10..99 => (format!("{chars:02}"), " "),
+                _ => (format!("{chars}"), "  "),
             };
             let text = format!(
                 "{}[{}{}/{}{}]{}",
@@ -114,9 +115,8 @@ impl<'a> StateTextEdit<'a> {
             );
             // allocate the size to leave half of the total width free.
             ui.spacing_mut().text_edit_width = self.text_edit_width;
-            ui.text_edit_singleline(state_field)
+            ui.add(TextEdit::singleline(state_field).char_limit(self.max_ch.into()))
                 .on_hover_text(self.help_msg);
-            state_field.truncate(self.max_ch.into());
         });
         valid
     }
@@ -181,7 +181,7 @@ pub fn path_db_field(ui: &mut Ui, path: &mut String, file_window: &Arc<Mutex<Fil
 }
 pub fn monero_address_field(address: &mut String, ui: &mut Ui, hover: &str) {
     ui.group(|ui| {
-        let len = format!("{:02}", address.len());
+        let len = format!("{:02}", address.chars().count());
         let (text, color) = if address.is_empty() {
             (format!("Monero Address [{len}/95] ➖"), Color32::LIGHT_GRAY)
         } else if Regexes::addr_ok(address) {
@@ -202,10 +202,74 @@ pub fn monero_address_field(address: &mut String, ui: &mut Ui, hover: &str) {
             ui.add_space(SPACE);
             ui.add(
                 TextEdit::hint_text(TextEdit::singleline(address), "4...")
+                    .char_limit(95)
                     .horizontal_align(egui::Align::Center),
             )
             .on_hover_text(hover);
-            address.truncate(95);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StateTextEdit, monero_address_field};
+    use egui::{Context, Event, Key, Modifiers, RawInput, Ui};
+
+    // [at] places the cursor before the text is typed.
+    fn type_in(field: &mut String, at: Key, text: &str, show: fn(&mut Ui, &mut String)) {
+        let ctx = Context::default();
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![],
+            vec![key(Key::Tab)],
+            vec![key(at)],
+            vec![Event::Text(text.to_string())],
+        ] {
+            let input = RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| show(ui, field))
+                .drop_without_applying_deltas();
+        }
+    }
+
+    fn shows(field: &mut String, text: &str, show: fn(&mut Ui, &mut String)) -> bool {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(RawInput::default(), |ui| show(ui, field));
+        let update = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        (update.nodes.iter()).any(|(_, node)| node.value() == Some(text))
+    }
+
+    #[test]
+    fn field_takes_characters_up_to_its_limit() {
+        let show = |ui: &mut Ui, field: &mut String| {
+            StateTextEdit::new(ui).max_ch(5).build(ui, field);
+        };
+        let mut field = "3333".to_string();
+        type_in(&mut field, Key::End, "é", show);
+        assert_eq!(field, "3333é");
+        type_in(&mut field, Key::Home, "é", show);
+        assert_eq!(field, "3333é");
+        assert!(shows(&mut field, "[  5/5  ]✔", show));
+    }
+
+    #[test]
+    fn address_field_takes_characters_up_to_95() {
+        let show = |ui: &mut Ui, address: &mut String| monero_address_field(address, ui, "");
+        let mut address = "4".repeat(94);
+        type_in(&mut address, Key::End, "é", show);
+        assert_eq!(address, "4".repeat(94) + "é");
+        type_in(&mut address, Key::Home, "é", show);
+        assert_eq!(address, "4".repeat(94) + "é");
+        assert!(shows(&mut address, "Monero Address [95/95] ❌", show));
+    }
 }
