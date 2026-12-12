@@ -28,7 +28,7 @@ use crate::disk::state::{StartOptionsMode, XmrigProxy};
 use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
 use crate::helper::{Helper, Process, ProcessName};
 use crate::miscs::height_txt_before_button;
-use crate::regex::REGEXES;
+use crate::regex::{REGEXES, Regexes};
 use crate::utils::constants::IP_NOT_FOUND;
 use crate::{
     SPACE, START_OPTIONS_HOVER, XMRIG_API_IP, XMRIG_API_PORT, XMRIG_IP, XMRIG_KEEPALIVE,
@@ -119,7 +119,7 @@ impl XmrigProxy {
                 ui.add_enabled_ui(self.arguments.is_empty(), |ui| {
                     debug!("XMRig-Proxy Tab | Rendering [Pool List] elements");
                     // let width = ui.available_width() - 10.0;
-                let mut incorrect_input = false; // This will disable [Add/Delete] on bad input
+                    let mut incorrect_input = false; // This will disable [Add/Save] on bad input
                     // [Pool IP/Port]
                     egui::ScrollArea::horizontal()
                         .id_salt("proxy_horizontal")
@@ -129,17 +129,16 @@ impl XmrigProxy {
                                     // let width = width / 10.0;
                                     ui.vertical(|ui| {
                                         if !self.name_field(ui) {
-                                        incorrect_input = false;
+                                            incorrect_input = true;
                                         }
                                         if !self.ip_field(ui) {
-                                        incorrect_input = false;
+                                            incorrect_input = true;
                                         }
                                         if !self.rpc_port_field(ui) {
-                                        incorrect_input = false;
-                                    }
-                                    if !self.rig_field(ui) {
-                                        incorrect_input = false;
+                                            incorrect_input = true;
                                         }
+                                        // The rig ID is optional.
+                                        self.rig_field(ui);
                                     });
 
                                     ui.vertical(|ui| {
@@ -256,7 +255,7 @@ impl XmrigProxy {
             .description(" Name      ")
             .max_ch(30)
             .help_msg(XMRIG_NAME)
-            .validations(&[|x| REGEXES.name.is_match(x)])
+            .validations(&[|x| x.trim() == x])
             .build(ui, &mut self.name)
     }
     fn rpc_port_field(&mut self, ui: &mut Ui) -> bool {
@@ -272,7 +271,7 @@ impl XmrigProxy {
             .description(" IP        ")
             .max_ch(255)
             .help_msg(XMRIG_IP)
-            .validations(&[|x| REGEXES.ipv4.is_match(x) || REGEXES.domain.is_match(x)])
+            .validations(&[Regexes::host_ok])
             .build(ui, &mut self.p2pool_ip)
     }
     fn rig_field(&mut self, ui: &mut Ui) -> bool {

@@ -297,4 +297,91 @@ mod tests {
         let check = "check if XMRig-Proxy is accessible outside of the local network";
         assert!(enabled(&tree, check));
     }
+
+    fn add_enabled(app: &mut App) -> bool {
+        enabled(&frame(&Context::default(), app, Vec::new()), "Add")
+    }
+
+    #[test]
+    fn p2pool_node_with_an_invalid_ip_cannot_be_added() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::P2pool;
+        app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+        app.state.p2pool.name = "New node".to_string();
+        app.state.p2pool.ip = "node.example.com".to_string();
+        assert!(add_enabled(&mut app));
+        app.state.p2pool.ip = "node example".to_string();
+        assert!(!add_enabled(&mut app));
+    }
+
+    #[test]
+    fn xmrig_pool_with_an_invalid_ip_cannot_be_added() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::Xmrig;
+        app.state.xmrig.simple = false;
+        app.state.xmrig.name = "New pool".to_string();
+        app.state.xmrig.rig = String::new();
+        assert!(add_enabled(&mut app));
+        app.state.xmrig.ip = "pool example".to_string();
+        assert!(!add_enabled(&mut app));
+    }
+
+    #[test]
+    fn xmrig_proxy_pool_with_an_invalid_ip_cannot_be_added() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        app.state.xmrig_proxy.simple = false;
+        app.state.xmrig_proxy.name = "New pool".to_string();
+        app.state.xmrig_proxy.rig = String::new();
+        assert!(add_enabled(&mut app));
+        app.state.xmrig_proxy.p2pool_ip = "pool example".to_string();
+        assert!(!add_enabled(&mut app));
+    }
+
+    #[test]
+    fn node_or_pool_with_a_name_in_any_format_can_be_added() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::P2pool;
+        app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+        app.state.p2pool.name = "Node (EU)".to_string();
+        app.state.p2pool.ip = "node.example.com".to_string();
+        assert!(add_enabled(&mut app));
+        app.tab = Tab::Xmrig;
+        app.state.xmrig.simple = false;
+        app.state.xmrig.name = "Pool (EU)".to_string();
+        app.state.xmrig.ip = "pool.example.com".to_string();
+        assert!(add_enabled(&mut app));
+        app.tab = Tab::XmrigProxy;
+        app.state.xmrig_proxy.simple = false;
+        app.state.xmrig_proxy.name = "Pool (EU)".to_string();
+        app.state.xmrig_proxy.p2pool_ip = "127.0.0.1".to_string();
+        assert!(add_enabled(&mut app));
+    }
+
+    #[test]
+    fn node_or_pool_without_a_name_or_with_a_space_at_either_end_of_it_cannot_be_added() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+        app.state.p2pool.ip = "node.example.com".to_string();
+        app.state.xmrig.simple = false;
+        app.state.xmrig_proxy.simple = false;
+        for tab in [Tab::P2pool, Tab::Xmrig, Tab::XmrigProxy] {
+            app.tab = tab;
+            for (name, valid) in [
+                ("New", true),
+                ("", false),
+                ("   ", false),
+                (" New", false),
+                ("New ", false),
+            ] {
+                let field = match tab {
+                    Tab::P2pool => &mut app.state.p2pool.name,
+                    Tab::Xmrig => &mut app.state.xmrig.name,
+                    _ => &mut app.state.xmrig_proxy.name,
+                };
+                *field = name.to_string();
+                assert_eq!(add_enabled(&mut app), valid, "{tab} {name:?}");
+            }
+        }
+    }
 }

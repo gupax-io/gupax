@@ -26,7 +26,7 @@ use crate::disk::state::{StartOptionsMode, Xmrig};
 use crate::helper::xrig::xmrig::PubXmrigApi;
 use crate::helper::{Process, ProcessName};
 use crate::miscs::height_txt_before_button;
-use crate::regex::REGEXES;
+use crate::regex::{REGEXES, Regexes};
 use egui::{Checkbox, Image, Ui, vec2};
 use log::*;
 
@@ -120,22 +120,21 @@ impl Xmrig {
                     .id_salt("xmrig_horizontal")
                     .show(ui, |ui| {
                         debug!("XMRig Tab | Rendering [Pool List] elements");
-                        let mut incorrect_input = false; // This will disable [Add/Delete] on bad input
+                        let mut incorrect_input = false; // This will disable [Add/Save] on bad input
                         ui.horizontal(|ui| {
                             ui.group(|ui| {
                                 ui.vertical(|ui| {
                                     if !self.name_field(ui) {
-                                        incorrect_input = false;
+                                        incorrect_input = true;
                                     }
                                     if !self.ip_field(ui) {
-                                        incorrect_input = false;
+                                        incorrect_input = true;
                                     }
                                     if !self.rpc_port_field(ui) {
-                                        incorrect_input = false;
+                                        incorrect_input = true;
                                     }
-                                    if !self.rig_field(ui) {
-                                        incorrect_input = false;
-                                    }
+                                    // The rig ID is optional.
+                                    self.rig_field(ui);
                                 });
                                 ui.vertical(|ui| {
                                     list_poolnode(
@@ -235,7 +234,7 @@ impl Xmrig {
             .description(" Name      ")
             .max_ch(30)
             .help_msg(XMRIG_NAME)
-            .validations(&[|x| REGEXES.name.is_match(x)])
+            .validations(&[|x| x.trim() == x])
             .build(ui, &mut self.name)
     }
     fn rpc_port_field(&mut self, ui: &mut Ui) -> bool {
@@ -251,7 +250,7 @@ impl Xmrig {
             .description(" IP        ")
             .max_ch(255)
             .help_msg(XMRIG_IP)
-            .validations(&[|x| REGEXES.ipv4.is_match(x) || REGEXES.domain.is_match(x)])
+            .validations(&[Regexes::host_ok])
             .build(ui, &mut self.ip)
     }
     fn rig_field(&mut self, ui: &mut Ui) -> bool {

@@ -19,7 +19,10 @@ use crate::app::panels::middle::common::list_poolnode::{PoolNode, list_poolnode}
 use crate::app::panels::middle::common::state_edit_field::{StateTextEdit, slider_state_field};
 use crate::disk::state::P2poolChain;
 use crate::miscs::height_txt_before_button;
-use crate::{disk::state::P2pool, utils::regex::REGEXES};
+use crate::{
+    disk::state::P2pool,
+    utils::regex::{REGEXES, Regexes},
+};
 
 use crate::constants::*;
 use egui::{Button, Checkbox, Ui};
@@ -33,7 +36,7 @@ impl P2pool {
         // let height = size.y / 16.0;
         // let space_h = size.y / 128.0;
         debug!("P2Pool Tab | Rendering [Node List] elements");
-        let mut incorrect_input = false; // This will disable [Add/Delete] on bad input
+        let mut incorrect_input = false; // This will disable [Add/Save] on bad input
         // [Monero node IP/RPC/ZMQ]
         egui::ScrollArea::horizontal()
             .id_salt("p2pool_horizontal")
@@ -42,19 +45,19 @@ impl P2pool {
                     ui.group(|ui| {
                         ui.vertical(|ui| {
                             if !self.name_field(ui) {
-                                incorrect_input = false;
+                                incorrect_input = true;
                             }
                             if !self.ip_field(ui) {
-                                incorrect_input = false;
+                                incorrect_input = true;
                             }
                             if !self.rpc_port_field(ui) {
-                                incorrect_input = false;
+                                incorrect_input = true;
                             }
                             if !self.zmq_port_field(ui) {
-                                incorrect_input = false;
+                                incorrect_input = true;
                             }
                             if !self.stratum_port_field(ui) {
-                                incorrect_input = false;
+                                incorrect_input = true;
                             }
                         });
                         list_poolnode(
@@ -165,7 +168,7 @@ impl P2pool {
             .description("   Name     ")
             .max_ch(30)
             .help_msg(P2POOL_NAME)
-            .validations(&[|x| REGEXES.name.is_match(x)])
+            .validations(&[|x| x.trim() == x])
             .build(ui, &mut self.name)
     }
     fn rpc_port_field(&mut self, ui: &mut Ui) -> bool {
@@ -189,7 +192,7 @@ impl P2pool {
             .description("   IP       ")
             .max_ch(255)
             .help_msg(P2POOL_NODE_IP)
-            .validations(&[|x| REGEXES.ipv4.is_match(x), |x| REGEXES.domain.is_match(x)])
+            .validations(&[Regexes::host_ok])
             .build(ui, &mut self.ip)
     }
 
