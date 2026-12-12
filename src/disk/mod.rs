@@ -41,7 +41,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::{
     fmt::Display,
-    fmt::Write,
     fs,
     path::PathBuf,
     result::Result,

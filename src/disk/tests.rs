@@ -119,6 +119,29 @@ mod test {
         assert!(std::fs::read_to_string(&path).unwrap().contains(setting));
     }
 
+    #[test]
+    fn node_or_pool_with_a_quote_or_an_invisible_character_is_read_back() {
+        use crate::app::panels::middle::common::list_poolnode::PoolNode;
+
+        let nodes = vec![
+            ("Bob's node".to_string(), Node::localhost()),
+            ("\"Alice\" \\ node".to_string(), Node::localhost()),
+        ];
+        let saved = Node::to_string(&nodes).unwrap();
+        assert_eq!(Node::from_str_to_vec(&saved).unwrap(), nodes);
+        let pool = PoolNode::Pool(Pool {
+            rig: "rig\u{200b}".to_string(),
+            ip: "localhost".to_string(),
+            port: "3333".to_string(),
+        });
+        let pools = vec![
+            ("Bob's pool".to_string(), pool),
+            ("Local P2Pool".to_string(), Pool::p2pool()),
+        ];
+        let saved = Pool::to_string(&pools).unwrap();
+        assert_eq!(Pool::from_str_to_vec(&saved).unwrap(), pools);
+    }
+
     // Make sure we keep the user's old values that are still
     // valid but discard the ones that don't exist anymore.
     #[test]

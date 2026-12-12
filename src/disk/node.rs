@@ -98,18 +98,15 @@ impl Node {
     // Convert [Vec<(String, Self)>] into [String]
     // that can be written as a proper TOML file
     pub fn to_string(vec: &[(String, PoolNode)]) -> Result<String, TomlError> {
-        let mut toml = String::new();
+        let mut toml = toml::Table::new();
         for (key, value) in vec.iter() {
-            write!(
-                toml,
-                "[\'{}\']\nip = {:#?}\nrpc = {:#?}\nzmq = {:#?}\n\n",
-                key,
-                value.ip(),
-                value.port(),
-                value.custom(),
-            )?;
+            let mut node = toml::Table::new();
+            node.insert("ip".to_string(), value.ip().into());
+            node.insert("rpc".to_string(), value.port().into());
+            node.insert("zmq".to_string(), value.custom().into());
+            toml.insert(key.clone(), node.into());
         }
-        Ok(toml)
+        toml::to_string(&toml).map_err(TomlError::Serialize)
     }
 
     // Combination of multiple functions:

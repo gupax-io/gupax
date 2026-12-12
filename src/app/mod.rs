@@ -580,7 +580,6 @@ impl App {
                     Path(e) => Some((e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit)),
                     Serialize(e) => Some((e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit)),
                     Deserialize(e) => Some((e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit)),
-                    Format(e) => Some((e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit)),
                     Merge(e) => Some((e.to_string(), ErrorFerris::Error, ErrorButtons::ResetState)),
                     _ => None,
                 };
@@ -607,7 +606,6 @@ impl App {
                     Path(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Serialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Deserialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
-                    Format(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Merge(e) => (e.to_string(), ErrorFerris::Error, ErrorButtons::ResetState),
                     Parse(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                 };
@@ -629,7 +627,6 @@ impl App {
                     Path(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Serialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Deserialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
-                    Format(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Merge(e) => (e.to_string(), ErrorFerris::Error, ErrorButtons::ResetState),
                     Parse(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                 };
@@ -653,7 +650,6 @@ impl App {
                     Path(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Serialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Deserialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
-                    Format(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Merge(e) => (e.to_string(), ErrorFerris::Error, ErrorButtons::ResetState),
                     Parse(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                 };
@@ -675,7 +671,6 @@ impl App {
                     Path(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Serialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Deserialize(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
-                    Format(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                     Merge(e) => (e.to_string(), ErrorFerris::Error, ErrorButtons::ResetState),
                     Parse(e) => (e.to_string(), ErrorFerris::Panic, ErrorButtons::Quit),
                 };
