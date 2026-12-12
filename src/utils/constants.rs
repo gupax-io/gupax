@@ -445,7 +445,7 @@ pub const P2POOL_ADVANCED: &str = r#"Use advanced P2Pool settings:
 pub const P2POOL_CRAWLER: &str = r#"Set crawler P2Pool settings:
   - selection of found nodes
   - adjust crawler parameters"#;
-pub const P2POOL_NAME: &str = "Add a unique name to identify this node; Only [A-Za-z0-9-_.] and spaces allowed; Max length = 30 characters";
+pub const P2POOL_NAME: &str = "Add a unique name to identify this node; It cannot start or end with a space; Max length = 30 characters";
 pub const P2POOL_NODE_IP: &str = "Specify the Monero Node IP to connect to with P2Pool; It must be a valid IPv4 address or a valid domain name; Max length = 255 characters";
 pub const P2POOL_RPC_PORT: &str = "Specify the RPC port of the Monero node; [1-65535]";
 pub const P2POOL_ZMQ_PORT: &str = "Specify the ZMQ port of the Monero node; [1-65535]";
@@ -525,7 +525,7 @@ pub const XMRIG_ADVANCED: &str = r#"Use advanced XMRig settings:
 pub const XMRIG_INPUT: &str = "Send a command to XMRig";
 
 pub const XMRIG_ADDRESS: &str = "Specify which Monero address to payout to. This does nothing if mining to P2Pool since the address being paid out to will be the one P2Pool started with. This doubles as a rig identifier for P2Pool and some pools.";
-pub const XMRIG_NAME: &str = "Add a unique name to identify this pool; Only [A-Za-z0-9-_.] and spaces allowed; Max length = 30 characters";
+pub const XMRIG_NAME: &str = "Add a unique name to identify this pool; It cannot start or end with a space; Max length = 30 characters";
 pub const XMRIG_IP: &str = "Specify the pool IP to connect to with XMRig; It must be a valid IPv4 address or a valid domain name; Max length = 255 characters";
 pub const XMRIG_PORT: &str = "Specify the port of the pool; [1-65535]";
 pub const XMRIG_RIG: &str = "Add an optional rig ID. This will be the name shown on the pool; Only [A-Za-z0-9-_] and spaces allowed; Max length = 30 characters";

@@ -31,7 +31,6 @@ pub static XMRIG_REGEX: Lazy<XmrigRegex> = Lazy::new(XmrigRegex::new);
 // General purpose Regexes, mostly used in the GUI.
 #[derive(Clone, Debug)]
 pub struct Regexes {
-    pub name: Regex,
     pub address: Regex,
     pub ipv4: Regex,
     pub domain: Regex,
@@ -43,7 +42,6 @@ impl Regexes {
     #[inline(never)]
     fn new() -> Self {
         Self {
-			name: Regex::new("^[A-Za-z0-9-_.]+( [A-Za-z0-9-_.]+)*$").unwrap(),
 			address: Regex::new("^4[A-Za-z1-9]+$").unwrap(), // This still needs to check for (l, I, o, 0)
 			ipv4: Regex::new(r#"^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$"#).unwrap(),
 			domain: Regex::new(r#"^[A-Za-z0-9-.]+[A-Za-z0-9-]+$"#).unwrap(),
@@ -61,6 +59,10 @@ impl Regexes {
             && !address.contains('0')
             && !address.contains('O')
             && !address.contains('l')
+    }
+
+    pub fn host_ok(host: &str) -> bool {
+        REGEXES.ipv4.is_match(host) || REGEXES.domain.is_match(host)
     }
 }
 
@@ -372,7 +374,6 @@ mod test {
     #[test]
     fn build_regexes() {
         let r = Regexes::new();
-        assert!(Regex::is_match(&r.name, "_this_ is... a n-a-m-e."));
         assert!(Regex::is_match(
             &r.address,
             "44hintoFpuo3ugKfcqJvh5BmrsTRpnTasJmetKC4VXCt6QDtbHVuixdTtsm6Ptp7Y8haXnJ6j8Gj2dra8CKy5ewz7Vi9CYW"
@@ -568,5 +569,15 @@ mod test {
         );
         let pool = detect_pool_xmrig(&lines, 3355, 3333);
         assert!(matches!(pool, Some(Pool::XvBEurope(_))), "{pool:?}");
+    }
+
+    #[test]
+    fn host_is_an_ip_address_or_a_domain() {
+        for host in ["127.0.0.1", "node.example.com"] {
+            assert!(Regexes::host_ok(host), "{host}");
+        }
+        for host in ["node example", "[127.0.0.1]"] {
+            assert!(!Regexes::host_ok(host), "{host}");
+        }
     }
 }
