@@ -1058,6 +1058,21 @@ pub struct Benchmark {
     pub high: f32,
     pub low: f32,
 }
+// The click on the button `label` that `tree` shows.
+#[cfg(test)]
+pub(crate) fn click_on(tree: &egui::accesskit::TreeUpdate, label: &str) -> egui::Event {
+    use egui::accesskit::{Action, ActionRequest, Role, TreeId};
+
+    let (button, _) = (tree.nodes.iter())
+        .find(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+        .unwrap();
+    egui::Event::AccessKitActionRequest(ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: *button,
+        data: None,
+    })
+}
 #[cfg(test)]
 mod test {
     use super::App;
