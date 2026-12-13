@@ -1056,6 +1056,15 @@ pub fn check_died_process(
     false
 }
 
+// The processes Gupax starts take an IP address where the user can write localhost.
+pub fn localhost_ip(host: &str) -> &str {
+    if host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1"
+    } else {
+        host
+    }
+}
+
 fn check_user_input(process: &Arc<Mutex<Process>>, stdin: &mut Box<dyn std::io::Write + Send>) {
     let mut lock = process.lock().unwrap();
     if !lock.input.is_empty() {

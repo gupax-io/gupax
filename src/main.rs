@@ -110,7 +110,10 @@ fn main() {
         return;
     }
     let mut app_lock = app.inner.lock();
-    init_auto(&mut app_lock);
+    let helper = std::sync::Arc::clone(&app_lock.helper);
+    init_auto(&mut app_lock, |name| {
+        name.is_process_running(&mut helper.lock().unwrap().sys_info.lock().unwrap())
+    });
     drop(app_lock);
     // Gupax folder cleanup.
     #[cfg(target_os = "windows")]

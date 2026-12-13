@@ -985,6 +985,12 @@ impl P2pool {
     pub const fn process_name() -> ProcessName {
         ProcessName::P2pool
     }
+    // A local node, or the node set in the advanced mode, takes the place of a remote node.
+    pub fn lacks_remote_node(&self) -> bool {
+        !self.local_node
+            && self.selected_remote_node.is_none()
+            && self.submenu != SubmenuP2pool::Advanced
+    }
     pub fn start_options(
         &self,
         path: &Path,

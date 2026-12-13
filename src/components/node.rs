@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::app::panels::middle::common::list_poolnode::PoolNode;
+use crate::helper::localhost_ip;
 use crate::utils::node_latency::port_ping;
 use derive_more::{Deref, DerefMut};
 use egui::Color32;
@@ -108,6 +109,15 @@ impl RemoteNodes {
 }
 
 impl RemoteNode {
+    // A host P2Pool gets as an IP address.
+    pub fn from_host(host: &PoolNode) -> Option<Self> {
+        Some(Self {
+            ip: localhost_ip(host.ip()).parse().ok()?,
+            rpc: host.port().parse().ok()?,
+            zmq: host.custom().parse().ok()?,
+            ms: 0,
+        })
+    }
     pub fn ping_color(&self) -> Color32 {
         // if it comes from the crawler, the value should always be set.
         // But if it's 0 (for example if in the future this method is used for used for manually inserted nodes), use the gray color

@@ -875,4 +875,30 @@ mod test {
         // The P2Pool tab still shows it.
         assert_eq!(state.p2pool.selected_remote_node.unwrap().ms, 120);
     }
+
+    #[test]
+    fn p2pool_lacks_a_remote_node_only_when_it_would_use_one() {
+        use crate::app::submenu_enum::SubmenuP2pool;
+
+        let mut p2pool = State::new().p2pool;
+        p2pool.selected_remote_node = None;
+        p2pool.local_node = false;
+        for submenu in [SubmenuP2pool::Simple, SubmenuP2pool::Crawler] {
+            p2pool.submenu = submenu;
+            assert!(p2pool.lacks_remote_node(), "{submenu:?}");
+        }
+        p2pool.local_node = true;
+        assert!(!p2pool.lacks_remote_node());
+        p2pool.local_node = false;
+        p2pool.submenu = SubmenuP2pool::Advanced;
+        assert!(!p2pool.lacks_remote_node());
+        p2pool.submenu = SubmenuP2pool::Simple;
+        p2pool.selected_remote_node = Some(crate::components::node::RemoteNode {
+            ip: [198, 51, 100, 7].into(),
+            rpc: 18089,
+            zmq: 18084,
+            ms: 0,
+        });
+        assert!(!p2pool.lacks_remote_node());
+    }
 }

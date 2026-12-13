@@ -1391,4 +1391,72 @@ mod test {
         });
         assert!(scanned);
     }
+
+    // An empty file that the auto-start takes for the binary of `name`.
+    fn executable(dir: &std::path::Path, name: crate::helper::ProcessName) -> PathBuf {
+        let binary = dir.join(name.binary_name());
+        std::fs::write(&binary, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let rights = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&binary, rights).unwrap();
+        }
+        binary
+    }
+
+    #[test]
+    fn p2pool_auto_starts_with_no_remote_node_selected_when_it_can_get_a_node() {
+        use crate::app::submenu_enum::SubmenuP2pool;
+        use crate::disk::state::AutoStart;
+        use crate::helper::{ProcessName, ProcessState};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = executable(dir.path(), ProcessName::P2pool);
+        let auto_start = |setup: fn(&mut App), wait: Duration| {
+            let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+            app.state.gupax.auto.crawl = false;
+            app.state.gupax.updates.notification_update = false;
+            let p2pool = AutoStart::Process(ProcessName::P2pool);
+            app.state.gupax.auto.enable(&p2pool, true);
+            app.state.gupax.p2pool_path = binary.display().to_string();
+            // The start of P2Pool fails at once.
+            app.state.gupax.absolute_p2pool_path = dir.path().join("missing");
+            app.state.p2pool.address = "44hintoFpuo3ugKfcqJvh5BmrsTRpnTasJmetKC4VXCt6QDtbHVuixdTtsm6Ptp7Y8haXnJ6j8Gj2dra8CKy5ewz7Vi9CYW".to_string();
+            app.state.p2pool.auto_ping = false;
+            app.state.p2pool.submenu = SubmenuP2pool::Simple;
+            app.state.p2pool.local_node = false;
+            app.state.p2pool.selected_remote_node = None;
+            setup(&mut app);
+            // Whatever runs on this machine.
+            crate::inits::init_auto(&mut app, |_| false);
+            let p2pool = std::sync::Arc::clone(&app.helper.lock().unwrap().p2pool);
+            let start = Instant::now();
+            // P2Pool starts on a thread of its own.
+            let started = loop {
+                if p2pool.lock().unwrap().state != ProcessState::Dead {
+                    break true;
+                }
+                if start.elapsed() > wait {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            app.crawler.lock().unwrap().crawling = false;
+            started
+        };
+        let long = Duration::from_secs(5);
+        assert!(auto_start(|app| app.state.p2pool.local_node = true, long));
+        assert!(auto_start(
+            |app| app.state.p2pool.submenu = SubmenuP2pool::Advanced,
+            long
+        ));
+        // As the auto-crawl leaves it.
+        assert!(auto_start(
+            |app| app.crawler.lock().unwrap().crawling = true,
+            long
+        ));
+        assert!(!auto_start(|_| (), Duration::from_millis(300)));
+    }
 }
