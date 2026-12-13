@@ -32,10 +32,6 @@ impl Pool {
         vec![("Local P2Pool".to_string(), Self::p2pool())]
     }
 
-    pub fn new_tuple() -> (String, PoolNode) {
-        ("Local P2Pool".to_string(), Self::p2pool())
-    }
-
     pub fn from_str_to_vec(string: &str) -> Result<Vec<(String, PoolNode)>, TomlError> {
         let pools: toml::map::Map<String, toml::Value> = match toml::de::from_str(string) {
             Ok(map) => {

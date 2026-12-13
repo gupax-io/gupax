@@ -16,7 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use egui::{Button, ComboBox, RichText, TextStyle, Ui};
-use log::{debug, info};
+use log::{debug, info, warn};
 
 use crate::{
     LIST_ADD, LIST_CLEAR, LIST_DELETE, LIST_SAVE,
@@ -114,6 +114,27 @@ pub fn list_poolnode(
     });
 }
 // slider H/s
+
+// The other tab sharing the list, a reset or a hand edit of the list can move or remove the
+// selected entry.
+pub fn follow_entry(owner: &str, selected: &mut SelectedPoolNode, node_vec: &[(String, PoolNode)]) {
+    if let Some(index) = node_vec.iter().position(|(name, _)| *name == selected.name) {
+        selected.index = index;
+        return;
+    }
+    let (name, node) = &node_vec[0];
+    warn!(
+        "{owner} | Selected entry {}. \"{}\" not in the list of length {}, selecting 1. \"{name}\"",
+        selected.index + 1,
+        selected.name,
+        node_vec.len()
+    );
+    selected.index = 0;
+    selected.name.clone_from(name);
+    selected.ip = node.ip().to_string();
+    selected.rpc = node.port().to_string();
+    selected.zmq_rig = node.custom().to_string();
+}
 
 fn clear_node(ui: &mut Ui, current: &mut (&mut String, &mut String, &mut String, &mut String)) {
     ui.add_enabled_ui(
@@ -338,6 +359,7 @@ fn delete_node(
 
 #[cfg(test)]
 mod tests {
+    use super::follow_entry;
     use super::{PoolNode, list_poolnode};
     use crate::disk::{pool::Pool, state::SelectedPoolNode};
     use egui::{Context, RawInput};
@@ -384,5 +406,40 @@ mod tests {
         assert_eq!(pools[0].1, pool("10.0.0.1"));
         assert_eq!(pools[1].1, pool("10.0.0.9"));
         assert_eq!((selected.index, selected.name.as_str()), (1, "B"));
+    }
+
+    fn entry(name: &str, ip: &str) -> (String, PoolNode) {
+        let pool = Pool {
+            rig: String::new(),
+            ip: ip.to_string(),
+            port: "3333".to_string(),
+        };
+        (name.to_string(), PoolNode::Pool(pool))
+    }
+
+    fn selection(index: usize, name: &str, ip: &str) -> SelectedPoolNode {
+        SelectedPoolNode {
+            index,
+            name: name.to_string(),
+            ip: ip.to_string(),
+            rpc: "3333".to_string(),
+            zmq_rig: String::new(),
+        }
+    }
+
+    #[test]
+    fn selection_follows_its_entry_moved_in_the_list() {
+        let pools = vec![entry("B", "10.0.0.2"), entry("C", "10.0.0.3")];
+        let mut selected = selection(2, "C", "10.0.0.3");
+        follow_entry("XMRig pool", &mut selected, &pools);
+        assert_eq!(selected, selection(1, "C", "10.0.0.3"));
+    }
+
+    #[test]
+    fn selection_of_an_entry_removed_from_the_list_goes_to_the_first_entry() {
+        let pools = vec![entry("A", "10.0.0.1")];
+        let mut selected = selection(1, "B", "10.0.0.2");
+        follow_entry("XMRig pool", &mut selected, &pools);
+        assert_eq!(selected, selection(0, "A", "10.0.0.1"));
     }
 }
