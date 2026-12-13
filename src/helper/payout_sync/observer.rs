@@ -69,7 +69,9 @@ pub(super) fn observer_url(url: &str) -> String {
         return url.to_string();
     }
     let host = url.split([':', '/']).next().unwrap_or_default();
-    let local = url.starts_with('[') || host == "localhost" || host.parse::<IpAddr>().is_ok();
+    let local = url.starts_with('[')
+        || host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok();
     let scheme = if local { "http" } else { "https" };
     format!("{scheme}://{url}")
 }

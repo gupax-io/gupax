@@ -1754,6 +1754,7 @@ mod tests {
 
         // A self-hosted observer is reached over plain HTTP unless its URL names a scheme.
         assert_eq!(observer_url("localhost:8080"), "http://localhost:8080");
+        assert_eq!(observer_url("LocalHost:8080"), "http://LocalHost:8080");
         assert_eq!(observer_url("[::1]:8080"), "http://[::1]:8080");
         assert_eq!(observer_url("https://192.168.1.10"), "https://192.168.1.10");
         // A pasted URL may end with a slash.
