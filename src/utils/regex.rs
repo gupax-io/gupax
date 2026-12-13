@@ -21,6 +21,7 @@ use crate::{disk::node::Node, helper::xvb::nodes::Pool};
 use log::warn;
 use once_cell::sync::Lazy;
 use regex::Regex;
+use std::net::IpAddr;
 
 //---------------------------------------------------------------------------------------------------- Lazy
 pub static REGEXES: Lazy<Regexes> = Lazy::new(Regexes::new);
@@ -250,14 +251,21 @@ pub fn detect_pool_xmrig(s: &str, proxy_port: u16, p2pool_port: u16) -> Option<P
     }
     None
 }
+pub fn local_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host.parse().is_ok_and(on_this_machine)
+}
+// An unspecified address reaches this machine or no machine, depending on the system.
+pub fn on_this_machine(ip: IpAddr) -> bool {
+    ip.is_loopback() || ip.is_unspecified()
+}
 impl Pool {
     // XMRig and XMRig-Proxy never use port 0 for a pool.
     pub const NO_PORT: u16 = 0;
     pub fn at(address: &str, proxy_port: u16, p2pool_port: u16) -> Option<Self> {
         match address {
             // if user change address of local p2pool, it could create issue
-            x if x.contains("127.0.0.1") || x.starts_with("localhost:") => {
-                let port = x.split_once(":").unwrap_or_default().1.parse::<u16>();
+            x if x.rsplit_once(':').is_some_and(|(host, _)| local_host(host)) => {
+                let port = x.rsplit_once(":").unwrap_or_default().1.parse::<u16>();
                 if let Ok(port) = port {
                     if port == proxy_port {
                         return Some(Pool::XmrigProxy(port));
@@ -537,6 +545,15 @@ mod test {
             matches!(&pool, Some(Pool::Custom(host, 4247)) if host == "na.xmrvsbeast.com"),
             "{pool:?}"
         );
+    }
+
+    #[test]
+    fn local_pool_at_another_address_of_this_machine_is_detected() {
+        for host in ["LocalHost", "0.0.0.0"] {
+            let line = format!("net      use pool {host}:3333  127.0.0.1");
+            let pool = detect_pool_xmrig(&line, 3355, 3333);
+            assert!(matches!(pool, Some(Pool::P2pool(3333))), "{host}: {pool:?}");
+        }
     }
 
     #[test]

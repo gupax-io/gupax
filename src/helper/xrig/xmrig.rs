@@ -895,8 +895,7 @@ impl Helper {
         let address = url.rsplit_once("://").map_or(url, |(_, address)| address);
         let (host, port) = address.rsplit_once(':')?;
         let port = port.parse().ok()?;
-        (matches!(host, "127.0.0.1" | "localhost") && port != proxy_port)
-            .then_some(Pool::P2pool(port))
+        (crate::regex::local_host(host) && port != proxy_port).then_some(Pool::P2pool(port))
     }
 
     // XMRig whose first connection is overdue is still on the pool of its start options.
