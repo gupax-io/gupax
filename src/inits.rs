@@ -125,7 +125,6 @@ pub fn init_options(initial_window_size: Option<Vec2>) -> NativeOptions {
 #[cold]
 #[inline(never)]
 pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
-    // Return early if [--no-startup] was not passed
     if app.no_startup {
         info!("[--no-startup] flag passed, skipping init_auto()...");
         return;
