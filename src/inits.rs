@@ -124,7 +124,7 @@ pub fn init_options(initial_window_size: Option<Vec2>) -> NativeOptions {
 
 #[cold]
 #[inline(never)]
-pub fn init_auto(app: &mut App) {
+pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
     // Return early if [--no-startup] was not passed
     if app.no_startup {
         info!("[--no-startup] flag passed, skipping init_auto()...");
@@ -187,9 +187,7 @@ pub fn init_auto(app: &mut App) {
             warn!("Gupax | Node path is not valid! Skipping auto-node...");
         } else if !Gupax::path_is_executable(&app.state.gupax.node_path) {
             warn!("Gupax | Node path is not allowed to run! Skipping auto-node...");
-        } else if ProcessName::Node
-            .is_process_running(&mut app.helper.lock().unwrap().sys_info.lock().unwrap())
-        {
+        } else if running_outside(ProcessName::Node) {
             warn!(
                 "Gupax | Node instance is already running outside of Gupax ! Skipping auto-node..."
             );
@@ -207,7 +205,7 @@ pub fn init_auto(app: &mut App) {
         info!("Skipping auto-node...");
     }
     // [Auto-P2Pool]
-    // Needs auto Crawl to be done if it wants to use backup nodes.
+    // Needs auto Crawl to be done if it wants to use backup nodes, or has no remote node selected.
     // We can not wait for the crawling to be done here because the user would wait the UI to show up.
     // We must spawn p2pool and make it wait and fetch the backup nodes from the thread.
     if app
@@ -224,15 +222,13 @@ pub fn init_auto(app: &mut App) {
             warn!("Gupax | P2Pool path is not valid! Skipping auto-p2pool...");
         } else if !Gupax::path_is_executable(&app.state.gupax.p2pool_path) {
             warn!("Gupax | P2Pool path is not allowed to run! Skipping auto-p2pool...");
-        } else if crate::helper::ProcessName::P2pool
-            .is_process_running(&mut app.helper.lock().unwrap().sys_info.lock().unwrap())
-        {
+        } else if running_outside(ProcessName::P2pool) {
             warn!(
                 "Gupax | P2pool instance is already running outside of Gupax ! Skipping auto-node..."
             );
-        } else if app.state.p2pool.selected_remote_node.is_none() {
+        } else if app.state.p2pool.lacks_remote_node() && !app.crawler.lock().unwrap().crawling {
             warn!(
-                "Gupax | P2pool can start because there is no discovered nodes yet ! Skipping auto-node..."
+                "Gupax | P2Pool has no remote node selected, no crawl running to find one, and the local node is not used ! Skipping auto-p2pool..."
             );
         } else {
             Helper::start_p2pool(
@@ -262,9 +258,7 @@ pub fn init_auto(app: &mut App) {
             warn!("Gupax | Xmrig-Proxy path is not valid! Skipping auto-xmrig_proxy...");
         } else if !Gupax::path_is_executable(&app.state.gupax.xmrig_proxy_path) {
             warn!("Gupax | Xmrig-Proxy path is not allowed to run! Skipping auto-xmrig_proxy...");
-        } else if crate::helper::ProcessName::XmrigProxy
-            .is_process_running(&mut app.helper.lock().unwrap().sys_info.lock().unwrap())
-        {
+        } else if running_outside(ProcessName::XmrigProxy) {
             warn!(
                 "Gupax | Xmrig-Proxy instance is already running outside of Gupax ! Skipping auto-node..."
             );
@@ -293,9 +287,7 @@ pub fn init_auto(app: &mut App) {
             warn!("Gupax | XMRig path is not valid! Skipping auto-xmrig...");
         } else if !Gupax::path_is_executable(&app.state.gupax.xmrig_path) {
             warn!("Gupax | XMRig path is not allowed to run! Skipping auto-xmrig...");
-        } else if crate::helper::ProcessName::Xmrig
-            .is_process_running(&mut app.helper.lock().unwrap().sys_info.lock().unwrap())
-        {
+        } else if running_outside(ProcessName::Xmrig) {
             warn!(
                 "Gupax | Xmrig instance is already running outside of Gupax ! Skipping auto-node..."
             );

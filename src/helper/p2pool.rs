@@ -20,6 +20,7 @@ use super::Process;
 use crate::app::BackupNodes;
 use crate::app::panels::middle::common::list_poolnode::PoolNode;
 use crate::app::submenu_enum::SubmenuP2pool;
+use crate::components::node::RemoteNode;
 use crate::disk::node::Node as NodeString;
 use crate::disk::state::Node;
 use crate::disk::state::P2pool;
@@ -44,6 +45,7 @@ use crate::regex::estimated_hr;
 use crate::regex::nb_current_shares;
 use crate::utils::regex::contains_node;
 use crate::utils::regex::contains_window_nb_blocks;
+use crate::utils::regex::on_this_machine;
 use crate::utils::regex::p2pool_monero_node;
 use crate::utils::regex::pplns_window_nb_blocks;
 use crate::{
@@ -362,7 +364,11 @@ impl Helper {
             node_process.lock().unwrap().is_alive(),
             &img_node.lock().unwrap(),
         );
-        if state.backup_host {
+        // With no remote node selected, P2Pool takes the first backup host given by the IP address of
+        // another machine.
+        // The crawler lists the nodes it found by the end of the wait, fastest first.
+        let lacks_remote_node = !override_to_local_node && state.lacks_remote_node();
+        if state.backup_host || lacks_remote_node {
             // we want to add backup host but the crawler is still running and did not add at least the minimum of number of fast node (including medium nodes);
             // So we wait for the crawling to either add a minimum amount of backup host or to finish.
             while crawler.lock().unwrap().crawling
@@ -372,6 +378,23 @@ impl Helper {
                 sleep!(100);
             }
         }
+        let mut state = state.clone();
+        if lacks_remote_node {
+            let crawled = (backup_hosts.lock().unwrap().iter())
+                .filter_map(RemoteNode::from_host)
+                .find(|node| !on_this_machine(node.ip));
+            let Some(node) = crawled else {
+                let helper = helper.lock().unwrap();
+                crate::helper::started::<()>(
+                    Err(std::io::Error::other("no remote node was found")),
+                    &mut helper.p2pool.lock().unwrap(),
+                    &mut helper.gui_api_p2pool.lock().unwrap().output,
+                );
+                return;
+            };
+            state.selected_remote_node = Some(node);
+        }
+        let state = &state;
         let mut backup_nodes = vec![];
         if state.backup_host && backup_hosts.lock().unwrap().len() > 1 {
             backup_nodes = backup_hosts.lock().unwrap().clone();
@@ -2101,5 +2124,118 @@ mod tests {
             ..ImgP2pool::new()
         };
         assert_eq!(shown, format!("{expected:?}"));
+    }
+
+    #[test]
+    fn p2pool_with_no_remote_node_selected_takes_the_fastest_one_the_crawler_found() {
+        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+            ImgP2pool::new(),
+        )))));
+        let crawler = Crawler::new();
+        crawler.lock().unwrap().crawling = true;
+        let hosts = Arc::new(Mutex::new(vec![]));
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: false,
+            selected_remote_node: None,
+            backup_host: false,
+            ..P2pool::default()
+        };
+        // The P2Pool binary is missing: its start fails once it has a node.
+        let dir = tempfile::tempdir().unwrap();
+        let start = thread::spawn(enc!((helper, crawler, hosts) move || {
+            let path = dir.path().join("p2pool");
+            Helper::prestart_p2pool(&helper, &state, &Node::default(), &path, &hosts, false, &crawler);
+        }));
+        let process = Arc::clone(&helper.lock().unwrap().p2pool);
+        let waiting = (0..500).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            process.lock().unwrap().state == ProcessState::Middle
+        });
+        let fastest = NodeString {
+            ip: "2001:db8::7".to_string(),
+            rpc: "18089".to_string(),
+            zmq: "18084".to_string(),
+        };
+        let slower = NodeString {
+            ip: "198.51.100.7".to_string(),
+            rpc: "18081".to_string(),
+            zmq: "18083".to_string(),
+        };
+        *hosts.lock().unwrap() = vec![PoolNode::Node(fastest.clone()), PoolNode::Node(slower)];
+        crawler.lock().unwrap().crawling = false;
+        start.join().unwrap();
+        assert!(waiting, "P2Pool did not wait for the crawler");
+        let helper = helper.lock().unwrap();
+        let nodes = &helper.gupax_p2pool_api.lock().unwrap().nodes;
+        let used: Vec<_> = nodes.hosts.iter().map(|host| &host.node).collect();
+        assert_eq!(used, [&fastest]);
+    }
+
+    #[test]
+    fn p2pool_with_no_remote_node_selected_fails_to_start_when_the_crawler_found_none() {
+        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+            ImgP2pool::new(),
+        )))));
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: false,
+            selected_remote_node: None,
+            ..P2pool::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        Helper::prestart_p2pool(
+            &helper,
+            &state,
+            &Node::default(),
+            &dir.path().join("p2pool"),
+            &Arc::new(Mutex::new(vec![])),
+            false,
+            &Crawler::new(),
+        );
+        let helper = helper.lock().unwrap();
+        assert_eq!(helper.p2pool.lock().unwrap().state, ProcessState::Failed);
+        let output = &helper.gui_api_p2pool.lock().unwrap().output;
+        assert!(output.contains("no remote node was found"), "{output}");
+    }
+
+    #[test]
+    fn p2pool_with_no_remote_node_selected_takes_the_first_backup_host_of_another_machine() {
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: false,
+            selected_remote_node: None,
+            ..P2pool::default()
+        };
+        let node = |ip: &str| NodeString {
+            ip: ip.to_string(),
+            rpc: "18089".to_string(),
+            zmq: "18084".to_string(),
+        };
+        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+            ImgP2pool::new(),
+        )))));
+        let ips = [
+            "node.example.org",
+            "localhost",
+            "127.0.0.1",
+            "0.0.0.0",
+            "198.51.100.9",
+        ];
+        let hosts: Vec<_> = ips.into_iter().map(|ip| PoolNode::Node(node(ip))).collect();
+        let dir = tempfile::tempdir().unwrap();
+        Helper::prestart_p2pool(
+            &helper,
+            &state,
+            &Node::default(),
+            &dir.path().join("p2pool"),
+            &Arc::new(Mutex::new(hosts)),
+            false,
+            &Crawler::new(),
+        );
+        let helper = helper.lock().unwrap();
+        let nodes = &helper.gupax_p2pool_api.lock().unwrap().nodes;
+        let first = nodes.hosts.first().map(|host| &host.node);
+        assert_eq!(first, Some(&node("198.51.100.9")));
     }
 }
