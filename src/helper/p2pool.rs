@@ -32,6 +32,7 @@ use crate::helper::ProcessState;
 use crate::helper::check_died;
 use crate::helper::check_user_input;
 use crate::helper::crawler::Crawler;
+use crate::helper::localhost_ip;
 use crate::helper::payout_sync;
 use crate::helper::signal_end;
 use crate::helper::sleep_end_loop;
@@ -623,7 +624,8 @@ impl Helper {
         match mode {
             StartOptionsMode::Simple => {
                 args.push("--nano".to_string());
-                if state.local_node || override_to_local_node {
+                let local_node = state.local_node || override_to_local_node;
+                if local_node {
                     // use the local node
                     // Build the p2pool argument
                     args.push("--host".to_string());
@@ -643,14 +645,17 @@ impl Helper {
                 }
 
                 if state.backup_host {
+                    let rpc = local_node_rpc_port.to_string();
+                    let zmq = local_node_zmq_port.to_string();
+                    let local = ("127.0.0.1", rpc.as_str(), zmq.as_str());
                     for node in backup_hosts.iter() {
-                        // Add the backup node only if it's not the selected remote node, because it would had already been added
-                        if state.selected_remote_node.is_none()
-                            || state
-                                .selected_remote_node
-                                .as_ref()
-                                .is_some_and(|s| s != node)
-                        {
+                        // Add the backup node only if it's not the node given above, because it would had already been added
+                        let given = if local_node {
+                            local == (localhost_ip(node.ip()), node.port(), node.custom())
+                        } else {
+                            (state.selected_remote_node.as_ref()).is_some_and(|s| s == node)
+                        };
+                        if !given {
                             let ip = if node.ip() == "localhost" {
                                 "127.0.0.1"
                             } else {
@@ -2274,5 +2279,51 @@ mod tests {
             .map(|host| host.node.ip.as_str())
             .collect();
         assert_eq!(ips, ["198.51.100.5", "198.51.100.7"]);
+    }
+
+    #[test]
+    fn p2pool_on_the_local_node_gets_every_backup_host_except_the_local_node() {
+        let host = |ip: &str, rpc: &str| {
+            PoolNode::Node(NodeString {
+                ip: ip.to_string(),
+                rpc: rpc.to_string(),
+                zmq: "18083".to_string(),
+            })
+        };
+        let hosts = [
+            host("198.51.100.7", "18081"),
+            host("LocalHost", "18081"),
+            host("127.0.0.1", "18089"),
+        ];
+        for (local_node, override_to_local_node) in [(true, false), (false, true)] {
+            let state = P2pool {
+                submenu: SubmenuP2pool::Simple,
+                local_node,
+                backup_host: true,
+                selected_remote_node: RemoteNode::from_host(&hosts[0]),
+                ..P2pool::default()
+            };
+            let path = Path::new("p2pool");
+            let mode = StartOptionsMode::Simple;
+            let args = Helper::build_p2pool_args(
+                &state,
+                path,
+                &hosts,
+                override_to_local_node,
+                18083,
+                18081,
+                mode,
+            );
+            let nodes = P2poolNodes::from_args(&args);
+            let hosts: Vec<_> = (nodes.hosts.iter())
+                .map(|host| (host.node.ip.as_str(), host.node.rpc.as_str()))
+                .collect();
+            let given = [
+                ("127.0.0.1", "18081"),
+                ("198.51.100.7", "18081"),
+                ("127.0.0.1", "18089"),
+            ];
+            assert_eq!(hosts, given);
+        }
     }
 }
