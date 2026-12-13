@@ -157,6 +157,38 @@ pub fn read_to_string(file: File, path: &PathBuf) -> Result<String, TomlError> {
     }
 }
 
+// Only a missing file is created: an existing one holds the user's settings.
+pub fn read_or_create<T>(
+    file: File,
+    path: &PathBuf,
+    create: fn(&PathBuf) -> Result<T, TomlError>,
+) -> Result<String, TomlError> {
+    match read_to_string(file, path) {
+        Err(TomlError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            create(path)?;
+            read_to_string(file, path)
+        }
+        read => read,
+    }
+}
+
+// To the first free path of [path].bak, [path].1.bak, [path].2.bak...
+pub fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let to = (0..)
+        .map(|n| {
+            let mut to = path.as_os_str().to_owned();
+            if n > 0 {
+                to.push(format!(".{n}"));
+            }
+            to.push(".bak");
+            PathBuf::from(to)
+        })
+        .find(|to| !to.exists())
+        .unwrap();
+    fs::rename(path, &to)?;
+    Ok(to)
+}
+
 // Write str to console with [info!] surrounded by "---"
 pub fn print_dash(toml: &str) {
     info!("{HORIZONTAL}");

@@ -76,8 +76,36 @@ impl ErrorState {
         };
     }
 
+    pub fn add(&mut self, msg: impl Into<String>, ferris: ErrorFerris, buttons: ErrorButtons) {
+        if self.error {
+            self.msg = format!("{}\n\n{}", self.msg.trim_end(), msg.into());
+        } else {
+            self.set(msg, ferris, buttons);
+        }
+    }
+
     // Just sets the current state to new, resetting it.
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::{ErrorButtons, ErrorFerris, ErrorState};
+
+    #[test]
+    fn added_message_keeps_the_buttons_of_a_pending_error() {
+        let mut error_state = ErrorState::new();
+        error_state.add("Moved", ErrorFerris::Error, ErrorButtons::Okay);
+        assert!(error_state.error);
+        assert_eq!(error_state.msg, "Moved");
+        assert_eq!(error_state.buttons, ErrorButtons::Okay);
+        let merge = "Merge\n\n";
+        error_state.set(merge, ErrorFerris::Error, ErrorButtons::ResetState);
+        error_state.add("Moved", ErrorFerris::Oops, ErrorButtons::Okay);
+        assert_eq!(error_state.msg, "Merge\n\nMoved");
+        assert_eq!(error_state.ferris, ErrorFerris::Error);
+        assert_eq!(error_state.buttons, ErrorButtons::ResetState);
     }
 }

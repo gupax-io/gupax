@@ -88,15 +88,7 @@ impl State {
     //      |_ Attempt to merge if deserialization fails
     pub fn get(path: &PathBuf) -> Result<Self, TomlError> {
         // Read
-        let file = File::State;
-        let string = match read_to_string(file, path) {
-            Ok(string) => string,
-            // Create
-            _ => {
-                Self::create_new(path)?;
-                read_to_string(file, path)?
-            }
-        };
+        let string = read_or_create(File::State, path, Self::create_new)?;
         // Deserialize, attempt merge if failed
         match Self::from_str(&string) {
             Ok(s) => Ok(s),
