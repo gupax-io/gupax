@@ -227,6 +227,8 @@ pub struct App {
     pub binaries_version: BinariesVersion,
     #[cfg(target_os = "windows")]
     pub xmrig_outside_warning_acknowledge: bool,
+    #[cfg(target_os = "windows")]
+    xmrig_outside_scanned: Option<Instant>,
     pub ask_download_start_acknowledge: bool,
     pub markdown_cache: CommonMarkCache,
     pub changelog_selected: Option<(Release, String)>,
@@ -464,6 +466,8 @@ impl App {
             notifications_api,
             #[cfg(target_os = "windows")]
             xmrig_outside_warning_acknowledge: false,
+            #[cfg(target_os = "windows")]
+            xmrig_outside_scanned: None,
             ask_download_start_acknowledge: false,
             binaries_version: BinariesVersion::default(),
             markdown_cache: CommonMarkCache::default(),
@@ -1360,11 +1364,31 @@ mod test {
         let msg = &app.error_state.msg;
         assert!(msg.contains("outside of Gupax"), "{msg}");
         app.error_state.reset();
+        app.xmrig_outside_scanned = Instant::now().checked_sub(crate::SECOND);
         app.warn_xmrig_outside(|| {
             scanned = true;
             true
         });
         assert!(!scanned);
         assert!(!app.error_state.error);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn xmrig_outside_scan_runs_once_a_second_at_most() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.warn_xmrig_outside(|| false);
+        let mut scanned = false;
+        app.warn_xmrig_outside(|| {
+            scanned = true;
+            false
+        });
+        assert!(!scanned);
+        app.xmrig_outside_scanned = Instant::now().checked_sub(crate::SECOND);
+        app.warn_xmrig_outside(|| {
+            scanned = true;
+            false
+        });
+        assert!(scanned);
     }
 }

@@ -705,6 +705,14 @@ impl App {
         if self.error_state.error || self.xmrig_outside_warning_acknowledge {
             return;
         }
+        // This runs on each repaint, and the scan reads the list of all processes.
+        if self
+            .xmrig_outside_scanned
+            .is_some_and(|at| at.elapsed() < SECOND)
+        {
+            return;
+        }
+        self.xmrig_outside_scanned = Some(std::time::Instant::now());
         if running_outside() {
             self.error_state.set("An instance of xmrig is running outside of Gupax.\nThis is not supported and could lead to crashes on this platform.\nPlease stop your local instance and start xmrig from Gupax Xmrig tab.", ErrorFerris::Error, ErrorButtons::Okay);
             self.xmrig_outside_warning_acknowledge = true;
