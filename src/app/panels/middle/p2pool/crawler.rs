@@ -268,7 +268,6 @@ impl P2pool {
                         self.selected_remote_node = None;
                         Crawler::start(crawler, &self.crawl_settings, Some(backup_hosts));
                     } else {
-                        crawler.lock().unwrap().stopping = true;
                         Crawler::stop(crawler);
                     }
                 }

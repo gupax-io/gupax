@@ -128,11 +128,12 @@ impl Crawler {
     /// Used manually by the user
     /// Will do nothing if the crawling wasn't running
     pub fn stop(crawler: &Arc<Mutex<Self>>) {
-        let crawler_lock = crawler.lock().unwrap();
+        let mut crawler_lock = crawler.lock().unwrap();
         if crawler_lock.crawling
             && let Some(handle) = &crawler_lock.handle
         {
             handle.send(true).unwrap();
+            crawler_lock.stopping = true;
         }
     }
 
@@ -417,6 +418,17 @@ mod tests {
         assert!(!crawler.progress(ended, 10));
         assert_eq!(crawler.prog, 0.0);
         assert!(stops.try_recv().is_err());
+    }
+
+    #[test]
+    fn stop_marks_only_a_running_crawl_as_stopping() {
+        let crawler = Crawler::new();
+        Crawler::stop(&crawler);
+        assert!(!crawler.lock().unwrap().stopping);
+        let stops = crawler.lock().unwrap().begin();
+        Crawler::stop(&crawler);
+        assert!(crawler.lock().unwrap().stopping);
+        assert!(stops.try_recv().is_ok());
     }
 
     #[tokio::test]
