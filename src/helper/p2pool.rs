@@ -397,7 +397,7 @@ impl Helper {
         }
         let state = &state;
         let mut backup_nodes = vec![];
-        if state.backup_host && backup_hosts.lock().unwrap().len() > 1 {
+        if state.backup_host {
             backup_nodes = backup_hosts.lock().unwrap().clone();
         }
 
@@ -2325,5 +2325,41 @@ mod tests {
             ];
             assert_eq!(hosts, given);
         }
+    }
+
+    #[test]
+    fn p2pool_is_given_its_lone_backup_host() {
+        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+            ImgP2pool::new(),
+        )))));
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: true,
+            backup_host: true,
+            ..P2pool::default()
+        };
+        let backup = PoolNode::Node(NodeString {
+            ip: "198.51.100.7".to_string(),
+            rpc: "18081".to_string(),
+            zmq: "18083".to_string(),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        Helper::prestart_p2pool(
+            &helper,
+            &state,
+            &Node::default(),
+            &dir.path().join("p2pool"),
+            &Arc::new(Mutex::new(vec![backup])),
+            false,
+            &Crawler::new(),
+        );
+        let helper = helper.lock().unwrap();
+        let nodes = &helper.gupax_p2pool_api.lock().unwrap().nodes;
+        let ips: Vec<_> = nodes
+            .hosts
+            .iter()
+            .map(|host| host.node.ip.as_str())
+            .collect();
+        assert_eq!(ips, ["127.0.0.1", "198.51.100.7"]);
     }
 }
