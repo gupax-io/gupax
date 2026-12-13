@@ -824,4 +824,35 @@ mod test {
         assert_eq!(Hash::convert(hash, Hash::Giga, Hash::Mega), 1_000.0);
         assert_eq!(Hash::convert(hash, Hash::Giga, Hash::Giga), 1.0);
     }
+
+    #[test]
+    fn binary_paths_follow_a_moved_gupax_folder() {
+        use crate::disk::into_absolute_path;
+        use std::path::PathBuf;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let mut moved = State::new();
+        let gupax = &mut moved.gupax;
+        for absolute in [
+            &mut gupax.absolute_p2pool_path,
+            &mut gupax.absolute_xmrig_path,
+            &mut gupax.absolute_xp_path,
+            &mut gupax.absolute_node_path,
+        ] {
+            *absolute = PathBuf::from("/former/folder");
+        }
+        std::fs::write(&path, moved.to_string().unwrap()).unwrap();
+        let here = |path: &String| into_absolute_path(path.clone()).unwrap();
+        let follow = |gupax: crate::disk::state::Gupax| {
+            assert_eq!(gupax.absolute_p2pool_path, here(&gupax.p2pool_path));
+            assert_eq!(gupax.absolute_xmrig_path, here(&gupax.xmrig_path));
+            assert_eq!(gupax.absolute_xp_path, here(&gupax.xmrig_proxy_path));
+            assert_eq!(gupax.absolute_node_path, here(&gupax.node_path));
+        };
+        follow(State::get(&path).unwrap().gupax);
+        State::save(&mut moved, &path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        follow(State::from_str(&saved).unwrap().gupax);
+    }
 }
