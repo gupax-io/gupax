@@ -935,28 +935,31 @@ impl Node {
     /// Return rpc port, zmq port from state
     pub fn ports(&self) -> (u16, u16) {
         let mut zmq_port = NODE_ZMQ_PORT_DEFAULT;
-        let mut rpc_port = NODE_RPC_PORT_DEFAULT;
+        let mut rpc_port;
         if self.simple {
             zmq_port = NODE_ZMQ_PORT_DEFAULT;
             rpc_port = NODE_RPC_PORT_DEFAULT;
         } else if !self.arguments.is_empty() {
-            // This parses the input and attempts to fill out
-            // the [ImgXmrig]... This is pretty bad code...
-            let mut last = "";
-            for arg in self.arguments.split_whitespace() {
-                match last {
+            // monerod listens on the RPC port of its network when --rpc-bind-port is missing.
+            let network_rpc_port = (self.arguments.split_whitespace())
+                .find_map(|arg| match arg {
+                    "--testnet" => Some(28081),
+                    "--stagenet" => Some(38081),
+                    _ => None,
+                })
+                .unwrap_or(NODE_RPC_PORT_DEFAULT);
+            rpc_port = network_rpc_port;
+            for (option, arg) in option_values(&self.arguments) {
+                match option {
+                    // monerod publishes on each --zmq-pub, and an ipc:// one has no port.
                     "--zmq-pub" => {
-                        zmq_port = arg
-                            .split(":")
-                            .last()
-                            .unwrap_or(&NODE_ZMQ_PORT_DEFAULT.to_string())
-                            .parse()
-                            .unwrap_or(NODE_ZMQ_PORT_DEFAULT);
+                        if let Some(Ok(port)) = arg.split(":").last().map(str::parse) {
+                            zmq_port = port;
+                        }
                     }
-                    "--rpc-bind-port" => rpc_port = arg.parse().unwrap_or(NODE_RPC_PORT_DEFAULT),
+                    "--rpc-bind-port" => rpc_port = arg.parse().unwrap_or(network_rpc_port),
                     _ => (),
                 }
-                last = arg;
             }
         } else {
             zmq_port = if self.zmq_port.is_empty() {
@@ -1132,7 +1135,7 @@ impl XmrigProxy {
     }
 }
 
-// XMRig and XMRig-Proxy accept a long option value after `=` or as the next argument.
+// monerod, XMRig and XMRig-Proxy accept a long option value after `=` or as the next argument.
 pub fn option_values(arguments: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut last = "";
     arguments.split_whitespace().map(move |arg| {

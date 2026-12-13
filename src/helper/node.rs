@@ -35,7 +35,7 @@ use sysinfo::{MemoryRefreshKind, System};
 use tokio::spawn;
 
 use crate::{
-    disk::state::{Node, StartOptionsMode},
+    disk::state::{Node, StartOptionsMode, values},
     helper::{
         ProcessName, ProcessSignal, ProcessState, check_died, check_died_process, check_user_input,
         signal_end, sleep_end_loop,
@@ -50,6 +50,7 @@ use std::fmt::Write;
 use std::io::Read;
 use std::io::Write as IoWrite;
 
+use super::localhost_ip;
 use super::{Helper, HumanNumber, HumanTime, Process};
 
 impl Helper {
@@ -227,7 +228,11 @@ impl Helper {
             .unwrap();
         if let Some((rpc_port, zmq_port)) = ports_detected_local_node {
             // Set the ImgNode to ports of the detected Node
-            *helper.lock().unwrap().img_node.lock().unwrap() = ImgNode { rpc_port, zmq_port };
+            *helper.lock().unwrap().img_node.lock().unwrap() = ImgNode {
+                rpc_port,
+                zmq_port,
+                ..ImgNode::default()
+            };
             crate::disk::print_dash(&format!(
                 "Node | Starting the Process to watch a detected local Node with ports:\nrpc: {rpc_port}\nzmq: {zmq_port}"
             ));
@@ -419,7 +424,7 @@ impl Helper {
                 let adr = if let Some((rpc, _)) = ports_detected_local_node {
                     format!("127.0.0.1:{rpc}")
                 } else {
-                    format!("{}:{}", state.api_ip, img.rpc_port)
+                    format!("{}:{}", img.api_host, img.rpc_port)
                 };
                 if let Ok(sockets) = adr.to_socket_addrs()
                     && let Some(socket) = sockets.last()
@@ -583,7 +588,7 @@ impl PrivNodeApi {
         client: &Client,
         socket: &SocketAddr,
     ) -> std::result::Result<Self, anyhow::Error> {
-        let adr = format!("http://{}:{}/json_rpc", socket.ip(), socket.port());
+        let adr = format!("http://{socket}/json_rpc");
         let private = client
             .post(adr)
             .body(r#"{"jsonrpc":"2.0","id":"0","method":"get_info"}"#)
@@ -598,6 +603,7 @@ impl PrivNodeApi {
 pub struct ImgNode {
     pub rpc_port: u16,
     pub zmq_port: u16,
+    pub api_host: String,
 }
 
 impl Default for ImgNode {
@@ -605,43 +611,26 @@ impl Default for ImgNode {
         Self {
             rpc_port: NODE_RPC_PORT_DEFAULT,
             zmq_port: NODE_ZMQ_PORT_DEFAULT,
+            // monerod binds its RPC to 127.0.0.1 by default.
+            api_host: "127.0.0.1".to_string(),
         }
     }
 }
 
 impl ImgNode {
     pub fn new(state: &crate::disk::state::Node, mode: &StartOptionsMode) -> ImgNode {
-        match mode {
-            StartOptionsMode::Simple => ImgNode::default(),
-            StartOptionsMode::Advanced => {
-                let (rpc_port, zmq_port) = state.ports();
-                ImgNode { rpc_port, zmq_port }
-            }
-            StartOptionsMode::Custom => {
-                // This parses the input and attempts to fill out
-                // the [ImgXmrig]... This is pretty bad code...
-                let mut last = "";
-                let mut img = ImgNode::default();
-                for arg in state.arguments.split_whitespace() {
-                    match last {
-                        "--zmq-pub" => {
-                            if let Some(port_str) = arg.split(":").last()
-                                && let Ok(port) = port_str.parse::<u16>()
-                            {
-                                img.zmq_port = port;
-                            }
-                        }
-                        "--rpc-bind-port" => {
-                            if let Ok(port) = arg.parse::<u16>() {
-                                img.rpc_port = port
-                            }
-                        }
-                        _ => (),
-                    }
-                    last = arg;
-                }
-                img
-            }
+        let bind_ip = match mode {
+            StartOptionsMode::Simple => return ImgNode::default(),
+            StartOptionsMode::Advanced => state.api_ip.as_str(),
+            StartOptionsMode::Custom => values(&state.arguments, &["--rpc-bind-ip"])
+                .last()
+                .unwrap_or_default(),
+        };
+        let (rpc_port, zmq_port) = state.ports();
+        ImgNode {
+            rpc_port,
+            zmq_port,
+            api_host: rpc_host(bind_ip),
         }
     }
 }
@@ -694,6 +683,13 @@ fn holds_ban_list(written: &[u8]) -> bool {
     crc.update(written);
     let sums = [crc.sum().to_le_bytes(), crc.amount().to_le_bytes()];
     BAN_LIST_GZ.ends_with(sums.as_flattened())
+}
+
+fn rpc_host(bind_ip: &str) -> String {
+    match localhost_ip(bind_ip) {
+        "" | "0.0.0.0" => "127.0.0.1".to_string(),
+        ip => ip.to_string(),
+    }
 }
 
 pub fn spawn_local_outside_checker(tx: Arc<OnceLock<CheckLocalOutsideNode>>) {
@@ -1129,5 +1125,115 @@ mod tests {
             banned += 1;
         }
         assert_ne!(banned, 0);
+    }
+
+    #[test]
+    fn the_rpc_of_the_node_is_asked_where_its_options_bind_it() {
+        let state = Node {
+            api_ip: "192.168.1.5".to_string(),
+            arguments: "--rpc-bind-ip 192.168.1.6".to_string(),
+            ..Node::default()
+        };
+        let host = |state: &Node, mode| ImgNode::new(state, &mode).api_host;
+        assert_eq!(host(&state, StartOptionsMode::Simple), "127.0.0.1");
+        assert_eq!(host(&state, StartOptionsMode::Advanced), "192.168.1.5");
+        assert_eq!(host(&state, StartOptionsMode::Custom), "192.168.1.6");
+        let state = Node {
+            api_ip: "0.0.0.0".to_string(),
+            arguments: "--rpc-bind-ip localhost".to_string(),
+            ..Node::default()
+        };
+        assert_eq!(host(&state, StartOptionsMode::Advanced), "127.0.0.1");
+        assert_eq!(host(&state, StartOptionsMode::Custom), "127.0.0.1");
+        let state = Node {
+            arguments: "--rpc-bind-port 18089".to_string(),
+            ..state
+        };
+        assert_eq!(host(&state, StartOptionsMode::Custom), "127.0.0.1");
+    }
+
+    #[test]
+    fn the_rpc_of_the_node_is_asked_where_its_options_written_with_equals_signs_bind_it() {
+        let state = Node {
+            simple: false,
+            arguments:
+                "--rpc-bind-ip=192.168.1.7 --rpc-bind-port=18089 --zmq-pub=tcp://192.168.1.7:18084"
+                    .to_string(),
+            ..Node::default()
+        };
+        let img = ImgNode::new(&state, &StartOptionsMode::Custom);
+        let address = (img.api_host.as_str(), img.rpc_port, img.zmq_port);
+        assert_eq!(address, ("192.168.1.7", 18089, 18084));
+        assert_eq!(state.ports(), (18089, 18084));
+    }
+
+    #[test]
+    fn the_rpc_of_a_node_on_a_test_network_is_asked_at_the_port_of_that_network() {
+        for (arguments, port) in [
+            ("--testnet", 28081),
+            ("--stagenet --zmq-pub tcp://127.0.0.1:38083", 38081),
+            ("--rpc-bind-port 18089 --stagenet", 18089),
+            ("--testnet --rpc-bind-port=18089", 18089),
+        ] {
+            let state = Node {
+                simple: false,
+                arguments: arguments.to_string(),
+                ..Node::default()
+            };
+            let img = ImgNode::new(&state, &StartOptionsMode::Custom);
+            assert_eq!((img.rpc_port, state.ports().0), (port, port), "{arguments}");
+        }
+    }
+
+    #[test]
+    fn the_zmq_port_of_a_node_also_publishing_on_ipc_is_its_tcp_port() {
+        let state = Node {
+            simple: false,
+            arguments: "--zmq-pub tcp://127.0.0.1:18084 --zmq-pub ipc:///run/monerod/zmq.sock"
+                .to_string(),
+            ..Node::default()
+        };
+        let img = ImgNode::new(&state, &StartOptionsMode::Custom);
+        assert_eq!((img.zmq_port, state.ports().1), (18084, 18084));
+    }
+
+    #[test]
+    fn the_rpc_is_asked_at_the_host_of_the_image() {
+        let rpc = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let img = ImgNode {
+            rpc_port: rpc.local_addr().unwrap().port(),
+            ..ImgNode::default()
+        };
+        let (asked, ask) = std::sync::mpsc::channel();
+        thread::spawn(move || asked.send(rpc.accept().is_ok()));
+        // An RPC bind IP the node did not start with.
+        let state = Node {
+            api_ip: String::new(),
+            ..Node::default()
+        };
+        // Runs until it is stopped.
+        let (path, args) = shell("ping -n 30 127.0.0.1 >nul", "exec sleep 30");
+        let process = not_alive(ProcessName::Node);
+        let watchdog = thread::spawn({
+            let process = Arc::clone(&process);
+            move || {
+                Helper::spawn_node_watchdog(
+                    &process,
+                    &Arc::new(Mutex::new(PubNodeApi::new())),
+                    &Arc::new(Mutex::new(PubNodeApi::new())),
+                    args,
+                    path,
+                    state,
+                    None,
+                    &Arc::new(Mutex::new(System::new())),
+                    img,
+                    None,
+                )
+            }
+        });
+        let asked = ask.recv_timeout(Duration::from_secs(10));
+        Process::raise(&process, ProcessSignal::Stop);
+        watchdog.join().unwrap();
+        assert_eq!(asked, Ok(true));
     }
 }
