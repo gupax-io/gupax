@@ -286,7 +286,7 @@ impl XmrigProxy {
             .description(" API IP    ")
             .max_ch(255)
             .help_msg(XMRIG_API_IP)
-            .validations(&[|x| REGEXES.ipv4.is_match(x) || REGEXES.domain.is_match(x)])
+            .validations(&[Regexes::bind_ip_ok])
             .build(ui, &mut self.api_ip)
     }
     fn api_port_field(&mut self, ui: &mut Ui) -> bool {
@@ -309,7 +309,7 @@ impl XmrigProxy {
             .description(" BIND IP   ")
             .max_ch(255)
             .help_msg(HELP_STRATUM_IP)
-            .validations(&[|x| REGEXES.ipv4.is_match(x) || REGEXES.domain.is_match(x)])
+            .validations(&[Regexes::bind_ip_ok])
             .build(ui, &mut self.ip)
     }
     fn stratum_port_field(&mut self, ui: &mut Ui) -> bool {

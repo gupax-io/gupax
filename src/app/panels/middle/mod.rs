@@ -21,6 +21,7 @@ use crate::app::keys::KeyPressed;
 use crate::components::gupax::FileWindow;
 use crate::helper::ProcessName;
 use crate::regex::REGEXES;
+use crate::regex::Regexes;
 use crate::utils::constants::*;
 use common::state_edit_field::StateTextEdit;
 use egui::*;
@@ -206,7 +207,7 @@ fn rpc_bind_field(field: &mut String, ui: &mut Ui) -> bool {
         .description("RPC BIND IP ")
         .max_ch(255)
         .help_msg(NODE_API_BIND)
-        .validations(&[|x| REGEXES.ipv4.is_match(x), |x| REGEXES.domain.is_match(x)])
+        .validations(&[Regexes::bind_ip_ok])
         .build(ui, field)
 }
 
@@ -215,7 +216,7 @@ fn zmq_bind_field(field: &mut String, ui: &mut Ui) -> bool {
         .description("ZMQ BIND IP ")
         .max_ch(255)
         .help_msg(NODE_ZMQ_BIND)
-        .validations(&[|x| REGEXES.ipv4.is_match(x), |x| REGEXES.domain.is_match(x)])
+        .validations(&[Regexes::bind_ip_ok])
         .build(ui, field)
 }
 
@@ -301,6 +302,71 @@ mod tests {
 
     fn add_enabled(app: &mut App) -> bool {
         enabled(&frame(&Context::default(), app, Vec::new()), "Add")
+    }
+
+    fn text(tree: &TreeUpdate, start: &str) -> String {
+        let text = (tree.nodes.iter())
+            .filter_map(|(_, node)| node.value())
+            .find(|text| text.starts_with(start));
+        text.unwrap().to_string()
+    }
+
+    fn marked_valid(app: &mut App, description: &str) -> bool {
+        text(&frame(&Context::default(), app, Vec::new()), description).ends_with('✔')
+    }
+
+    #[test]
+    fn api_or_bind_ip_field_marks_valid_an_address_its_process_takes() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state.node.simple = false;
+        app.state.xmrig.simple = false;
+        app.state.xmrig_proxy.simple = false;
+        let fields = [
+            (
+                Tab::Node,
+                "RPC BIND IP",
+                ["LocalHost", "0.0.0.0"],
+                ["::", "mypc.lan"],
+            ),
+            (
+                Tab::Node,
+                "ZMQ BIND IP",
+                ["192.168.1.5", "LocalHost"],
+                ["::1", "mypc.lan"],
+            ),
+            (
+                Tab::Xmrig,
+                " API IP",
+                ["192.168.1.5", "LocalHost"],
+                ["[::1]", "mypc.lan"],
+            ),
+            (
+                Tab::XmrigProxy,
+                " API IP",
+                ["192.168.1.5", "LocalHost"],
+                ["[::1]", "mypc.lan"],
+            ),
+            (
+                Tab::XmrigProxy,
+                " BIND IP",
+                ["192.168.1.5", "LocalHost"],
+                ["::1", "mypc.lan"],
+            ),
+        ];
+        for (tab, description, valid, invalid) in fields {
+            app.tab = tab;
+            for (ips, marked) in [(valid, true), (invalid, false)] {
+                for ip in ips {
+                    app.state.node.api_ip = ip.to_string();
+                    app.state.node.zmq_ip = ip.to_string();
+                    app.state.xmrig.api_ip = ip.to_string();
+                    app.state.xmrig_proxy.api_ip = ip.to_string();
+                    app.state.xmrig_proxy.ip = ip.to_string();
+                    let shown = marked_valid(&mut app, description);
+                    assert_eq!(shown, marked, "{description} {ip}");
+                }
+            }
+        }
     }
 
     #[test]
