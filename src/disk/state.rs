@@ -103,6 +103,11 @@ impl State {
                 }
             }
         }
+        .and_then(|mut state| {
+            // The Gupax folder can have moved since the state was saved.
+            state.update_absolute_path()?;
+            Ok(state)
+        })
     }
     // To migrate from <v2 to v2, we need to get the version of
     // the current state without generating a new state if it failed
@@ -137,10 +142,7 @@ impl State {
     // Save [State] onto disk file [gupax.toml]
     pub fn save(&mut self, path: &PathBuf) -> Result<(), TomlError> {
         info!("State | Saving to disk...");
-        // Convert path to absolute
-        self.gupax.absolute_p2pool_path = into_absolute_path(self.gupax.p2pool_path.clone())?;
-        self.gupax.absolute_xmrig_path = into_absolute_path(self.gupax.xmrig_path.clone())?;
-        self.gupax.absolute_xp_path = into_absolute_path(self.gupax.xmrig_proxy_path.clone())?;
+        self.update_absolute_path()?;
         let string = match toml::ser::to_string(&self) {
             Ok(string) => {
                 info!("State | Parse ... OK");
