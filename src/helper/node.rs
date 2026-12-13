@@ -245,7 +245,6 @@ impl Helper {
                 .lock()
                 .unwrap() = None;
         } else {
-            helper.lock().unwrap().node.lock().unwrap().state = ProcessState::Middle;
             let mode = if state.simple {
                 StartOptionsMode::Simple
             } else if !state.arguments.is_empty() {
@@ -255,6 +254,8 @@ impl Helper {
             };
             // Set the ImgNode with ports that the Node started with
             *helper.lock().unwrap().img_node.lock().unwrap() = ImgNode::new(state, &mode);
+            // The node counts as alive from its Middle state on, when its image gives its ports.
+            helper.lock().unwrap().node.lock().unwrap().state = ProcessState::Middle;
             (args, ban_list_off) = Self::launch_args(state, mode, path, data_dir);
 
             // Print arguments & user settings to console
@@ -1254,5 +1255,31 @@ mod tests {
         Process::raise(&process, ProcessSignal::Stop);
         watchdog.join().unwrap();
         assert_eq!(asked, Ok(true));
+    }
+
+    #[test]
+    fn a_starting_node_counts_as_alive_only_once_its_image_is_written() {
+        let img_p2pool = Arc::new(Mutex::new(crate::helper::p2pool::ImgP2pool::new()));
+        let helper = Arc::new(Mutex::new(crate::helper::helper_with(img_p2pool)));
+        let img = Arc::clone(&helper.lock().unwrap().img_node);
+        let process = Arc::clone(&helper.lock().unwrap().node);
+        let state = Node {
+            simple: false,
+            api_port: "18089".to_string(),
+            ..Node::default()
+        };
+        // The start waits on the process held here to set it Middle.
+        let held = process.lock().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+        let start = thread::spawn(move || {
+            Helper::start_node(&helper, &state, Path::new("/"), data_dir.path())
+        });
+        crate::helper::within(move || {
+            while img.lock().unwrap().rpc_port != 18089 {
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        drop(held);
+        start.join().unwrap();
     }
 }

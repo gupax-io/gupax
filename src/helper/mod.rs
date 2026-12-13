@@ -104,7 +104,7 @@ pub struct Helper {
     pub gui_api_xp: Arc<Mutex<PubXmrigProxyApi>>, // XMRig-Proxy API state (for GUI thread)
     pub gui_api_xvb: Arc<Mutex<PubXvbApi>>, // XMRig API state (for GUI thread)
     pub gui_api_node: Arc<Mutex<PubNodeApi>>, // Node API state (for GUI thread)
-    pub img_node: Arc<Mutex<ImgNode>>, // A static "image" of the data XMRig started with
+    pub img_node: Arc<Mutex<ImgNode>>, // A static "image" of the data the Node started with
     pub img_p2pool: Arc<Mutex<ImgP2pool>>, // A static "image" of the data P2Pool started with
     pub img_xmrig: Arc<Mutex<ImgXmrig>>, // The data XMRig started with and its thread count
     pub img_proxy: Arc<Mutex<ImgProxy>>, // A static "image" of the data XMRig started with

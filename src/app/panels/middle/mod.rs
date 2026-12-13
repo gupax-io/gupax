@@ -88,7 +88,10 @@ impl crate::app::App {
                     );
                 }
                 Tab::P2pool => {
-                    let (rpc_port, zmq_port) = self.state.node.ports();
+                    let (rpc_port, zmq_port) = self.state.node.current_ports(
+                        states.is_alive(ProcessName::Node),
+                        &self.node_img.lock().unwrap(),
+                    );
                     debug!("App | Entering [P2Pool] Tab");
                     crate::disk::state::P2pool::show(
                         &mut self.state.p2pool,
@@ -475,5 +478,44 @@ mod tests {
         app.tab = Tab::Xmrig;
         click(&mut app, "Delete");
         assert_eq!(app.pool_vec, vec![pool("B")]);
+    }
+
+    #[test]
+    fn p2pool_options_reset_to_the_ports_of_the_running_node() {
+        use crate::helper::node::ImgNode;
+
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::P2pool;
+        app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+        app.state.p2pool.local_node = true;
+        *app.node_img.lock().unwrap() = ImgNode {
+            rpc_port: 18089,
+            zmq_port: 18084,
+            ..ImgNode::default()
+        };
+        app.node.lock().unwrap().state = ProcessState::Alive;
+        click(&mut app, " Reset to Simple options ");
+        let arguments = &app.state.p2pool.arguments;
+        assert!(
+            arguments.contains("--rpc-port 18089 --zmq-port 18084"),
+            "{arguments}"
+        );
+    }
+
+    #[test]
+    fn p2pool_options_reset_to_the_node_settings_while_the_node_is_stopped() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::P2pool;
+        app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+        app.state.p2pool.local_node = true;
+        app.state.node.simple = false;
+        app.state.node.api_port = "18089".to_string();
+        app.state.node.zmq_port = "18084".to_string();
+        click(&mut app, " Reset to Simple options ");
+        let arguments = &app.state.p2pool.arguments;
+        assert!(
+            arguments.contains("--rpc-port 18089 --zmq-port 18084"),
+            "{arguments}"
+        );
     }
 }

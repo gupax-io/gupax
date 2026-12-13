@@ -174,6 +174,7 @@ pub struct App {
     pub xmrig_proxy_api: Arc<Mutex<PubXmrigProxyApi>>, // Public ready-to-print XMRigProxy API made by the "helper" thread
     pub xvb_api: Arc<Mutex<PubXvbApi>>,                // Public XvB API
     pub notifications_api: Arc<Mutex<NotificationApi>>, // Public XvB API
+    pub node_img: Arc<Mutex<ImgNode>>,
     pub p2pool_img: Arc<Mutex<ImgP2pool>>, // A one-time snapshot of what data P2Pool started with
     pub xmrig_img: Arc<Mutex<ImgXmrig>>,
     pub ip_local: Arc<Mutex<Option<IpAddr>>>,
@@ -426,6 +427,7 @@ impl App {
             xmrig_api,
             xmrig_proxy_api,
             crawler: Crawler::new(),
+            node_img,
             p2pool_img,
             xmrig_img,
             node_stdin: String::with_capacity(10),
