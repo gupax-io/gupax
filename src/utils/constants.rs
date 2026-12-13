@@ -528,7 +528,8 @@ pub const XMRIG_ADDRESS: &str = "Specify which Monero address to payout to. This
 pub const XMRIG_NAME: &str = "Add a unique name to identify this pool; It cannot start or end with a space; Max length = 30 characters";
 pub const XMRIG_IP: &str = "Specify the pool IP to connect to with XMRig; It must be a valid IPv4 address or a valid domain name; Max length = 255 characters";
 pub const XMRIG_PORT: &str = "Specify the port of the pool; [1-65535]";
-pub const XMRIG_RIG: &str = "Add an optional rig ID. This will be the name shown on the pool; Only [A-Za-z0-9-_] and spaces allowed; Max length = 30 characters";
+pub const XMRIG_RIG: &str =
+    "Add an optional rig ID. This will be the name shown on the pool; Max length = 30 characters";
 pub const XMRIG_URL: &str = "https://github.com/xmrig/xmrig";
 #[cfg(not(target_os = "linux"))]
 pub const XMRIG_PAUSE: &str =
