@@ -1315,4 +1315,56 @@ mod test {
 
         assert!(benchmarks[0].cpu == "AMD Ryzen 9 5950X 16-Core Processor");
     }
+
+    #[cfg(not(feature = "distro"))]
+    #[test]
+    fn missing_binaries_prompt_waits_for_the_error_on_screen() {
+        use crate::errors::{ErrorButtons, ErrorFerris};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state.gupax.updates.ask_download_start = true;
+        app.state.gupax.absolute_p2pool_path = dir.path().join("p2pool");
+        let moved = "State file moved";
+        app.error_state
+            .set(moved, ErrorFerris::Error, ErrorButtons::Okay);
+        app.ask_download_binaries();
+        assert_eq!(app.error_state.msg, moved);
+        app.error_state.reset();
+        app.ask_download_binaries();
+        let buttons = &app.error_state.buttons;
+        assert!(
+            matches!(buttons, ErrorButtons::WarnUpdate(_)),
+            "{buttons:?}"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn xmrig_outside_warning_waits_for_the_error_on_screen() {
+        use crate::errors::{ErrorButtons, ErrorFerris};
+
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        let moved = "State file moved";
+        app.error_state
+            .set(moved, ErrorFerris::Error, ErrorButtons::Okay);
+        let mut scanned = false;
+        app.warn_xmrig_outside(|| {
+            scanned = true;
+            true
+        });
+        assert!(!scanned);
+        assert_eq!(app.error_state.msg, moved);
+        app.error_state.reset();
+        app.warn_xmrig_outside(|| true);
+        let msg = &app.error_state.msg;
+        assert!(msg.contains("outside of Gupax"), "{msg}");
+        app.error_state.reset();
+        app.warn_xmrig_outside(|| {
+            scanned = true;
+            true
+        });
+        assert!(!scanned);
+        assert!(!app.error_state.error);
+    }
 }
