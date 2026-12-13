@@ -201,11 +201,8 @@ It is using about 10 megabytes of memory on x86_64
 On a Thinkpad T440 with a i5-4300U (2013), it uses about 0.5% of the CPU when unfocused.
 When interacted (mouse moving over the window), it will uses about 4.5% CPU (because of [immediate mode](wikipedia.org/wiki/Immediate_mode_(computer_graphics)) which allows a very fast reaction).
 
-### How is sudo handled? (on macOS/Linux)
-[See here for more info.](./SUDO.md)
-
-### Why does Gupax need to be Admin? (on Windows)
-[See here for more info.](./ADMIN.md)
+### Why is admin privilege asked when XMRig starts?
+XMRig uses it to configure the MSRs of the CPU and to set up hugepages, which raise its hashrate. On Windows, the prompt names Gupax, which then starts XMRig. On macOS with Apple Silicon, XMRig starts without it.
 
 ## License
 
