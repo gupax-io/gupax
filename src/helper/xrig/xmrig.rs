@@ -1,5 +1,6 @@
 use crate::constants::*;
 use crate::disk::state::{P2pool, StartOptionsMode, XmrigProxy, option_values};
+use crate::helper::localhost_ip;
 use crate::helper::p2pool::ImgP2pool;
 use crate::helper::xrig::HashrateProvider;
 use crate::helper::xvb::{follows_console, proxy_provides};
@@ -305,10 +306,10 @@ impl Helper {
             }
             *img.lock().unwrap() = xmrig_image;
         } else {
-            let ip = if state.ip == "localhost" || state.ip.is_empty() {
+            let ip = if state.ip.is_empty() {
                 "127.0.0.1"
             } else {
-                &state.ip
+                localhost_ip(&state.ip)
             };
             let url = format!("{}:{}", ip, state.port); // Combine IP:Port into one string
             *img.lock().unwrap() = ImgXmrig {
@@ -366,16 +367,15 @@ impl Helper {
                 args.push("18088".to_string()); // HTTP API Port
             }
             StartOptionsMode::Advanced => {
-                // XMRig doesn't understand [localhost]
-                let ip = if state.ip == "localhost" || state.ip.is_empty() {
+                let ip = if state.ip.is_empty() {
                     "127.0.0.1"
                 } else {
-                    &state.ip
+                    localhost_ip(&state.ip)
                 };
-                let api_ip = if state.api_ip == "localhost" || state.api_ip.is_empty() {
+                let api_ip = if state.api_ip.is_empty() {
                     "127.0.0.1".to_string()
                 } else {
-                    state.api_ip.to_string()
+                    localhost_ip(&state.api_ip).to_string()
                 };
                 let api_port = if state.api_port.is_empty() {
                     "18088".to_string()
@@ -404,9 +404,7 @@ impl Helper {
                 // the [ImgXmrig]... This is pretty bad code...
                 // custom args from user input
                 // This parses the input
-                for arg in state.arguments.split_whitespace() {
-                    args.push(super::custom_option(arg).to_string());
-                }
+                args.extend(super::custom_options(&state.arguments));
             }
         }
         args
@@ -3257,6 +3255,28 @@ mod tests {
             args.contains(&"--http-host=127.0.0.1".to_string()),
             "{args:?}"
         );
+    }
+
+    #[test]
+    fn localhost_in_capitals_is_given_to_xmrig_as_an_address() {
+        let options = crate::disk::state::Xmrig {
+            simple: false,
+            ip: "LocalHost".to_string(),
+            port: "3333".to_string(),
+            api_ip: "LocalHost".to_string(),
+            ..Default::default()
+        };
+        let args = Helper::build_xmrig_args(&options, StartOptionsMode::Advanced, 3333);
+        let value = |option| args.iter().skip_while(|arg| *arg != option).nth(1);
+        assert_eq!(value("--url").map(String::as_str), Some("127.0.0.1:3333"));
+        assert_eq!(value("--http-host").map(String::as_str), Some("127.0.0.1"));
+        let img = Mutex::new(ImgXmrig::new());
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(img.lock().unwrap().url, "127.0.0.1:3333");
+        assert_eq!(img.lock().unwrap().api_host, "127.0.0.1");
+        let options = custom_start_options("--http-host LocalHost --rig-id localhost");
+        let args = Helper::build_xmrig_args(&options, StartOptionsMode::Custom, 3333);
+        assert_eq!(args, ["--http-host", "127.0.0.1", "--rig-id", "localhost"]);
     }
 
     #[test]

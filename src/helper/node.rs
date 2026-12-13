@@ -107,9 +107,10 @@ impl Helper {
                     args.push(state.path_db.clone());
                 }
                 args.push("--zmq-pub".to_string());
-                args.push(format!("tcp://{}:{}", state.zmq_ip, state.zmq_port));
+                let zmq_ip = localhost_ip(&state.zmq_ip);
+                args.push(format!("tcp://{zmq_ip}:{}", state.zmq_port));
                 args.push("--rpc-bind-ip".to_string());
-                args.push(state.api_ip.clone());
+                args.push(localhost_ip(&state.api_ip).to_string());
                 args.push("--rpc-bind-port".to_string());
                 args.push(state.api_port.to_string());
                 args.push("--out-peers".to_string());
@@ -758,6 +759,24 @@ mod tests {
             ImgNode::new(&state, &StartOptionsMode::Simple),
             None,
         );
+    }
+
+    #[test]
+    fn localhost_is_given_to_an_advanced_node_as_an_address() {
+        let state = Node {
+            api_ip: "localhost".to_string(),
+            zmq_ip: "LocalHost".to_string(),
+            zmq_port: "18083".to_string(),
+            ..Node::default()
+        };
+        let args = Helper::build_node_args(&state, StartOptionsMode::Advanced);
+        let value = |option| args.iter().skip_while(|arg| *arg != option).nth(1);
+        assert_eq!(
+            value("--rpc-bind-ip").map(String::as_str),
+            Some("127.0.0.1")
+        );
+        let zmq = value("--zmq-pub").map(String::as_str);
+        assert_eq!(zmq, Some("tcp://127.0.0.1:18083"));
     }
 
     #[test]

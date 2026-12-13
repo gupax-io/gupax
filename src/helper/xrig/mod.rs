@@ -25,6 +25,7 @@ use std::time::Instant;
 use crate::XMRIG_API_CONFIG_ENDPOINT;
 use crate::helper::Helper;
 use crate::helper::Pool;
+use crate::helper::localhost_ip;
 use crate::helper::xrig::xmrig::PubXmrigApi;
 use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
 use anyhow::Result;
@@ -379,9 +380,9 @@ fn url_api_xrig(host: &str, api_port: u16, endpoint: &str) -> String {
 }
 
 pub fn reachable_host(api_ip: &str) -> String {
-    match api_ip {
+    match localhost_ip(api_ip) {
         // XMRig and XMRig-Proxy bind their API to 127.0.0.1 by default.
-        "" | "localhost" => "127.0.0.1".to_string(),
+        "" => "127.0.0.1".to_string(),
         // When bound to "::", they also accept IPv4 connections.
         "0.0.0.0" | "::" => "127.0.0.1".to_string(),
         ip if ip.contains(':') => format!("[{ip}]"),
@@ -399,12 +400,17 @@ fn with_token(request: RequestBuilder, token: &str) -> RequestBuilder {
 }
 
 // XMRig and XMRig-Proxy accept only an IP address as their HTTP API host.
-fn custom_option(arg: &str) -> &str {
-    match arg {
-        "localhost" => "127.0.0.1",
-        "--http-host=localhost" => "--http-host=127.0.0.1",
-        arg => arg,
-    }
+fn custom_options(arguments: &str) -> impl Iterator<Item = String> {
+    let mut previous = "";
+    arguments.split_whitespace().map(move |arg| {
+        let option = match arg.split_once('=') {
+            Some(("--http-host", host)) => format!("--http-host={}", localhost_ip(host)),
+            _ if previous == "--http-host" => localhost_ip(arg).to_string(),
+            _ => arg.to_string(),
+        };
+        previous = arg;
+        option
+    })
 }
 
 #[derive(Error, Debug)]

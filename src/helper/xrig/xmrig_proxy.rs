@@ -33,6 +33,7 @@ use std::{
 use tokio::spawn;
 
 use crate::disk::state::{P2pool, StartOptionsMode, XmrigProxy};
+use crate::helper::localhost_ip;
 use crate::helper::p2pool::ImgP2pool;
 use crate::helper::xrig::HashrateProvider;
 use crate::helper::xvb::follows_console;
@@ -145,28 +146,25 @@ impl Helper {
                 args.push(PROXY_API_PORT_DEFAULT.to_string()); // HTTP API Port
             }
             StartOptionsMode::Advanced => {
-                // XMRig doesn't understand [localhost]
-                let p2pool_ip = if state.p2pool_ip == "localhost" || state.p2pool_ip.is_empty() {
+                let p2pool_ip = if state.p2pool_ip.is_empty() {
                     "127.0.0.1"
                 } else {
-                    &state.p2pool_ip
+                    localhost_ip(&state.p2pool_ip)
                 };
-                api_ip = if state.api_ip == "localhost" || state.api_ip.is_empty() {
+                api_ip = if state.api_ip.is_empty() {
                     "127.0.0.1".to_string()
                 } else {
-                    state.api_ip.to_string()
+                    localhost_ip(&state.api_ip).to_string()
                 };
                 api_port = if state.api_port.is_empty() {
                     PROXY_API_PORT_DEFAULT.to_string()
                 } else {
                     state.api_port.to_string()
                 };
-                ip = if state.ip == "localhost" {
-                    "127.0.0.1".to_string()
-                } else if state.ip.is_empty() {
+                ip = if state.ip.is_empty() {
                     "0.0.0.0".to_string()
                 } else {
-                    state.ip.to_string()
+                    localhost_ip(&state.ip).to_string()
                 };
 
                 port = if state.port.is_empty() {
@@ -195,9 +193,7 @@ impl Helper {
                 } // Keepalive
             }
             StartOptionsMode::Custom => {
-                for arg in state.arguments.split_whitespace() {
-                    args.push(super::custom_option(arg).to_string());
-                }
+                args.extend(super::custom_options(&state.arguments));
             }
         }
         args
@@ -1095,6 +1091,27 @@ mod tests {
             args.contains(&"--http-host=127.0.0.1".to_string()),
             "{args:?}"
         );
+    }
+
+    #[test]
+    fn localhost_in_capitals_is_given_to_xmrig_proxy_as_an_address() {
+        let options = XmrigProxy {
+            simple: false,
+            p2pool_ip: "LocalHost".to_string(),
+            p2pool_port: "3333".to_string(),
+            api_ip: "LocalHost".to_string(),
+            ip: "LocalHost".to_string(),
+            port: "3355".to_string(),
+            ..Default::default()
+        };
+        let args = Helper::build_xp_args(&options, StartOptionsMode::Advanced, 3333);
+        let value = |option| args.iter().skip_while(|arg| *arg != option).nth(1);
+        assert_eq!(value("-o").map(String::as_str), Some("127.0.0.1:3333"));
+        assert_eq!(value("-b").map(String::as_str), Some("127.0.0.1:3355"));
+        assert_eq!(value("--http-host").map(String::as_str), Some("127.0.0.1"));
+        let options = custom_start_options("--http-host=LocalHost");
+        let args = Helper::build_xp_args(&options, StartOptionsMode::Custom, 3333);
+        assert_eq!(args, ["--http-host=127.0.0.1"]);
     }
 
     #[test]
