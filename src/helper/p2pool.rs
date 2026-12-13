@@ -2238,4 +2238,41 @@ mod tests {
         let first = nodes.hosts.first().map(|host| &host.node);
         assert_eq!(first, Some(&node("198.51.100.9")));
     }
+
+    #[test]
+    fn p2pool_is_given_its_selected_node_once_whatever_the_form_of_its_backup_host() {
+        let host = |ip: &str, rpc: &str| {
+            PoolNode::Node(NodeString {
+                ip: ip.to_string(),
+                rpc: rpc.to_string(),
+                zmq: "18083".to_string(),
+            })
+        };
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: false,
+            backup_host: true,
+            selected_remote_node: Some(RemoteNode {
+                ip: "198.51.100.5".parse().unwrap(),
+                rpc: 18081,
+                zmq: 18083,
+                ms: 0,
+            }),
+            ..P2pool::default()
+        };
+        let hosts = [
+            host("198.51.100.5", "018081"),
+            host("198.51.100.7", "18081"),
+        ];
+        let mode = StartOptionsMode::Simple;
+        let args =
+            Helper::build_p2pool_args(&state, Path::new("p2pool"), &hosts, false, 0, 0, mode);
+        let nodes = P2poolNodes::from_args(&args);
+        let ips: Vec<_> = nodes
+            .hosts
+            .iter()
+            .map(|host| host.node.ip.as_str())
+            .collect();
+        assert_eq!(ips, ["198.51.100.5", "198.51.100.7"]);
+    }
 }
