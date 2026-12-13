@@ -855,4 +855,24 @@ mod test {
         let saved = std::fs::read_to_string(&path).unwrap();
         follow(State::from_str(&saved).unwrap().gupax);
     }
+
+    #[test]
+    fn saved_state_holds_no_remote_node_latency() {
+        use crate::components::node::RemoteNode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let mut state = State::new();
+        state.p2pool.selected_remote_node = Some(RemoteNode {
+            ip: [127, 0, 0, 1].into(),
+            rpc: 18081,
+            zmq: 18083,
+            ms: 120,
+        });
+        State::save(&mut state, &path).unwrap();
+        let saved = State::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.p2pool.selected_remote_node.unwrap().ms, 0);
+        // The P2Pool tab still shows it.
+        assert_eq!(state.p2pool.selected_remote_node.unwrap().ms, 120);
+    }
 }
