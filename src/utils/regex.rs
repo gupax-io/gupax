@@ -17,6 +17,7 @@
 
 // Some regexes used throughout Gupax.
 
+use crate::helper::localhost_ip;
 use crate::{disk::node::Node, helper::xvb::nodes::Pool};
 use log::warn;
 use once_cell::sync::Lazy;
@@ -64,6 +65,12 @@ impl Regexes {
 
     pub fn host_ok(host: &str) -> bool {
         REGEXES.ipv4.is_match(host) || REGEXES.domain.is_match(host)
+    }
+
+    // monerod, XMRig and XMRig-Proxy take only an IP address to bind to. Gupax writes it in
+    // front of a port as ip:port, a form for IPv4 addresses.
+    pub fn bind_ip_ok(ip: &str) -> bool {
+        REGEXES.ipv4.is_match(localhost_ip(ip))
     }
 }
 
@@ -595,6 +602,16 @@ mod test {
         }
         for host in ["node example", "[127.0.0.1]"] {
             assert!(!Regexes::host_ok(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn bind_ip_is_an_ipv4_address_or_localhost() {
+        for ip in ["127.0.0.1", "0.0.0.0", "192.168.1.5", "LocalHost"] {
+            assert!(Regexes::bind_ip_ok(ip), "{ip}");
+        }
+        for ip in ["mypc.lan", "localhost.lan", "192.168.1", "::1"] {
+            assert!(!Regexes::bind_ip_ok(ip), "{ip}");
         }
     }
 }
