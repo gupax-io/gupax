@@ -202,6 +202,7 @@ impl Crawler {
         if let Some(backup_hosts) = &backup_hosts {
             backup_hosts.lock().unwrap().clear();
         }
+        crawler.lock().unwrap().msg = "Looking for P2Pool compatible nodes".to_string();
         loop {
             // stop if a signal to terminate is received
             if terminate_rx.try_recv().is_ok() {
@@ -222,6 +223,12 @@ impl Crawler {
                 continue;
             };
             let Some((peer, rpc_port, zmq_port, ms)) = found else {
+                let mut crawler_lock = crawler.lock().unwrap();
+                crawler_lock.msg = format!(
+                    "No more nodes to try\n{}",
+                    found_nodes(nb_nodes_fast, nb_nodes_medium)
+                );
+                crawler_lock.prog = 100.0;
                 break;
             };
             let remote_node = RemoteNode {
@@ -366,5 +373,39 @@ mod tests {
         let stops = crawler.lock().unwrap().begin();
         Crawler::stop(&crawler);
         assert!(stops.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn crawl_shows_its_search_until_a_node_is_found() {
+        let crawler = Crawler::new();
+        crawler.lock().unwrap().msg = "Discovered enough fast latency nodes".to_string();
+        let (stop, stopped) = mpsc::channel();
+        let settings = CrawlerRequirements::default();
+        let peers = futures::stream::pending();
+        let crawl = Crawler::add_peers(&crawler, None, &settings, &stopped, peers);
+        let shown = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let msg = crawler.lock().unwrap().msg.clone();
+            stop.send(true).unwrap();
+            msg
+        };
+        let (_, msg) = tokio::join!(crawl, shown);
+        assert_eq!(msg, "Looking for P2Pool compatible nodes");
+    }
+
+    #[tokio::test]
+    async fn crawl_that_runs_out_of_nodes_to_try_says_so() {
+        let crawler = Crawler::new();
+        let (_stop, stopped) = mpsc::channel();
+        let settings = CrawlerRequirements::default();
+        let peers = futures::stream::empty();
+        Crawler::add_peers(&crawler, None, &settings, &stopped, peers).await;
+        let crawler = crawler.lock().unwrap();
+        let msg = &crawler.msg;
+        assert_eq!(
+            msg,
+            "No more nodes to try\nfound 0 fast nodes and 0 medium nodes"
+        );
+        assert_eq!(crawler.prog, 100.0);
     }
 }
