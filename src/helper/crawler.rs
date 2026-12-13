@@ -30,6 +30,8 @@ pub struct Crawler {
     pub msg: String,
     pub prog: f32,
     pub handle: Option<Sender<bool>>,
+    // Counts the crawls, so the progress of an ended one leaves the next alone.
+    runs: u32,
 }
 
 impl Default for Crawler {
@@ -41,6 +43,7 @@ impl Default for Crawler {
             msg: "Inactive".to_string(),
             prog: 0.0,
             handle: None,
+            runs: 0,
         }
     }
 }
@@ -97,6 +100,8 @@ impl Crawler {
         }
         info!("Spawning crawl thread...");
         let rx = crawler.lock().unwrap().begin();
+        // No other crawl begins before this one ends.
+        let run = crawler.lock().unwrap().runs;
         spawn(enc!((crawler, settings, backup_hosts) move || {
             let now = Instant::now();
             Self::crawl(&crawler, backup_hosts, &settings, rx);
@@ -108,7 +113,7 @@ impl Crawler {
         // spawn a timeout
 
         spawn(enc!((crawler, settings) move || {
-            Self::update_progress(&crawler, &settings);
+            Self::update_progress(&crawler, &settings, run);
         }));
     }
     // The crawl thread clears the handle once done, so it gets its receiver from here.
@@ -117,6 +122,7 @@ impl Crawler {
         self.crawling = true;
         self.prog = 0.0;
         self.handle = Some(handle);
+        self.runs += 1;
         stop
     }
     /// Used manually by the user
@@ -131,25 +137,38 @@ impl Crawler {
     }
 
     #[tokio::main]
-    pub async fn update_progress(crawler: &Arc<Mutex<Self>>, settings: &CrawlerRequirements) {
+    pub async fn update_progress(
+        crawler: &Arc<Mutex<Self>>,
+        settings: &CrawlerRequirements,
+        run: u32,
+    ) {
         let timeout = Duration::from_secs(settings.timeout);
 
         for i in 1..11 {
             sleep(timeout / 10).await;
-            let mut crawler_lock = crawler.lock().unwrap();
-
-            // always check that the crawling is still running
-            if !crawler_lock.crawling {
+            if !crawler.lock().unwrap().progress(run, i) {
                 return;
             }
-
-            // before adding 10% to progress because 10% of the timeout passed, check if the current progress is not already there because of fast node found.
-
-            if crawler_lock.prog < i as f32 * 10.0 {
-                crawler_lock.prog += 10.0;
-            }
         }
-        Self::stop(crawler);
+    }
+    // A pass comes at each tenth of the timeout.
+    fn progress(&mut self, run: u32, pass: u8) -> bool {
+        // always check that the crawling is still running
+        if !self.crawling || self.runs != run {
+            return false;
+        }
+
+        // before adding 10% to progress because 10% of the timeout passed, check if the current progress is not already there because of fast node found.
+
+        if self.prog < pass as f32 * 10.0 {
+            self.prog += 10.0;
+        }
+        if pass == 10
+            && let Some(handle) = &self.handle
+        {
+            handle.send(true).unwrap();
+        }
+        true
     }
 
     #[tokio::main]
@@ -373,6 +392,31 @@ mod tests {
         let stops = crawler.lock().unwrap().begin();
         Crawler::stop(&crawler);
         assert!(stops.try_recv().is_ok());
+    }
+
+    #[test]
+    fn progress_stops_its_crawl_at_the_timeout() {
+        let crawler = Crawler::new();
+        let stops = crawler.lock().unwrap().begin();
+        let run = crawler.lock().unwrap().runs;
+        let settings = CrawlerRequirements {
+            timeout: 0,
+            ..CrawlerRequirements::default()
+        };
+        Crawler::update_progress(&crawler, &settings, run);
+        assert!(stops.try_recv().is_ok());
+        assert_eq!(crawler.lock().unwrap().prog, 100.0);
+    }
+
+    #[test]
+    fn progress_of_an_ended_crawl_leaves_the_next_one_alone() {
+        let mut crawler = Crawler::default();
+        crawler.begin();
+        let ended = crawler.runs;
+        let stops = crawler.begin();
+        assert!(!crawler.progress(ended, 10));
+        assert_eq!(crawler.prog, 0.0);
+        assert!(stops.try_recv().is_err());
     }
 
     #[tokio::test]
