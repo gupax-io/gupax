@@ -4,6 +4,7 @@ use crate::{
     helper::sleep,
 };
 use std::{
+    net::SocketAddr,
     sync::{
         Arc, Mutex,
         mpsc::{self, Receiver, Sender},
@@ -13,7 +14,7 @@ use std::{
 };
 
 use enclose::enc;
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use log::info;
 use monero_crawler_lib::{CrawlBuilder, capability_checkers::CapabilitiesChecker};
 use serde::{Deserialize, Serialize};
@@ -155,9 +156,6 @@ impl Crawler {
     ) {
         // reset the peers found
         crawler.lock().unwrap().nodes = RemoteNodes::default();
-        let mut nb_nodes_fast = 0;
-        let mut nb_nodes_medium = 0;
-        let percent = 100.0 / (settings.nb_nodes_fast as f32).floor();
 
         let max_ping = settings.max_ping;
         let zmq_ports = settings.zmq_ports.clone();
@@ -176,13 +174,51 @@ impl Crawler {
             .unwrap();
 
         // we want the crawler data to be accessible while the crawler is running
-        let mut stream = crawl.discover_peers().await;
+        let stream = crawl.discover_peers().await;
+        Self::add_peers(crawler, backup_hosts, settings, &terminate_rx, stream).await;
 
+        // since the crawling is stopping, we remove the handler that allows to stop it manually
+        crawler.lock().unwrap().handle = None;
+        // we only put the crawling to false once the crawling is really done, we don't want to have a second crawling happening when the old one is not yet done.
+        crawler.lock().unwrap().crawling = false;
+        crawler.lock().unwrap().stopping = false;
+    }
+    async fn add_peers(
+        crawler: &Arc<Mutex<Self>>,
+        backup_hosts: Option<BackupNodes>,
+        settings: &CrawlerRequirements,
+        terminate_rx: &Receiver<bool>,
+        mut stream: impl Stream<Item = (SocketAddr, u16, u16, u32)> + Unpin,
+    ) {
+        let mut nb_nodes_fast = 0;
+        let mut nb_nodes_medium = 0;
+        let percent = 100.0 / (settings.nb_nodes_fast as f32).floor();
         // reset backup host
         if let Some(backup_hosts) = &backup_hosts {
             backup_hosts.lock().unwrap().clear();
         }
-        while let Some((peer, rpc_port, zmq_port, ms)) = stream.next().await {
+        loop {
+            // stop if a signal to terminate is received
+            if terminate_rx.try_recv().is_ok() {
+                let mut crawler_lock = crawler.lock().unwrap();
+                if crawler_lock.prog < 100.0 {
+                    crawler_lock.msg = "Stopped manually".to_string();
+                } else {
+                    crawler_lock.msg = format!(
+                        "Stopped after reaching the timeout\n{}",
+                        found_nodes(nb_nodes_fast, nb_nodes_medium)
+                    );
+                }
+                break;
+            }
+            // The wait for a node gives way to the stop signal each 100 ms.
+            let Ok(found) = tokio::time::timeout(Duration::from_millis(100), stream.next()).await
+            else {
+                continue;
+            };
+            let Some((peer, rpc_port, zmq_port, ms)) = found else {
+                break;
+            };
             let remote_node = RemoteNode {
                 ip: peer.ip(),
                 rpc: rpc_port,
@@ -257,30 +293,7 @@ impl Crawler {
                 drop(crawler_lock);
                 break;
             }
-
-            // stop if a signal to terminate is received
-            if terminate_rx.try_recv().is_ok() {
-                if crawler_lock.prog < 100.0 {
-                    crawler_lock.msg = "Stopped manually".to_string();
-                } else {
-                    crawler_lock.msg = format!(
-                        "Stopped after reaching the timeout\nfound {} fast node{} and {} medium node{}",
-                        nb_nodes_fast,
-                        if nb_nodes_fast > 1 { "s" } else { "" },
-                        nb_nodes_medium,
-                        if nb_nodes_medium > 1 { "s" } else { "" }
-                    );
-                }
-                drop(crawler_lock);
-                break;
-            }
         }
-
-        // since the crawling is stopping, we remove the handler that allows to stop it manually
-        crawler.lock().unwrap().handle = None;
-        // we only put the crawling to false once the crawling is really done, we don't want to have a second crawling happening when the old one is not yet done.
-        crawler.lock().unwrap().crawling = false;
-        crawler.lock().unwrap().stopping = false;
     }
     fn update_backup_hosts(&self, backup_hosts: &mut Vec<PoolNode>) {
         let mut vec = Vec::new();
@@ -295,5 +308,50 @@ impl Crawler {
             vec.push(PoolNode::Node(node));
         }
         *backup_hosts = vec;
+    }
+}
+
+fn found_nodes(fast: u8, medium: u8) -> String {
+    let s = |nodes| if nodes == 1 { "" } else { "s" };
+    format!(
+        "found {fast} fast node{} and {medium} medium node{}",
+        s(fast),
+        s(medium)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn crawl_finding_no_node_ends_at_its_timeout() {
+        let crawler = Crawler::new();
+        crawler.lock().unwrap().prog = 100.0;
+        let (stop, stopped) = mpsc::channel();
+        spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            stop.send(true).unwrap();
+        });
+        let settings = CrawlerRequirements::default();
+        let crawl = Crawler::add_peers(
+            &crawler,
+            None,
+            &settings,
+            &stopped,
+            futures::stream::pending(),
+        );
+        let ended = tokio::time::timeout(Duration::from_secs(5), crawl).await;
+        assert!(ended.is_ok(), "the crawl went on after its stop");
+        let msg = crawler.lock().unwrap().msg.clone();
+        assert_eq!(
+            msg,
+            "Stopped after reaching the timeout\nfound 0 fast nodes and 0 medium nodes"
+        );
+    }
+
+    #[test]
+    fn found_nodes_names_one_node_in_the_singular() {
+        assert_eq!(found_nodes(1, 1), "found 1 fast node and 1 medium node");
     }
 }
