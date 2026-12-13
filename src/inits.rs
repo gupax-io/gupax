@@ -154,7 +154,7 @@ pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
     // [Auto-Crawl]
     // If the crawling is used, we do not use custom backup nodes
     if app.state.gupax.auto.crawl {
-        info!("Auto Stating crawler...");
+        info!("Auto Starting crawler...");
         Crawler::start(
             &app.crawler,
             &app.state.p2pool.crawl_settings,
@@ -224,7 +224,7 @@ pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
             warn!("Gupax | P2Pool path is not allowed to run! Skipping auto-p2pool...");
         } else if running_outside(ProcessName::P2pool) {
             warn!(
-                "Gupax | P2pool instance is already running outside of Gupax ! Skipping auto-node..."
+                "Gupax | P2pool instance is already running outside of Gupax ! Skipping auto-p2pool..."
             );
         } else if app.state.p2pool.lacks_remote_node() && !app.crawler.lock().unwrap().crawling {
             warn!(
@@ -260,7 +260,7 @@ pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
             warn!("Gupax | Xmrig-Proxy path is not allowed to run! Skipping auto-xmrig_proxy...");
         } else if running_outside(ProcessName::XmrigProxy) {
             warn!(
-                "Gupax | Xmrig-Proxy instance is already running outside of Gupax ! Skipping auto-node..."
+                "Gupax | Xmrig-Proxy instance is already running outside of Gupax ! Skipping auto-xmrig_proxy..."
             );
         } else {
             Helper::start_xp(
@@ -272,7 +272,7 @@ pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
             );
         }
     } else {
-        info!("Skipping auto-XMRig-Proxy...");
+        info!("Skipping auto-xmrig_proxy...");
     }
     // [Auto-XMRig]
     if app
@@ -282,14 +282,14 @@ pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
         .is_enabled(&AutoStart::Process(ProcessName::Xmrig))
     {
         if !Gupax::path_is_file(&app.state.gupax.xmrig_path) {
-            warn!("Gupax | XMRig path is not an executable! Skipping auto-xmrig...");
+            warn!("Gupax | XMRig path is not a file! Skipping auto-xmrig...");
         } else if !check_binary_path(&app.state.gupax.xmrig_path, ProcessName::Xmrig) {
             warn!("Gupax | XMRig path is not valid! Skipping auto-xmrig...");
         } else if !Gupax::path_is_executable(&app.state.gupax.xmrig_path) {
             warn!("Gupax | XMRig path is not allowed to run! Skipping auto-xmrig...");
         } else if running_outside(ProcessName::Xmrig) {
             warn!(
-                "Gupax | Xmrig instance is already running outside of Gupax ! Skipping auto-node..."
+                "Gupax | Xmrig instance is already running outside of Gupax ! Skipping auto-xmrig..."
             );
         } else {
             Helper::start_xmrig(
