@@ -901,4 +901,21 @@ mod test {
         });
         assert!(!p2pool.lacks_remote_node());
     }
+
+    #[test]
+    fn p2pool_uses_the_local_node_only_outside_the_advanced_mode() {
+        use crate::app::submenu_enum::SubmenuP2pool;
+
+        let mut p2pool = State::new().p2pool;
+        p2pool.local_node = true;
+        for submenu in [SubmenuP2pool::Simple, SubmenuP2pool::Crawler] {
+            p2pool.submenu = submenu;
+            assert!(p2pool.uses_local_node(), "{submenu:?}");
+        }
+        p2pool.submenu = SubmenuP2pool::Advanced;
+        assert!(!p2pool.uses_local_node());
+        p2pool.submenu = SubmenuP2pool::Simple;
+        p2pool.local_node = false;
+        assert!(!p2pool.uses_local_node());
+    }
 }

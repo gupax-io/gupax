@@ -991,6 +991,10 @@ impl P2pool {
             && self.selected_remote_node.is_none()
             && self.submenu != SubmenuP2pool::Advanced
     }
+    // The advanced mode sets its node itself.
+    pub fn uses_local_node(&self) -> bool {
+        self.local_node && self.submenu != SubmenuP2pool::Advanced
+    }
     pub fn start_options(
         &self,
         path: &Path,
