@@ -95,10 +95,8 @@ impl Crawler {
         while crawler.lock().unwrap().crawling {
             sleep!(20);
         }
-        crawler.lock().unwrap().crawling = true;
-        crawler.lock().unwrap().prog = 0.0;
         info!("Spawning crawl thread...");
-        let (tx, rx) = mpsc::channel();
+        let rx = crawler.lock().unwrap().begin();
         spawn(enc!((crawler, settings, backup_hosts) move || {
             let now = Instant::now();
             Self::crawl(&crawler, backup_hosts, &settings, rx);
@@ -107,12 +105,19 @@ impl Crawler {
                 now.elapsed().as_secs_f32()
             );
         }));
-        crawler.lock().unwrap().handle = Some(tx);
         // spawn a timeout
 
         spawn(enc!((crawler, settings) move || {
             Self::update_progress(&crawler, &settings);
         }));
+    }
+    // The crawl thread clears the handle once done, so it gets its receiver from here.
+    fn begin(&mut self) -> Receiver<bool> {
+        let (handle, stop) = mpsc::channel();
+        self.crawling = true;
+        self.prog = 0.0;
+        self.handle = Some(handle);
+        stop
     }
     /// Used manually by the user
     /// Will do nothing if the crawling wasn't running
@@ -353,5 +358,13 @@ mod tests {
     #[test]
     fn found_nodes_names_one_node_in_the_singular() {
         assert_eq!(found_nodes(1, 1), "found 1 fast node and 1 medium node");
+    }
+
+    #[test]
+    fn crawl_can_be_stopped_as_soon_as_it_begins() {
+        let crawler = Crawler::new();
+        let stops = crawler.lock().unwrap().begin();
+        Crawler::stop(&crawler);
+        assert!(stops.try_recv().is_ok());
     }
 }
