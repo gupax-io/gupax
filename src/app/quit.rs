@@ -160,9 +160,7 @@ impl App {
 
     /// Show the quit confirmation screen; a close while it is displayed quits.
     pub fn ask_quit_confirmation(&mut self) {
-        self.error_state
-            .set("", ErrorFerris::Oops, ErrorButtons::StayQuit);
-        self.error_state.quit_twice = true;
+        self.error_state.ask_quit();
     }
 
     /// Hide the window to the tray. With `notify`, the first hide tells the

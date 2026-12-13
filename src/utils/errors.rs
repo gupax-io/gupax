@@ -56,6 +56,8 @@ pub struct ErrorState {
     pub ferris: ErrorFerris,   // Which ferris to display?
     pub buttons: ErrorButtons, // Which buttons to display?
     pub quit_twice: bool, // This indicates the user tried to quit on the [ask_before_quit] screen
+    // The screen under the quit confirmation.
+    covered: Option<(String, ErrorFerris, ErrorButtons)>,
 }
 
 impl Default for ErrorState {
@@ -72,6 +74,7 @@ impl ErrorState {
             ferris: ErrorFerris::Oops,
             buttons: ErrorButtons::Okay,
             quit_twice: false,
+            covered: None,
         }
     }
 
@@ -91,6 +94,7 @@ impl ErrorState {
             ferris,
             buttons,
             quit_twice: false,
+            covered: None,
         };
     }
 
@@ -105,6 +109,28 @@ impl ErrorState {
     // Just sets the current state to new, resetting it.
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    pub fn ask_quit(&mut self) {
+        let covered = if self.buttons == ErrorButtons::StayQuit {
+            self.covered.take()
+        } else {
+            self.error
+                .then(|| (self.msg.clone(), self.ferris, self.buttons.clone()))
+        };
+        self.set("", ErrorFerris::Oops, ErrorButtons::StayQuit);
+        self.quit_twice = true;
+        // A pending panic stays on screen.
+        if self.buttons == ErrorButtons::StayQuit {
+            self.covered = covered;
+        }
+    }
+
+    pub fn stay(&mut self) {
+        match self.covered.take() {
+            Some((msg, ferris, buttons)) => self.set(msg, ferris, buttons),
+            None => self.reset(),
+        }
     }
 }
 
@@ -145,5 +171,25 @@ mod test {
             .map(|ferris| ferris.image().uri().map(str::to_owned))
             .collect();
         assert_eq!(uris.len(), ferrises.len(), "{uris:?}");
+    }
+
+    #[test]
+    fn stay_shows_again_the_screen_under_the_quit_confirmation() {
+        let mut error_state = ErrorState::new();
+        error_state.set("Moved", ErrorFerris::Error, ErrorButtons::Okay);
+        error_state.ask_quit();
+        assert_eq!(error_state.buttons, ErrorButtons::StayQuit);
+        assert!(error_state.quit_twice);
+        // A second question keeps the screen under the first one.
+        error_state.ask_quit();
+        error_state.stay();
+        assert_eq!(error_state.msg, "Moved");
+        assert_eq!(error_state.ferris, ErrorFerris::Error);
+        assert_eq!(error_state.buttons, ErrorButtons::Okay);
+        assert!(!error_state.quit_twice);
+        error_state.reset();
+        error_state.ask_quit();
+        error_state.stay();
+        assert!(!error_state.error);
     }
 }

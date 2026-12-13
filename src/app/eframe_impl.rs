@@ -469,16 +469,17 @@ impl eframe::App for GuiApp {
             init_text_styles(ui.ctx(), app.state.gupax.selected_scale);
             app.must_resize = false;
         }
+        // These two checks wait for the error on screen to be closed: the screen holds one message.
         // check for windows that a local instance of xmrig is not running outside of Gupax. Important because it could lead to crashes on this platform.
-        // Warn only once per restart of Gupax.
         #[cfg(target_os = "windows")]
-        if !app.xmrig_outside_warning_acknowledge
-            && ProcessName::Xmrig
-                .is_process_running(&mut app.helper.lock().unwrap().sys_info.lock().unwrap())
-            && !process_states.find(ProcessName::Xmrig).alive
         {
-            app.error_state.set("An instance of xmrig is running outside of Gupax.\nThis is not supported and could lead to crashes on this platform.\nPlease stop your local instance and start xmrig from Gupax Xmrig tab.", ErrorFerris::Error, ErrorButtons::Okay);
-            app.xmrig_outside_warning_acknowledge = true;
+            let helper = Arc::clone(&app.helper);
+            let alive = process_states.find(ProcessName::Xmrig).alive;
+            app.warn_xmrig_outside(|| {
+                !alive
+                    && ProcessName::Xmrig
+                        .is_process_running(&mut helper.lock().unwrap().sys_info.lock().unwrap())
+            });
         }
 
         #[cfg(not(feature = "distro"))]
@@ -654,6 +655,9 @@ impl App {
     /// Will not ask if every path of binaries exist or if he checked the "do not check next time".
     #[cfg(not(feature = "distro"))]
     pub fn ask_download_binaries(&mut self) {
+        if self.error_state.error {
+            return;
+        }
         if !self.ask_download_start_acknowledge && self.state.gupax.updates.ask_download_start {
             let p2pool_exist = self.state.gupax.absolute_p2pool_path.is_file();
             let node_exist = self.state.gupax.absolute_node_path.is_file();
@@ -693,5 +697,17 @@ impl App {
         }
         // only check once at start
         self.ask_download_start_acknowledge = true;
+    }
+
+    // Warn only once per restart of Gupax.
+    #[cfg(target_os = "windows")]
+    pub(super) fn warn_xmrig_outside(&mut self, running_outside: impl FnOnce() -> bool) {
+        if self.error_state.error || self.xmrig_outside_warning_acknowledge {
+            return;
+        }
+        if running_outside() {
+            self.error_state.set("An instance of xmrig is running outside of Gupax.\nThis is not supported and could lead to crashes on this platform.\nPlease stop your local instance and start xmrig from Gupax Xmrig tab.", ErrorFerris::Error, ErrorButtons::Okay);
+            self.xmrig_outside_warning_acknowledge = true;
+        }
     }
 }

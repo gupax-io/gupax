@@ -241,7 +241,7 @@ impl crate::app::App {
                                 .add_sized([width, height / 2.0], Button::new("Stay"))
                                 .clicked()
                         {
-                            self.error_state.reset();
+                            self.error_state.stay();
                         }
                         if ui
                             .add_sized([width, height / 2.0], Button::new("Quit"))
