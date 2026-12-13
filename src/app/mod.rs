@@ -808,6 +808,10 @@ impl App {
 
         drop(og); // Unlock [og]
 
+        // Save the new version in the state file
+        // Before the privilege checks, whose errors are about the launch of Gupax.
+        app.save_at_start();
+
         // Spawn the "Helper" thread.
         info!("Helper | Spawning helper thread...");
         Helper::spawn_helper(&app.helper, app.pid, app.max_threads);
@@ -865,12 +869,17 @@ impl App {
             Ok(v) => app.binaries_version.proxy_version = v,
             Err(e) => warn!("Updating proxy version failed: {e}"),
         };
-
-        // Save the new version in the state file
-        if let Err(e) = State::save(&mut app.state, &app.state_path) {
+        app
+    }
+    fn save_at_start(&mut self) {
+        // After an error at start, the state or a list can hold the defaults of a file that failed
+        // to load.
+        if self.error_state.error {
+            return;
+        }
+        if let Err(e) = State::save(&mut self.state, &self.state_path) {
             error!("State file: {e}");
         }
-        app
     }
     fn migrate_gupaxx_gupax(&mut self) {
         // check if gupax and gupaxx state path both exist
@@ -1091,6 +1100,27 @@ mod test {
             app.gupax_p2pool_api_path,
         ];
         assert_eq!(files, <[PathBuf; 5]>::default());
+    }
+
+    #[test]
+    fn state_file_is_kept_after_an_error_at_start() {
+        use crate::disk::state::State;
+        use crate::errors::{ErrorButtons, ErrorFerris};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state_path = dir.path().join("state.toml");
+        std::fs::write(&app.state_path, "unread settings").unwrap();
+        let error = "State file: unread settings";
+        app.error_state
+            .set(error, ErrorFerris::Error, ErrorButtons::ResetState);
+        app.save_at_start();
+        let saved = std::fs::read_to_string(&app.state_path).unwrap();
+        assert_eq!(saved, "unread settings");
+        app.error_state.reset();
+        app.save_at_start();
+        let saved = std::fs::read_to_string(&app.state_path).unwrap();
+        assert!(State::from_str(&saved).is_ok());
     }
 
     #[test]
