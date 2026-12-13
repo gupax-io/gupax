@@ -39,6 +39,7 @@ pub use xmrig::ThreadsGiven;
 impl crate::app::App {
     #[allow(clippy::too_many_arguments)]
     pub fn middle_panel(&mut self, ui: &mut egui::Ui, key: KeyPressed, states: &ProcessStatesGui) {
+        self.follow_entries();
         // Middle panel, contents of the [Tab]
         debug!("App | Rendering CENTRAL_PANEL (tab contents)");
         CentralPanel::default().show(ui, |ui| {
@@ -383,5 +384,30 @@ mod tests {
                 assert_eq!(add_enabled(&mut app), valid, "{tab} {name:?}");
             }
         }
+    }
+
+    fn click(app: &mut App, label: &str) -> TreeUpdate {
+        let ctx = Context::default();
+        let tree = frame(&ctx, app, Vec::new());
+        frame(&ctx, app, vec![crate::app::click_on(&tree, label)])
+    }
+
+    #[test]
+    fn delete_after_the_other_tab_deleted_a_pool_removes_the_selected_pool() {
+        use crate::disk::pool::Pool;
+
+        let pool = |name: &str| (name.to_string(), Pool::p2pool());
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.pool_vec = vec![pool("A"), pool("B"), pool("C")];
+        app.state.xmrig.simple = false;
+        app.state.xmrig.selected_pool.index = 2;
+        app.state.xmrig.selected_pool.name = "C".to_string();
+        app.state.xmrig_proxy.simple = false;
+        app.state.xmrig_proxy.selected_pool.name = "A".to_string();
+        app.tab = Tab::XmrigProxy;
+        click(&mut app, "Delete");
+        app.tab = Tab::Xmrig;
+        click(&mut app, "Delete");
+        assert_eq!(app.pool_vec, vec![pool("B")]);
     }
 }

@@ -31,10 +31,6 @@ impl Node {
         vec![("Local Monero Node".to_string(), Self::localhost())]
     }
 
-    pub fn new_tuple() -> (String, PoolNode) {
-        ("Local Monero Node".to_string(), Self::localhost())
-    }
-
     // Convert [String] to [Node] Vec
     pub fn from_str_to_vec(string: &str) -> Result<Vec<(String, PoolNode)>, TomlError> {
         let nodes: toml::map::Map<String, toml::Value> = match toml::de::from_str(string) {

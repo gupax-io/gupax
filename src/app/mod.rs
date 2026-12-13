@@ -11,6 +11,7 @@ use crate::GUPAX_TAB_XVB;
 use crate::GUPAX_VERSION;
 use crate::OS;
 use crate::app::panels::middle::ThreadsGiven;
+use crate::app::panels::middle::common::list_poolnode::follow_entry;
 use crate::cli::Cli;
 use crate::cli::parse_args;
 use crate::components::gupax::FileWindow;
@@ -690,87 +691,6 @@ impl App {
         if current > max {
             og.xmrig.current_threads = max;
         }
-        // Handle [node_vec] overflow
-        info!("App Init | Handling [node_vec] overflow");
-        if og.p2pool.selected_node.index > app.og_node_vec.len() {
-            warn!(
-                "App | Overflowing manual node index [{} > {}]",
-                og.p2pool.selected_node.index,
-                app.og_node_vec.len()
-            );
-            let (name, node) = match app.og_node_vec.first() {
-                Some(zero) => zero.clone(),
-                None => Node::new_tuple(),
-            };
-            og.p2pool.selected_node.index = 0;
-            og.p2pool.selected_node.name.clone_from(&name);
-            og.p2pool
-                .selected_node
-                .ip
-                .clone_from(&node.ip().to_string());
-            og.p2pool
-                .selected_node
-                .rpc
-                .clone_from(&node.port().to_string());
-            og.p2pool
-                .selected_node
-                .zmq_rig
-                .clone_from(&node.custom().to_string());
-            app.state.p2pool.selected_node.index = 0;
-            app.state.p2pool.selected_node.name = name;
-            app.state.p2pool.selected_node.ip = node.ip().to_string();
-            app.state.p2pool.selected_node.rpc = node.port().to_string();
-            app.state.p2pool.selected_node.zmq_rig = node.custom().to_string();
-        }
-        // Handle [pool_vec] overflow
-        info!("App Init | Handling [pool_vec] overflow...");
-        if og.xmrig.selected_pool.index > app.og_pool_vec.len() {
-            warn!(
-                "App | Overflowing manual pool index [{} > {}], resetting to 1",
-                og.xmrig.selected_pool.index,
-                app.og_pool_vec.len()
-            );
-            let (name, pool) = match app.og_pool_vec.first() {
-                Some(zero) => zero.clone(),
-                None => Pool::new_tuple(),
-            };
-            og.xmrig.selected_pool.index = 0;
-            og.xmrig.selected_pool.name.clone_from(&name);
-            og.xmrig.selected_pool.ip.clone_from(&pool.ip().to_string());
-            og.xmrig
-                .selected_pool
-                .rpc
-                .clone_from(&pool.port().to_string());
-            app.state.xmrig.selected_pool.index = 0;
-            app.state.xmrig.selected_pool.name = name;
-            app.state.xmrig.selected_pool.ip = pool.ip().to_string();
-            app.state.xmrig.selected_pool.rpc = pool.port().to_string();
-            if og.xmrig_proxy.selected_pool.index > app.og_pool_vec.len() {
-                warn!(
-                    "App | Overflowing manual pool index [{} > {}], resetting to 1",
-                    og.xmrig_proxy.selected_pool.index,
-                    app.og_pool_vec.len()
-                );
-                let (name, pool) = match app.og_pool_vec.first() {
-                    Some(zero) => zero.clone(),
-                    None => Pool::new_tuple(),
-                };
-                og.xmrig_proxy.selected_pool.index = 0;
-                og.xmrig_proxy.selected_pool.name.clone_from(&name);
-                og.xmrig_proxy
-                    .selected_pool
-                    .ip
-                    .clone_from(&pool.ip().to_string());
-                og.xmrig_proxy
-                    .selected_pool
-                    .rpc
-                    .clone_from(&pool.port().to_string());
-                app.state.xmrig_proxy.selected_pool.index = 0;
-                app.state.xmrig_proxy.selected_pool.name = name;
-                app.state.xmrig_proxy.selected_pool.ip = pool.ip().to_string();
-                app.state.xmrig_proxy.selected_pool.rpc = pool.port().to_string();
-            }
-        }
 
         // Apply TOML values to [Update]
         app.update = Update::new();
@@ -877,9 +797,32 @@ impl App {
         if self.error_state.error {
             return;
         }
+        // The saved state then holds selections found in their lists.
+        info!("App Init | Selecting the saved node and pools in their lists...");
+        self.follow_entries();
         if let Err(e) = State::save(&mut self.state, &self.state_path) {
             error!("State file: {e}");
         }
+    }
+    // [og] follows its saved lists, so that only a change of the user shows as unsaved.
+    pub fn follow_entries(&mut self) {
+        let mut og = self.og.lock().unwrap();
+        let (nodes, pools) = (&self.og_node_vec, &self.og_pool_vec);
+        follow_entry("Saved P2Pool node", &mut og.p2pool.selected_node, nodes);
+        follow_entry("Saved XMRig pool", &mut og.xmrig.selected_pool, pools);
+        follow_entry(
+            "Saved XMRig-Proxy pool",
+            &mut og.xmrig_proxy.selected_pool,
+            pools,
+        );
+        let (state, nodes, pools) = (&mut self.state, &self.node_vec, &self.pool_vec);
+        follow_entry("P2Pool node", &mut state.p2pool.selected_node, nodes);
+        follow_entry("XMRig pool", &mut state.xmrig.selected_pool, pools);
+        follow_entry(
+            "XMRig-Proxy pool",
+            &mut state.xmrig_proxy.selected_pool,
+            pools,
+        );
     }
     fn migrate_gupaxx_gupax(&mut self) {
         // check if gupax and gupaxx state path both exist
@@ -1121,6 +1064,48 @@ mod test {
         app.save_at_start();
         let saved = std::fs::read_to_string(&app.state_path).unwrap();
         assert!(State::from_str(&saved).is_ok());
+    }
+
+    #[test]
+    fn saved_and_current_selections_follow_their_own_lists() {
+        use crate::disk::{node::Node, pool::Pool, state::State};
+
+        let pool = |name: &str| (name.to_string(), Pool::p2pool());
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.og_pool_vec = vec![pool("A"), pool("B"), pool("C")];
+        // A deleted, not saved yet.
+        app.pool_vec = vec![pool("B"), pool("C")];
+        let state = &mut app.state;
+        state.p2pool.selected_node.index = 1;
+        state.xmrig.selected_pool.index = 2;
+        state.xmrig.selected_pool.name = "C".to_string();
+        state.xmrig_proxy.selected_pool.name = "A".to_string();
+        *app.og.lock().unwrap() = app.state.clone();
+        app.follow_entries();
+        let selected = |state: &State| {
+            let node = &state.p2pool.selected_node;
+            let xmrig = &state.xmrig.selected_pool;
+            let proxy = &state.xmrig_proxy.selected_pool;
+            [node, xmrig, proxy].map(|selected| (selected.index, selected.name.clone()))
+        };
+        let entry = |index, name: &str| (index, name.to_string());
+        let node = || entry(0, &Node::new_vec()[0].0);
+        let og = selected(&app.og.lock().unwrap());
+        assert_eq!(og, [node(), entry(2, "C"), entry(0, "A")]);
+        assert_eq!(selected(&app.state), [node(), entry(1, "C"), entry(0, "B")]);
+    }
+
+    #[test]
+    fn state_saved_at_start_holds_selections_found_in_their_lists() {
+        use crate::disk::{pool::Pool, state::State};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state_path = dir.path().join("state.toml");
+        app.state.xmrig.selected_pool.name = "Removed".to_string();
+        app.save_at_start();
+        let saved = State::get(&app.state_path).unwrap();
+        assert_eq!(saved.xmrig.selected_pool.name, Pool::new_vec()[0].0);
     }
 
     #[test]
