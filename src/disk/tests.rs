@@ -63,6 +63,24 @@ mod test {
     }
 
     #[test]
+    fn default_selections_are_the_first_entries_of_the_default_lists() {
+        use crate::app::panels::middle::common::list_poolnode::PoolNode;
+        use crate::disk::state::SelectedPoolNode;
+
+        let first = |list: Vec<(String, PoolNode)>| SelectedPoolNode {
+            index: 0,
+            name: list[0].0.clone(),
+            ip: list[0].1.ip().to_string(),
+            rpc: list[0].1.port().to_string(),
+            zmq_rig: list[0].1.custom().to_string(),
+        };
+        let state = State::new();
+        assert_eq!(state.p2pool.selected_node, first(Node::new_vec()));
+        assert_eq!(state.xmrig.selected_pool, first(Pool::new_vec()));
+        assert_eq!(state.xmrig_proxy.selected_pool, first(Pool::new_vec()));
+    }
+
+    #[test]
     fn serde_custom_node() {
         let node = r#"
 			['Local Monero Node']

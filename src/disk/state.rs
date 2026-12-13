@@ -885,10 +885,10 @@ impl Default for Xmrig {
             max_threads: 1,
             selected_pool: SelectedPoolNode {
                 index: 0,
-                name: "Local Monero Node".to_string(),
+                name: "Local P2Pool".to_string(),
                 ip: "localhost".to_string(),
-                rpc: "18081".to_string(),
-                zmq_rig: "18083".to_string(),
+                rpc: "3333".to_string(),
+                zmq_rig: GUPAX_VERSION_UNDERSCORE.to_string(),
             },
             token: rng()
                 .sample_iter(Alphanumeric)
