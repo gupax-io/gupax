@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 
 use crate::components::node::{RemoteNode, RemoteNodes};
+use crate::utils::regex::on_this_machine;
 
 pub struct Crawler {
     pub nodes: RemoteNodes,
@@ -251,6 +252,10 @@ impl Crawler {
                 crawler_lock.prog = 100.0;
                 break;
             };
+            // A node on this machine is the local node.
+            if on_this_machine(peer.ip()) {
+                continue;
+            }
             let remote_node = RemoteNode {
                 ip: peer.ip(),
                 rpc: rpc_port,
@@ -463,5 +468,29 @@ mod tests {
             "No more nodes to try\nfound 0 fast nodes and 0 medium nodes"
         );
         assert_eq!(crawler.prog, 100.0);
+    }
+
+    #[tokio::test]
+    async fn crawl_leaves_out_the_nodes_on_this_machine() {
+        let crawler = Crawler::new();
+        let (_stop, stopped) = mpsc::channel();
+        let settings = CrawlerRequirements::default();
+        let found = |ip: &str| {
+            (
+                SocketAddr::new(ip.parse().unwrap(), 18080),
+                18081,
+                18083,
+                10,
+            )
+        };
+        let peers = futures::stream::iter([found("127.0.0.1"), found("198.51.100.7")]);
+        Crawler::add_peers(&crawler, None, &settings, &stopped, peers).await;
+        let crawler = crawler.lock().unwrap();
+        let ips: Vec<_> = crawler
+            .nodes
+            .iter()
+            .map(|node| node.ip.to_string())
+            .collect();
+        assert_eq!(ips, ["198.51.100.7"]);
     }
 }
