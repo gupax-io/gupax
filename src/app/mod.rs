@@ -758,12 +758,6 @@ impl App {
         if is_elevated::is_elevated() {
             app.admin = true;
             warn!("Windows | Admin user detected!");
-            app.error_state.set(
-                "Gupax was launched as Administrator!\nThis is not useful since Gupax v2.0.0"
-                    .to_string(),
-                ErrorFerris::Admin,
-                ErrorButtons::WindowsAdmin,
-            );
         }
         #[cfg(target_family = "unix")]
         if sudo_check::check() != sudo_check::RunningAs::User {
@@ -832,6 +826,15 @@ impl App {
         for notice in &self.notices {
             self.error_state
                 .add(notice.as_str(), ErrorFerris::Error, ErrorButtons::Okay);
+        }
+        // After the notices, which then keep the general error screen.
+        #[cfg(target_os = "windows")]
+        if self.admin {
+            self.error_state.add(
+                "Gupax was launched as Administrator!\nThis is not useful since Gupax v2.0.0",
+                ErrorFerris::Admin,
+                ErrorButtons::WindowsAdmin,
+            );
         }
     }
     // A state file saved on another machine holds the thread count of that machine.
@@ -1184,6 +1187,49 @@ mod test {
         let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
         app.daemon = true;
         app.notices = notices();
+        app.show_start_warnings();
+        assert!(!app.error_state.error);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn admin_warning_keeps_an_error_of_the_start() {
+        use crate::errors::{ErrorButtons, ErrorFerris};
+
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.admin = true;
+        let merge = "State file: merge";
+        app.error_state
+            .set(merge, ErrorFerris::Error, ErrorButtons::ResetState);
+        app.show_start_warnings();
+        assert_eq!(app.error_state.buttons, ErrorButtons::ResetState);
+        let msg = &app.error_state.msg;
+        assert!(msg.starts_with(merge), "{msg}");
+        assert!(msg.contains("Administrator"), "{msg}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn admin_warning_follows_the_notices() {
+        use crate::errors::{ErrorButtons, ErrorFerris};
+
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.admin = true;
+        app.notices = vec!["State file moved".to_string()];
+        app.show_start_warnings();
+        assert_eq!(app.error_state.ferris, ErrorFerris::Error);
+        assert_eq!(app.error_state.buttons, ErrorButtons::Okay);
+        let msg = &app.error_state.msg;
+        assert!(msg.starts_with("State file moved"), "{msg}");
+        assert!(msg.contains("Administrator"), "{msg}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn admin_warning_keeps_the_auto_start_of_a_daemon() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.admin = true;
+        app.daemon = true;
         app.show_start_warnings();
         assert!(!app.error_state.error);
     }
