@@ -412,7 +412,7 @@ impl crate::app::App {
                                 return;
                             }
                             else if self.state.p2pool.uses_local_node() && self.node.lock().unwrap().state != ProcessState::Alive {
-                                error!(" {name} needs {} to start because the button \"{P2POOL_USE_LOCAL_NODE_BUTTON}\", but it was not ready", ProcessName::Node);
+                                error!("P2Pool needs {node} to start because the button \"{P2POOL_USE_LOCAL_NODE_BUTTON}\" is checked, but {node} was not ready", node = ProcessName::Node);
                                 self.error_state.set(
                                     format!("P2Pool needs a local Node to be alive and well. Check the Node tab to start one or uncheck the button \"{P2POOL_USE_LOCAL_NODE_BUTTON}\""),
                                     ErrorFerris::Error,
