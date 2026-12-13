@@ -25,7 +25,6 @@ use crate::disk::node::Node;
 use crate::disk::state::State;
 use crate::helper::Helper;
 use crate::utils::constants::*;
-use crate::utils::ferris::*;
 use crate::utils::resets::{reset_nodes, reset_state};
 use egui::*;
 use std::sync::{Arc, Mutex};
@@ -49,15 +48,7 @@ impl crate::app::App {
                 use crate::utils::errors::ErrorButtons::*;
                 use crate::utils::errors::ErrorFerris;
                 use crate::utils::errors::ErrorFerris::*;
-                let ferris = match self.error_state.ferris {
-                    Happy => Image::from_bytes("bytes://happy.png", FERRIS_HAPPY),
-                    Cute => Image::from_bytes("bytes://cute.png", FERRIS_CUTE),
-                    Oops => Image::from_bytes("bytes://oops.png", FERRIS_OOPS),
-                    Error => Image::from_bytes("bytes://error.png", FERRIS_ERROR),
-                    Panic => Image::from_bytes("bytes://panic.png", FERRIS_PANIC),
-                    #[cfg(target_os = "windows")]
-                    ErrorFerris::Admin => Image::from_bytes("bytes://panic.png", FERRIS_ADMIN),
-                };
+                let ferris = self.error_state.ferris.image();
 
                 match self.error_state.buttons {
                     ErrorButtons::Debug => ui.add_sized(
