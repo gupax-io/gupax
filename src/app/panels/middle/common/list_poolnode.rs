@@ -183,7 +183,7 @@ fn add_save_node(
     node_vec_len: usize,
     incorrect_input: bool,
 ) {
-    // list should never be empty unless state edited by hand.
+    // [Node::get] and [Pool::get] read an empty list as the default one.
     let is_node = matches!(node_vec[0].1, PoolNode::Node(_));
     // [Add/Save]
     let mut exists = false;
