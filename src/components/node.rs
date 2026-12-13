@@ -45,11 +45,10 @@ impl PartialEq for RemoteNode {
     }
 }
 
+// A host can write the same address or port in several forms.
 impl PartialEq<PoolNode> for RemoteNode {
     fn eq(&self, other: &PoolNode) -> bool {
-        self.ip.to_string() == other.ip()
-            && self.rpc.to_string() == other.port()
-            && self.zmq.to_string() == other.custom()
+        RemoteNode::from_host(other).is_some_and(|node| node == *self)
     }
 }
 
