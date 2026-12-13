@@ -120,7 +120,8 @@ impl Pool {
             }
         };
         // Deserialize
-        Self::from_str_to_vec(&string)
+        let vec = Self::from_str_to_vec(&string)?;
+        Ok(if vec.is_empty() { Self::new_vec() } else { vec })
     }
 
     pub fn create_new(path: &PathBuf) -> Result<Vec<(String, PoolNode)>, TomlError> {

@@ -371,6 +371,17 @@ mod test {
     }
 
     #[test]
+    fn node_or_pool_file_without_an_entry_is_read_as_the_default_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node.toml");
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(Node::get(&path).unwrap(), Node::new_vec());
+        let path = dir.path().join("pool.toml");
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(Pool::get(&path).unwrap(), Pool::new_vec());
+    }
+
+    #[test]
     fn remove_orphaned_payouts() {
         use crate::disk::gupax_p2pool_api::GupaxP2poolApi;
 

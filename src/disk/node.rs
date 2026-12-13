@@ -113,7 +113,6 @@ impl Node {
     //   1. Attempt to read file from path into [String]
     //      |_ Create a default file if not found
     //   2. Deserialize [String] into a proper [Struct]
-    //      |_ Attempt to merge if deserialization fails
     pub fn get(path: &PathBuf) -> Result<Vec<(String, PoolNode)>, TomlError> {
         // Read
         let file = File::Node;
@@ -125,8 +124,9 @@ impl Node {
                 read_to_string(file, path)?
             }
         };
-        // Deserialize, attempt merge if failed
-        Self::from_str_to_vec(&string)
+        // Deserialize
+        let vec = Self::from_str_to_vec(&string)?;
+        Ok(if vec.is_empty() { Self::new_vec() } else { vec })
     }
 
     // Completely overwrite current [node.toml]
