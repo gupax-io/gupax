@@ -67,18 +67,22 @@ impl State {
 
     // Convert [State] to [String]
     pub fn to_string(&self) -> Result<String, TomlError> {
-        // the latency of the selected remote node needs to be 0 because it won't be an up to date information at next restart
-        let mut state = self.clone();
-        if let Some(node) = &mut state.p2pool.selected_remote_node {
-            node.ms = 0;
-        }
-        match toml::ser::to_string(&state) {
+        match toml::ser::to_string(&self.without_latency()) {
             Ok(s) => Ok(s),
             Err(e) => {
                 error!("State | Couldn't serialize default file: {e}");
                 Err(TomlError::Serialize(e))
             }
         }
+    }
+
+    // the latency of the selected remote node needs to be 0 because it won't be an up to date information at next restart
+    fn without_latency(&self) -> Self {
+        let mut state = self.clone();
+        if let Some(node) = &mut state.p2pool.selected_remote_node {
+            node.ms = 0;
+        }
+        state
     }
 
     // Combination of multiple functions:
@@ -143,7 +147,7 @@ impl State {
     pub fn save(&mut self, path: &PathBuf) -> Result<(), TomlError> {
         info!("State | Saving to disk...");
         self.update_absolute_path()?;
-        let string = match toml::ser::to_string(&self) {
+        let string = match toml::ser::to_string(&self.without_latency()) {
             Ok(string) => {
                 info!("State | Parse ... OK");
                 print_dash(&string);
