@@ -32,6 +32,24 @@ pub enum ErrorFerris {
     Admin,
 }
 
+impl ErrorFerris {
+    // egui keeps the first picture loaded for a URI.
+    pub fn image(self) -> egui::Image<'static> {
+        use crate::utils::ferris::*;
+        use egui::Image;
+
+        match self {
+            Self::Happy => Image::from_bytes("bytes://happy.png", FERRIS_HAPPY),
+            Self::Cute => Image::from_bytes("bytes://cute.png", FERRIS_CUTE),
+            Self::Oops => Image::from_bytes("bytes://oops.png", FERRIS_OOPS),
+            Self::Error => Image::from_bytes("bytes://error.png", FERRIS_ERROR),
+            Self::Panic => Image::from_bytes("bytes://panic.png", FERRIS_PANIC),
+            #[cfg(target_os = "windows")]
+            Self::Admin => Image::from_bytes("bytes://admin.png", FERRIS_ADMIN),
+        }
+    }
+}
+
 pub struct ErrorState {
     pub error: bool,           // Is there an error?
     pub msg: String,           // What message to display?
@@ -107,5 +125,25 @@ mod test {
         assert_eq!(error_state.msg, "Merge\n\nMoved");
         assert_eq!(error_state.ferris, ErrorFerris::Error);
         assert_eq!(error_state.buttons, ErrorButtons::ResetState);
+    }
+
+    #[test]
+    fn each_ferris_has_its_own_image_uri() {
+        use ErrorFerris::*;
+
+        let ferrises = [
+            Happy,
+            Cute,
+            Oops,
+            Error,
+            Panic,
+            #[cfg(target_os = "windows")]
+            Admin,
+        ];
+        let uris: std::collections::HashSet<_> = ferrises
+            .iter()
+            .map(|ferris| ferris.image().uri().map(str::to_owned))
+            .collect();
+        assert_eq!(uris.len(), ferrises.len(), "{uris:?}");
     }
 }
