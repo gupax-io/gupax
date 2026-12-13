@@ -400,6 +400,61 @@ mod test {
     }
 
     #[test]
+    fn settings_or_list_file_that_cannot_be_read_is_kept() {
+        use crate::disk::errors::TomlError;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let not_utf8 = [b'a', 0xff, b'\n'];
+        let names = ["state.toml", "node.toml", "pool.toml"];
+        for name in names {
+            std::fs::write(path(name), not_utf8).unwrap();
+        }
+        let read = [
+            State::get(&path("state.toml")).err(),
+            Node::get(&path("node.toml")).err(),
+            Pool::get(&path("pool.toml")).err(),
+        ];
+        for (name, read) in names.into_iter().zip(read) {
+            let Some(TomlError::Io(e)) = read else {
+                panic!("{name}: {read:?}");
+            };
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{name}");
+            assert_eq!(std::fs::read(path(name)).unwrap(), not_utf8, "{name}");
+        }
+    }
+
+    #[test]
+    fn file_moved_aside_keeps_an_earlier_backup() {
+        use crate::disk::move_aside;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::write(path("node.toml.bak"), "earlier").unwrap();
+        std::fs::write(path("node.toml"), "later").unwrap();
+        assert_eq!(
+            move_aside(&path("node.toml")).unwrap(),
+            path("node.toml.1.bak")
+        );
+        assert!(!path("node.toml").exists());
+        let read = |name| std::fs::read_to_string(path(name)).unwrap();
+        assert_eq!(read("node.toml.1.bak"), "later");
+        assert_eq!(read("node.toml.bak"), "earlier");
+    }
+
+    #[test]
+    fn missing_settings_or_list_file_is_created_with_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        assert!(State::get(&path("state.toml")).is_ok());
+        assert_eq!(Node::get(&path("node.toml")).unwrap(), Node::new_vec());
+        assert_eq!(Pool::get(&path("pool.toml")).unwrap(), Pool::new_vec());
+        for name in ["state.toml", "node.toml", "pool.toml"] {
+            assert!(path(name).exists(), "{name}");
+        }
+    }
+
+    #[test]
     fn remove_orphaned_payouts() {
         use crate::disk::gupax_p2pool_api::GupaxP2poolApi;
 

@@ -25,6 +25,7 @@ use crate::disk::consts::POOL_TOML;
 use crate::disk::consts::STATE_TOML;
 use crate::disk::create_gupax_dir;
 use crate::disk::create_gupax_p2pool_dir;
+use crate::disk::errors::TomlError;
 use crate::disk::get_gupax_data_path;
 use crate::disk::gupax_p2pool_api::GupaxP2poolApi;
 use crate::disk::node::Node;
@@ -155,6 +156,8 @@ pub struct App {
     // indicate if an error message needs to be displayed
     // (it takes up the whole screen with [error_msg] and buttons for ok/quit/etc)
     pub error_state: ErrorState,
+    // Messages about the files moved aside at start.
+    notices: Vec<String>,
     // Helper/API State:
     // This holds everything related to the data processed by the "helper thread".
     // This includes the "helper" threads public P2Pool/XMRig's API.
@@ -384,6 +387,7 @@ impl App {
             restart: Arc::new(Mutex::new(false)),
             diff: false,
             error_state: ErrorState::new(),
+            notices: Vec::new(),
             helper: Arc::new(Mutex::new(Helper::new(
                 now,
                 pub_sys.clone(),
@@ -572,7 +576,13 @@ impl App {
 
         // Read disk state
         info!("App Init | Reading disk state...");
-        app.state = match State::get(&app.state_path) {
+        app.state = match default_if_not_utf8(
+            &mut app.notices,
+            "State file",
+            &app.state_path,
+            State::get,
+            State::new,
+        ) {
             Ok(toml) => toml,
             Err(err) => {
                 error!("State ... {err}");
@@ -599,7 +609,13 @@ impl App {
         app.og = Arc::new(Mutex::new(app.state.clone()));
         // Read node list
         info!("App Init | Reading node list...");
-        app.node_vec = match Node::get(&app.node_path) {
+        app.node_vec = match default_if_not_utf8(
+            &mut app.notices,
+            "Node list",
+            &app.node_path,
+            Node::get,
+            Node::new_vec,
+        ) {
             Ok(toml) => toml,
             Err(err) => {
                 error!("Node ... {err}");
@@ -620,7 +636,13 @@ impl App {
         debug!("{:#?}", app.node_vec);
         // Read pool list
         info!("App Init | Reading pool list...");
-        app.pool_vec = match Pool::get(&app.pool_path) {
+        app.pool_vec = match default_if_not_utf8(
+            &mut app.notices,
+            "Pool list",
+            &app.pool_path,
+            Pool::get,
+            Pool::new_vec,
+        ) {
             Ok(toml) => toml,
             Err(err) => {
                 error!("Pool ... {err}");
@@ -756,6 +778,8 @@ impl App {
         if app.exe.starts_with("/private") {
             app.error_state.set(format!("macOS thinks Gupax is a virus!\n(macOS has relocated Gupax for security reasons)\n\nThe directory: [{}]\nSince this is a private read-only directory, it causes issues with updates and correctly locating P2Pool/XMRig. Please move Gupax into the [Applications] directory, this lets macOS relax a little.\n", app.exe), ErrorFerris::Panic, ErrorButtons::Quit);
         }
+        // After the other errors of the start, each of which replaces the message on screen.
+        app.show_start_warnings();
         // An error stops the auto-start, so a [--tray] start shows the window
         // with the error.
         if app.error_state.error && app.window_state == WindowState::StartingInTray {
@@ -790,11 +814,24 @@ impl App {
         if self.error_state.error {
             return;
         }
+        if !self.notices.is_empty() {
+            return;
+        }
         // The saved state then holds selections found in their lists.
         info!("App Init | Selecting the saved node and pools in their lists...");
         self.follow_entries();
         if let Err(e) = State::save(&mut self.state, &self.state_path) {
             error!("State file: {e}");
+        }
+    }
+    // A daemon has no window to show them, and an error stops the auto-start.
+    fn show_start_warnings(&mut self) {
+        if self.daemon {
+            return;
+        }
+        for notice in &self.notices {
+            self.error_state
+                .add(notice.as_str(), ErrorFerris::Error, ErrorButtons::Okay);
         }
     }
     // A state file saved on another machine holds the thread count of that machine.
@@ -938,6 +975,36 @@ impl App {
         }
     }
 }
+
+// A save replaces the file, so one that is not UTF-8 is moved aside.
+fn default_if_not_utf8<T>(
+    notices: &mut Vec<String>,
+    file: &str,
+    path: &PathBuf,
+    get: fn(&PathBuf) -> Result<T, TomlError>,
+    default: fn() -> T,
+) -> Result<T, TomlError> {
+    match get(path) {
+        Err(TomlError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
+            match crate::disk::move_aside(path) {
+                Ok(to) => {
+                    let notice = format!(
+                        "{file} could not be read: {e}\n\nIt was moved to: {}\nGupax started with the default one. To restore it, quit Gupax first.",
+                        to.display()
+                    );
+                    warn!("{notice}");
+                    notices.push(notice);
+                    Ok(default())
+                }
+                Err(move_error) => {
+                    error!("{file} | Move aside ... FAIL ... {move_error}");
+                    Err(TomlError::Io(e))
+                }
+            }
+        }
+        read => read,
+    }
+}
 //---------------------------------------------------------------------------------------------------- [Tab] Enum + Impl
 // The tabs inside [App].
 #[derive(
@@ -1064,6 +1131,73 @@ mod test {
         app.save_at_start();
         let saved = std::fs::read_to_string(&app.state_path).unwrap();
         assert!(State::from_str(&saved).is_ok());
+    }
+
+    #[test]
+    fn list_file_that_is_not_utf8_starts_as_the_default() {
+        use super::default_if_not_utf8;
+        use crate::disk::node::Node;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node.toml");
+        std::fs::write(&path, [0xff]).unwrap();
+        let mut notices = Vec::new();
+        let nodes = default_if_not_utf8(&mut notices, "Node list", &path, Node::get, Node::new_vec);
+        assert_eq!(nodes.unwrap(), Node::new_vec());
+        let backup = dir.path().join("node.toml.bak");
+        assert_eq!(std::fs::read(&backup).unwrap(), [0xff]);
+        let [notice] = &notices[..] else {
+            panic!("{notices:?}");
+        };
+        assert!(notice.contains(&backup.display().to_string()), "{notice}");
+        assert!(notice.contains("quit Gupax first"), "{notice}");
+    }
+
+    #[test]
+    fn list_file_that_cannot_be_read_otherwise_stays() {
+        use super::default_if_not_utf8;
+        use crate::disk::errors::TomlError;
+        use crate::disk::node::Node;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node.toml");
+        std::fs::create_dir(&path).unwrap();
+        let mut notices = Vec::new();
+        let nodes = default_if_not_utf8(&mut notices, "Node list", &path, Node::get, Node::new_vec);
+        assert!(matches!(nodes, Err(TomlError::Io(_))), "{nodes:?}");
+        assert!(path.is_dir());
+        assert!(notices.is_empty());
+    }
+
+    #[test]
+    fn notices_follow_the_errors_of_the_start() {
+        use crate::errors::{ErrorButtons, ErrorFerris};
+
+        let notices = || vec!["State file moved".to_string()];
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.error_state
+            .set("Node list: parse", ErrorFerris::Panic, ErrorButtons::Quit);
+        app.notices = notices();
+        app.show_start_warnings();
+        assert_eq!(app.error_state.msg, "Node list: parse\n\nState file moved");
+        assert_eq!(app.error_state.buttons, ErrorButtons::Quit);
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.daemon = true;
+        app.notices = notices();
+        app.show_start_warnings();
+        assert!(!app.error_state.error);
+    }
+
+    #[test]
+    fn state_file_is_kept_after_a_list_moved_aside_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state_path = dir.path().join("state.toml");
+        std::fs::write(&app.state_path, "saved settings").unwrap();
+        app.notices.push("Node list moved".to_string());
+        app.save_at_start();
+        let saved = std::fs::read_to_string(&app.state_path).unwrap();
+        assert_eq!(saved, "saved settings");
     }
 
     #[test]

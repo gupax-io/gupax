@@ -106,15 +106,7 @@ impl Pool {
 
     pub fn get(path: &PathBuf) -> Result<Vec<(String, PoolNode)>, TomlError> {
         // Read
-        let file = File::Pool;
-        let string = match read_to_string(file, path) {
-            Ok(string) => string,
-            // Create
-            _ => {
-                Self::create_new(path)?;
-                read_to_string(file, path)?
-            }
-        };
+        let string = read_or_create(File::Pool, path, Self::create_new)?;
         // Deserialize
         let vec = Self::from_str_to_vec(&string)?;
         Ok(if vec.is_empty() { Self::new_vec() } else { vec })
