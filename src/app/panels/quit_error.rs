@@ -118,7 +118,7 @@ impl crate::app::App {
                         ui.add_sized(
                             [width, height],
                             Label::new(format!(
-                                "--- Gupax needs admin privilege for XMRig! ---\n{}",
+                                "--- Only XMRig needs admin privilege! ---\n{}",
                                 self.error_state.msg
                             )),
                         );
@@ -163,16 +163,7 @@ impl crate::app::App {
                             ),
                         };
                         let height = height / 2.0;
-                        // Show GitHub rant link for Windows admin problems.
-                        if cfg!(windows) && self.error_state.buttons == ErrorButtons::WindowsAdmin {
-                            ui.add_sized([width, height], Hyperlink::from_label_and_url(
-								"[Why does Gupax need to be Admin? (on Windows)]",
-								"https://github.com/gupax-io/gupax/tree/main/ADMIN.md"
-							));
-                            ui.add_sized([width, height], Label::new(&self.error_state.msg))
-                        } else {
-                            ui.add_sized([width, height], Label::new(&self.error_state.msg))
-                        }
+                        ui.add_sized([width, height], Label::new(&self.error_state.msg))
                     }
                 };
                 let height = ui.available_height();
