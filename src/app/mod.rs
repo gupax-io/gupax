@@ -594,6 +594,7 @@ impl App {
 
         // Clamp window resolution scaling values.
         app.state.gupax.selected_scale = crate::miscs::clamp_scale(app.state.gupax.selected_scale);
+        app.fit_threads();
 
         app.og = Arc::new(Mutex::new(app.state.clone()));
         // Read node list
@@ -682,15 +683,7 @@ impl App {
         app.helper.lock().unwrap().gupax_p2pool_api = Arc::clone(&app.gupax_p2pool_api);
 
         //----------------------------------------------------------------------------------------------------
-        let mut og = app.og.lock().unwrap(); // Lock [og]
-        // Handle max threads
-        info!("App Init | Handling max thread overflow...");
-        og.xmrig.max_threads = app.max_threads;
-        let current = og.xmrig.current_threads;
-        let max = og.xmrig.max_threads;
-        if current > max {
-            og.xmrig.current_threads = max;
-        }
+        let og = app.og.lock().unwrap(); // Lock [og]
 
         // Apply TOML values to [Update]
         app.update = Update::new();
@@ -803,6 +796,13 @@ impl App {
         if let Err(e) = State::save(&mut self.state, &self.state_path) {
             error!("State file: {e}");
         }
+    }
+    // A state file saved on another machine holds the thread count of that machine.
+    fn fit_threads(&mut self) {
+        info!("App Init | Handling max thread overflow...");
+        let xmrig = &mut self.state.xmrig;
+        xmrig.max_threads = self.max_threads;
+        xmrig.current_threads = xmrig.current_threads.min(self.max_threads);
     }
     // [og] follows its saved lists, so that only a change of the user shows as unsaved.
     pub fn follow_entries(&mut self) {
@@ -1064,6 +1064,19 @@ mod test {
         app.save_at_start();
         let saved = std::fs::read_to_string(&app.state_path).unwrap();
         assert!(State::from_str(&saved).is_ok());
+    }
+
+    #[test]
+    fn threads_of_a_state_saved_on_another_machine_fit_this_one() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.max_threads = 8;
+        for (saved, fitted) in [((32, 16), (8, 8)), ((4, 2), (8, 2))] {
+            let xmrig = &mut app.state.xmrig;
+            (xmrig.max_threads, xmrig.current_threads) = saved;
+            app.fit_threads();
+            let xmrig = &app.state.xmrig;
+            assert_eq!((xmrig.max_threads, xmrig.current_threads), fitted);
+        }
     }
 
     #[test]
