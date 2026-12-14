@@ -343,7 +343,7 @@ impl Helper {
             }));
         }
         // set state
-        let client = Client::new();
+        let client = rpc_client(RPC_TIMEOUT);
         process.lock().unwrap().state = ProcessState::Syncing;
         process.lock().unwrap().reset_signal_on_start();
         // reset stats
@@ -560,6 +560,13 @@ impl PubNodeApi {
         }
     }
 }
+// A hung monerod takes a request and never answers. A syncing one can take seconds.
+const RPC_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn rpc_client(timeout: Duration) -> Client {
+    Client::builder().timeout(timeout).build().unwrap()
+}
+
 #[derive(Deserialize, Serialize)]
 struct PrivNodeApi {
     result: ResultNodeJson,
@@ -1284,5 +1291,18 @@ mod tests {
         });
         drop(held);
         start.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_rpc_request_fails_once_the_node_took_too_long_to_answer() {
+        // Takes the request and never answers.
+        let rpc = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = rpc.local_addr().unwrap();
+        let client = rpc_client(Duration::from_millis(50));
+        let request = PrivNodeApi::request_api(&client, &socket);
+        let late = tokio::time::timeout(Duration::from_secs(2), request).await;
+        let late = late.expect("the request has no time limit").err().unwrap();
+        let late = late.downcast_ref::<reqwest::Error>().unwrap();
+        assert!(late.is_timeout(), "{late}");
     }
 }
