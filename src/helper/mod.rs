@@ -811,19 +811,28 @@ impl Helper {
     }
     pub fn spawn_proxy_port_reachable(helper: &Arc<Mutex<Self>>, port: u16) {
         thread::spawn(enc!((helper) move || {
-            Self::proxy_port_reachable(&helper, port);
+            Self::proxy_port_reachable(&helper, port, public_ip::addr_v4());
         }));
     }
     #[tokio::main]
-    async fn proxy_port_reachable(helper: &Arc<Mutex<Self>>, port: u16) {
-        let ip = helper.lock().unwrap().ip_public.lock().unwrap().to_owned();
-        if let Some(ip) = ip {
-            *helper.lock().unwrap().proxy_port_reachable.lock().unwrap() =
-                is_port_reachable_with_timeout((ip, port), Duration::from_millis(500));
-            return;
-        } else {
-            *helper.lock().unwrap().ip_public.lock().unwrap() = public_ip::addr_v4().await;
-        }
+    async fn proxy_port_reachable(
+        helper: &Arc<Mutex<Self>>,
+        port: u16,
+        lookup: impl Future<Output = Option<Ipv4Addr>>,
+    ) {
+        let known = *helper.lock().unwrap().ip_public.lock().unwrap();
+        let ip = match known {
+            Some(ip) => ip,
+            None => match lookup.await {
+                Some(ip) => {
+                    *helper.lock().unwrap().ip_public.lock().unwrap() = Some(ip);
+                    ip
+                }
+                None => return,
+            },
+        };
+        *helper.lock().unwrap().proxy_port_reachable.lock().unwrap() =
+            is_port_reachable_with_timeout((ip, port), Duration::from_millis(500));
     }
 }
 
