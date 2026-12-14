@@ -164,12 +164,18 @@ pub fn clamp_scale(scale: f32) -> f32 {
 }
 pub fn output_console(output: &mut String, msg: &str, p_name: ProcessName) {
     if let Err(e) = writeln!(output, "{}{msg}", datetimeonsole()) {
-        error!("{p_name} Watchdog | GUI status write failed: {e}");
+        error!(
+            "{} Watchdog | GUI status write failed: {e}",
+            p_name.log_name()
+        );
     }
 }
 pub fn output_console_without_time(output: &mut String, msg: &str, p_name: ProcessName) {
     if let Err(e) = writeln!(output, "{msg}") {
-        error!("{p_name} Watchdog | GUI status write failed: {e}");
+        error!(
+            "{} Watchdog | GUI status write failed: {e}",
+            p_name.log_name()
+        );
     }
 }
 fn datetimeonsole() -> String {

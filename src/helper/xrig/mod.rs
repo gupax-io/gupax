@@ -88,9 +88,9 @@ struct Hashrate {
 
 #[derive(Display, Clone, Debug)]
 pub enum HashrateProvider {
-    #[display("Xmrig")]
+    #[display("XMRig")]
     Xmrig(Arc<Mutex<PubXmrigApi>>, Arc<Mutex<ImgXmrig>>, Client),
-    #[display("Proxy")]
+    #[display("XMRig-Proxy")]
     Proxy(Arc<Mutex<PubXmrigProxyApi>>, Arc<Mutex<ImgProxy>>, Client),
 }
 
@@ -221,7 +221,9 @@ impl HashrateProvider {
         let answer = edit_config(self.client(), &url_api, &self.token(), timeout, |config| {
             // modify node configuration
             let uri = format!("{}:{}", target_pool.url(), target_pool.port());
-            info!("replacing {self} config from api url {url_api} config with node {target_pool}");
+            info!(
+                "{self} | replacing {self} config from api url {url_api} config with node {target_pool}"
+            );
             set_field(config, "/pools/0/url", uri)?;
             set_field(config, "/pools/0/user", target_pool.user())?;
             set_field(config, "/pools/0/rig-id", target_pool.user())?;

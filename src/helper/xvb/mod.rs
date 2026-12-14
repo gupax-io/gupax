@@ -285,7 +285,7 @@ impl Helper {
                         continue;
                     }
                     // once a share is live, register address with api
-                    sleep_end_loop(start_loop, ProcessName::Xvb).await;
+                    sleep_end_loop(start_loop, ProcessName::Xvb.log_name()).await;
                     continue;
                 }
                 if first_loop {
@@ -317,7 +317,7 @@ impl Helper {
                 {
                     xp_alive = provides;
                     hashrate_provider = choose_provider(provides, pub_api, &xmrig, &xmrig_proxy);
-                    sleep_end_loop(start_loop, ProcessName::Xvb).await;
+                    sleep_end_loop(start_loop, ProcessName::Xvb.log_name()).await;
                     continue;
                 }
                 // check signal
@@ -447,9 +447,9 @@ impl Helper {
                                         *last_algorithm.lock().unwrap() = Instant::now();
                                         start_run(&leaving, &handle_algo, enc!((client, gui_api_xmrig, gui_api_xp, state_xmrig,   state_xvb, proxy_img, xmrig_img, p2pool_img, process_p2pool) async move {
                         let algorithm = Algorithm::new(gui_api_p2pool, p2pool_img, gui_api.clone(),  hashrate_provider);
-                        info!("Algorithm data: {:#?}", algorithm);
+                        info!("XvB | Algorithm data: {:#?}", algorithm);
                         algorithm.run(&gui_api).await;
-                        info!("Done running algorithm");
+                        info!("XvB | Done running algorithm");
                                         })).await;
                                     } else if next_run == NextRun::Retry {
                                         *retry.lock().unwrap() = true
@@ -495,7 +495,7 @@ impl Helper {
                 }
                 // Sleep (only if 900ms hasn't passed)
             }
-            sleep_end_loop(start_loop, ProcessName::Xvb).await;
+            sleep_end_loop(start_loop, ProcessName::Xvb.log_name()).await;
         }
     }
 }
@@ -597,7 +597,7 @@ async fn check_conditions_for_start(
     let state = if let Err(err) = XvbPrivStats::request_api(client, &state_p2pool.address).await {
         info!("XvB | verify address");
         warn!(
-            "Xvb | Start ... Partially failed because address is not registered on XvB server: {err}\n"
+            "XvB | Start ... Partially failed because address is not registered on XvB server: {err}\n"
         );
         output_console(
             &mut gui_api.lock().unwrap().output,
@@ -610,7 +610,7 @@ async fn check_conditions_for_start(
     } else if process_p2pool.lock().unwrap().state != ProcessState::Alive {
         info!("XvB | verify p2pool pool");
         // send to console: p2pool process is not running
-        warn!("Xvb | Start ... Partially failed because P2pool instance is not ready.");
+        warn!("XvB | Start ... Partially failed because P2pool instance is not ready.");
         let msg = if process_p2pool.lock().unwrap().state == ProcessState::Syncing {
             "P2pool process is not ready.\nCheck the P2pool Tab"
         } else {
@@ -623,7 +623,7 @@ async fn check_conditions_for_start(
     {
         // send to console: xmrig process is not running
         warn!(
-            "Xvb | Start ... Partially failed because Xmrig or Xmrig-Proxy instance is not running."
+            "XvB | Start ... Partially failed because Xmrig or Xmrig-Proxy instance is not running."
         );
         // output the error to console
         output_console(
@@ -1122,11 +1122,11 @@ fn signal_interrupt(
     let signal = process.lock().unwrap().signal.clone();
     match signal {
         ProcessSignal::Stop => {
-            debug!("P2Pool Watchdog | Stop SIGNAL caught");
+            debug!("XvB Watchdog | Stop SIGNAL caught");
             // Wait to get the exit status
             let uptime = start.elapsed();
             info!(
-                "Xvb Watchdog | Stopped ... Uptime was: [{}]",
+                "XvB Watchdog | Stopped ... Uptime was: [{}]",
                 Uptime::from(uptime)
             );
             debug!("XvB Watchdog | Stop SIGNAL done, breaking");
@@ -1146,7 +1146,7 @@ fn signal_interrupt(
         ProcessSignal::UpdatePools(pool)
             if process.lock().unwrap().state != ProcessState::Waiting =>
         {
-            warn!("received the UpdatePool signal");
+            warn!("XvB Watchdog | received the UpdatePool signal");
             let token_xmrig = if xp_alive {
                 state_xp.token.clone()
             } else {

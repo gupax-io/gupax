@@ -99,7 +99,7 @@ impl Crawler {
         while crawler.lock().unwrap().crawling {
             sleep!(20);
         }
-        info!("Spawning crawl thread...");
+        info!("Crawl | Spawning crawl thread...");
         let rx = crawler.lock().unwrap().begin();
         // No other crawl begins before this one ends.
         let run = crawler.lock().unwrap().runs;
@@ -107,7 +107,7 @@ impl Crawler {
             let now = Instant::now();
             Self::crawl(&crawler, backup_hosts, &settings, rx);
             info!(
-                "Crawl... Took [{}] seconds to find the minimum required nodes",
+                "Crawl | Took [{}] seconds to find the minimum required nodes",
                 now.elapsed().as_secs_f32()
             );
         }));
@@ -265,7 +265,7 @@ impl Crawler {
             info!("Crawl | found a new compatible p2pool node !");
             let mut crawler_lock = crawler.lock().unwrap();
             info!(
-                "max_ping_fast is {}, node is {}",
+                "Crawl | max_ping_fast is {}, node is {}",
                 settings.max_ping_fast, remote_node.ms
             );
 

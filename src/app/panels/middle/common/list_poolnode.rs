@@ -47,6 +47,13 @@ impl PoolNode {
             PoolNode::Pool(p) => &p.rig,
         }
     }
+    // The name that begins the log lines of the list holding the entry.
+    fn list_name(&self) -> &str {
+        match &self {
+            PoolNode::Node(_) => "Node",
+            PoolNode::Pool(_) => "Pool",
+        }
+    }
     pub fn custom_name(&self) -> &str {
         match &self {
             PoolNode::Node(_) => "ZMQ",
@@ -88,7 +95,7 @@ pub fn list_poolnode(
             .max(ui.text_style_height(&TextStyle::Button) * 28.0);
         // [Manual node selection]
         // [Ping List]
-        debug!("P2Pool Tab | Rendering [Node List]");
+        debug!("{} List | Rendering", node_vec[0].1.list_name());
         // [Menu]
         menu_list_node(ui, node_vec, width, selected, current);
         let node_vec_len = node_vec.len();
@@ -246,7 +253,8 @@ fn add_save_node(
                 poolnode.set_port(rpc);
                 poolnode.set_custom(zmq);
                 info!(
-                    "Node | S | [index: {}, name: \"{}\", ip: \"{}\", rpc: {}, {}: {}]",
+                    "{} | S | [index: {}, name: \"{}\", ip: \"{}\", rpc: {}, {}: {}]",
+                    poolnode.list_name(),
                     existing_index + 1,
                     current.0,
                     current.1,
@@ -282,7 +290,8 @@ fn add_save_node(
                     }),
                 };
                 info!(
-                    "Node | A | [index: {}, name: \"{}\", ip: \"{}\", rpc: {}, {}: {}]",
+                    "{} | A | [index: {}, name: \"{}\", ip: \"{}\", rpc: {}, {}: {}]",
+                    poolnode.list_name(),
                     node_vec_len,
                     current.0,
                     current.1,
@@ -345,7 +354,8 @@ fn delete_node(
             *current.2 = new_node.port().to_string();
             *current.3 = new_node.custom().to_string();
             info!(
-                "Node | D | [index: {}, name: \"{}\", ip: \"{}\", port: {}, {}: {}]",
+                "{} | D | [index: {}, name: \"{}\", ip: \"{}\", port: {}, {}: {}]",
+                new_node.list_name(),
                 selected.index,
                 selected.name,
                 selected.ip,
@@ -425,6 +435,22 @@ mod tests {
             rpc: "3333".to_string(),
             zmq_rig: String::new(),
         }
+    }
+
+    #[test]
+    fn a_list_of_pools_is_logged_under_the_name_of_pools() {
+        testing_logger::setup();
+        let mut pools = vec![entry("A", "10.0.0.1")];
+        let mut selected = selection(0, "A", "10.0.0.1");
+        let (mut name, mut ip, mut port, mut rig) = Default::default();
+        let output = Context::default().run_ui(RawInput::default(), |ui| {
+            let mut current = (&mut name, &mut ip, &mut port, &mut rig);
+            list_poolnode(ui, &mut current, &mut selected, &mut pools, false);
+        });
+        output.drop_without_applying_deltas();
+        testing_logger::validate(|logs| {
+            assert!(logs.iter().any(|log| log.body == "Pool List | Rendering"));
+        });
     }
 
     #[test]

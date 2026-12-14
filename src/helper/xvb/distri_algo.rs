@@ -71,7 +71,7 @@ impl Distributor {
         gui_api_xvb.lock().unwrap().stats_priv.time_donated =
             self.timeframe.as_secs_f32() - duration_fallback;
         info!(
-            "duration fallback: {}s = timeframe {} * (hr_fallback {} / current controllable hr {}).min(1.0)).max(mini time)",
+            "XvB | duration fallback: {}s = timeframe {} * (hr_fallback {} / current controllable hr {}).min(1.0)).max(mini time)",
             duration_fallback,
             self.timeframe.as_secs_f32(),
             hr_fallback,
@@ -87,9 +87,9 @@ impl Distributor {
             if !hp.is_on(fallback) {
                 hp.update_config(fallback).await?;
             }
-            info!("sleeping for fallback");
+            info!("XvB | sleeping for fallback");
             sleep(Duration::from_secs_f32(duration_fallback)).await;
-            info!("end of sleep");
+            info!("XvB | end of sleep");
         }
 
         for target in self.pools_with_target.iter() {
@@ -97,7 +97,7 @@ impl Distributor {
                 * (target.target_hr / current_controllable_hr).min(1.0))
             .max(self.min_time.as_secs_f32());
             info!(
-                "duration target {}: {}s = timeframe {} * (target_hr {} / current controllable hr {}).min(1.0)).max(mini time)",
+                "XvB | duration target {}: {}s = timeframe {} * (target_hr {} / current controllable hr {}).min(1.0)).max(mini time)",
                 target.pool,
                 duration_target,
                 self.timeframe.as_secs_f32(),
@@ -113,9 +113,9 @@ impl Distributor {
                 if !hp.is_on(&target.pool) {
                     hp.update_config(&target.pool).await?;
                 }
-                info!("sleeping for target");
+                info!("XvB | sleeping for target");
                 sleep(Duration::from_secs_f32(duration_target)).await;
-                info!("end of sleep");
+                info!("XvB | end of sleep");
             }
         }
         Ok(())

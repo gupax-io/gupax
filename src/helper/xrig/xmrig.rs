@@ -107,7 +107,7 @@ impl Helper {
                 continue;
             };
             if line.contains("ABOUT") {
-                info!("Xmrig is started");
+                info!("XMRig | Started");
             }
             // need to verify if pool still working
             // for that need to catch "connect error"
@@ -804,7 +804,7 @@ impl Helper {
                 &gui_api,
             )
             .await;
-            debug!("update from priv ok");
+            debug!("XMRig Watchdog | update from priv ok");
             // unlock first process_xp and then pub_api
             let p2pool_alive = process_p2pool.lock().unwrap().is_alive().to_owned();
             // A starting, stopping or restarting P2Pool can have no process.
@@ -843,7 +843,7 @@ impl Helper {
                 }
             }
             // Sleep (only if 900ms hasn't passed)
-            sleep_end_loop(now, ProcessName::Xmrig).await;
+            sleep_end_loop(now, ProcessName::Xmrig.log_name()).await;
         }
 
         // 5. If loop broke, we must be done here.

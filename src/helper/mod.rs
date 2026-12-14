@@ -373,6 +373,16 @@ impl ProcessName {
             ProcessName::Xvb => Helper::stop_xvb,
         }
     }
+    // The name that begins the log lines of the process.
+    pub const fn log_name(&self) -> &'static str {
+        match self {
+            ProcessName::Node => "Node",
+            ProcessName::P2pool => "P2Pool",
+            ProcessName::Xmrig => "XMRig",
+            ProcessName::XmrigProxy => "XMRig-Proxy",
+            ProcessName::Xvb => "XvB",
+        }
+    }
     pub const fn binary_name(&self) -> &str {
         match self {
             ProcessName::Node => NODE_BINARY,
@@ -563,16 +573,19 @@ impl Helper {
     // This will also append a message showing it was reset.
     fn check_reset_gui_output(output: &mut String, name: ProcessName) {
         let len = output.len();
+        let logged = name.log_name();
         if len > GUI_OUTPUT_LEEWAY {
-            info!("{name} Watchdog | Output is nearing {MAX_GUI_OUTPUT_BYTES} bytes, resetting!");
+            info!("{logged} Watchdog | Output is nearing {MAX_GUI_OUTPUT_BYTES} bytes, resetting!");
             let text = format!(
                 "{HORI_CONSOLE}\n{name} GUI log is exceeding the maximum: {MAX_GUI_OUTPUT_BYTES} bytes!\nI've reset the logs for you!\n{HORI_CONSOLE}\n\n\n\n"
             );
             output.clear();
             output.push_str(&text);
-            debug!("{name} Watchdog | Resetting GUI output ... OK");
+            debug!("{logged} Watchdog | Resetting GUI output ... OK");
         } else {
-            debug!("{name} Watchdog | GUI output reset not needed! Current byte length ... {len}");
+            debug!(
+                "{logged} Watchdog | GUI output reset not needed! Current byte length ... {len}"
+            );
         }
     }
 
@@ -584,7 +597,8 @@ impl Helper {
         match std::fs::read_to_string(path) {
             Ok(s) => Ok(s),
             Err(e) => {
-                warn!("{} API | [{}] read error: {}", name, path.display(), e);
+                let name = name.log_name();
+                warn!("{name} API | [{}] read error: {e}", path.display());
                 Err(e)
             }
         }
@@ -882,12 +896,12 @@ fn check_died<A: ApiOutput>(
     let mut process = process.lock().unwrap();
     debug!(
         "{} Watchdog | Process secretly died on us! Getting exit status...",
-        process.name
+        process.name.log_name()
     );
     show_exit(&mut process, start, Ok(status.success()), gui_api, pub_api);
     debug!(
         "{} Watchdog | Secret dead process reap OK, breaking",
-        process.name
+        process.name.log_name()
     );
     true
 }
@@ -977,7 +991,9 @@ fn show_exit<A: ApiOutput>(
     let uptime = Uptime::from(start.elapsed());
     info!(
         "{} | Stopped ... Uptime was: [{}], Exit status: [{}]",
-        process.name, uptime, exit_status
+        process.name.log_name(),
+        uptime,
+        exit_status
     );
     // The Helper loop moves the last lines to the GUI only while the process is alive.
     let last_lines = std::mem::take(pub_api.lock().unwrap().output());
@@ -1002,7 +1018,7 @@ fn show_exit<A: ApiOutput>(
 // Status tab, however the run ended.
 fn show_stopped(
     gui_api_output_raw: &mut String,
-    name: impl Display,
+    name: ProcessName,
     uptime: Duration,
     exit_status: Option<&str>,
 ) {
@@ -1012,7 +1028,10 @@ fn show_stopped(
         gui_api_output_raw,
         "{HORI_CONSOLE}\n{name} stopped | Uptime: [{uptime}]{exit_status}\n{HORI_CONSOLE}\n\n\n\n"
     ) {
-        error!("{name} Watchdog | GUI Uptime/Exit status write failed: {e}");
+        error!(
+            "{} Watchdog | GUI Uptime/Exit status write failed: {e}",
+            name.log_name()
+        );
     }
 }
 
@@ -1027,7 +1046,10 @@ fn started<T>(
         Ok(started) => return Some(started),
         Err(e) => e,
     };
-    error!("{} Watchdog | Could not start: {e}", process.name);
+    error!(
+        "{} Watchdog | Could not start: {e}",
+        process.name.log_name()
+    );
     process.state = ProcessState::Failed;
     process.signal = ProcessSignal::None;
     crate::miscs::output_console(
@@ -1050,15 +1072,19 @@ pub fn check_died_process(
         process.state = ProcessState::Failed;
         debug!(
             "{} Watchdog | Process secretly died on us! can not get exit status...",
-            process.name
+            process.name.log_name()
         );
         let uptime = Uptime::from(start.elapsed());
-        info!("{} | Stopped ... Uptime was: [{}]", process.name, uptime);
+        info!(
+            "{} | Stopped ... Uptime was: [{}]",
+            process.name.log_name(),
+            uptime
+        );
         show_stopped(gui_api_output_raw, process.name, start.elapsed(), None);
         process.signal = ProcessSignal::None;
         debug!(
             "{} Watchdog | Secret dead process reap OK, breaking",
-            process.name
+            process.name.log_name()
         );
         return true;
     }
@@ -1076,6 +1102,7 @@ pub fn localhost_ip(host: &str) -> &str {
 
 fn check_user_input(process: &Arc<Mutex<Process>>, stdin: &mut Box<dyn std::io::Write + Send>) {
     let mut lock = process.lock().unwrap();
+    let name = lock.name.log_name();
     if !lock.input.is_empty() {
         let input = std::mem::take(&mut lock.input);
         for line in input {
@@ -1084,19 +1111,19 @@ fn check_user_input(process: &Arc<Mutex<Process>>, stdin: &mut Box<dyn std::io::
             }
             debug!(
                 "{} Watchdog | User input not empty, writing to STDIN: [{}]",
-                lock.name, line
+                name, line
             );
             #[cfg(target_os = "windows")]
             if let Err(e) = write!(stdin, "{line}\r\n") {
-                error!("{} Watchdog | STDIN error: {}", lock.name, e);
+                error!("{} Watchdog | STDIN error: {}", name, e);
             }
             #[cfg(target_family = "unix")]
             if let Err(e) = writeln!(stdin, "{line}") {
-                error!("{} Watchdog | STDIN error: {}", lock.name, e);
+                error!("{} Watchdog | STDIN error: {}", name, e);
             }
             // Flush.
             if let Err(e) = stdin.flush() {
-                error!("{} Watchdog | STDIN flush error: {}", lock.name, e);
+                error!("{} Watchdog | STDIN flush error: {}", name, e);
             }
         }
     }
@@ -1137,11 +1164,12 @@ fn signal_end<A: ApiOutput>(
     if process.signal == ProcessSignal::Stop || restart {
         debug!(
             "{} Watchdog | {:?} SIGNAL caught",
-            process.name, process.signal
+            process.name.log_name(),
+            process.signal
         );
         // This actually sends a SIGHUP to p2pool (closes the PTY, hangs up on p2pool)
         let exit = if let Some(child_pty) = child_pty {
-            let name = process.name;
+            let name = process.name.log_name();
             // The GUI reads the state while the process ends, which a restart has to keep.
             drop(process);
             let forced = child_pty
@@ -1170,7 +1198,7 @@ fn signal_end<A: ApiOutput>(
         show_exit(&mut process, start, exit, gui_api, pub_api);
         debug!(
             "{} Watchdog | {} SIGNAL done, breaking",
-            process.name,
+            process.name.log_name(),
             if restart { "Restart" } else { "Stop" }
         );
         return true;

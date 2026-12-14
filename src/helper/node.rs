@@ -460,7 +460,7 @@ impl Helper {
                 }
             }
             // do not use more than 1 second for the loop
-            sleep_end_loop(now, ProcessName::Node).await;
+            sleep_end_loop(now, ProcessName::Node.log_name()).await;
         }
 
         // 5. If loop broke, we must be done here.
@@ -712,11 +712,11 @@ async fn check_local_node_outside(tx: Arc<OnceLock<CheckLocalOutsideNode>>) {
                 tx.set(CheckLocalOutsideNode::Valid(rpc, zmq)).unwrap();
             } else {
                 tx.set(CheckLocalOutsideNode::NonValid).unwrap();
-                warn!("the detected node does not have a valid zmq port/response");
+                warn!("Node | the detected node does not have a valid zmq port/response");
             }
         } else {
             tx.set(CheckLocalOutsideNode::NonValid).unwrap();
-            warn!("the detected node does not have a valid rpc port/response");
+            warn!("Node | the detected node does not have a valid rpc port/response");
         }
     } else {
         tx.set(CheckLocalOutsideNode::None).unwrap();

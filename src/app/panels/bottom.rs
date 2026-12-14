@@ -329,7 +329,7 @@ impl crate::app::App {
                         // check if process is running outside of Gupax, warn about it and do not start it.
                         // Except for Node which will be treated differently.
                         if name != ProcessName::Node && name.is_process_running(&mut self.helper.lock().unwrap().sys_info.lock().unwrap())   {
-                            error!("Process already running outside: {name}");
+                            error!("Process already running outside: {}", name.log_name());
                             self.error_state.set(
                                 PROCESS_OUTSIDE,
                                 ErrorFerris::Error,
@@ -382,7 +382,7 @@ impl crate::app::App {
                                 } else {
                                     // if for some reason we were stuck for 3s, we go back to process_running check
                                     if name.is_process_running(&mut self.helper.lock().unwrap().sys_info.lock().unwrap())  {
-                            error!("Process already running outside: {name}");
+                            error!("Process already running outside: {}", name.log_name());
                             self.error_state.set(
                                 PROCESS_OUTSIDE,
                                 ErrorFerris::Error,
@@ -403,7 +403,7 @@ impl crate::app::App {
                             // Still allow the user to continue if the issue is that the node is syncing.
                             // Could also be used with a remote node if we make a request
                             if self.state.p2pool.uses_local_node() && self.node.lock().unwrap().state == ProcessState::Syncing {
-                                warn!("Trying to start {name} with an unsynced Node");
+                                warn!("Trying to start P2Pool with an unsynced Node");
                                 self.error_state.set(
                                     "P2Pool needs a fully synced Node.\nThe one selected is not. You can continue to start P2Pool but it won't be ready until the Node is synced".to_string(),
                                     ErrorFerris::Cute,
