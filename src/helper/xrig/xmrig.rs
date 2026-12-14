@@ -811,6 +811,7 @@ impl Helper {
             let p2pool_alive =
                 p2pool_alive && process_p2pool.lock().unwrap().state != ProcessState::Middle;
             let xp_alive = process_xp.lock().unwrap().is_alive().to_owned();
+            let local_proxy_port = proxy_img.lock().unwrap().local_port();
             let xmrig_pool = pub_api.lock().unwrap().pool.to_owned();
             let connection_overdue = pub_api.lock().unwrap().connection_overdue;
             let p2pool_port = p2pool_state.current_port(p2pool_alive, &p2pool_img.lock().unwrap());
@@ -821,6 +822,7 @@ impl Helper {
                 start_pool.as_ref(),
                 connection_overdue,
                 xp_alive,
+                local_proxy_port,
                 p2pool_port,
             );
             if let Some(reason) = Self::move_reason(lost, p2pool_alive, &mut start_pool) {
@@ -848,6 +850,7 @@ impl Helper {
         info!("XMRig Watchdog | Watchdog thread exiting... Goodbye!");
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lost_pool(
         sent: Vec<(Option<Pool>, Instant)>,
         mined: &mut Option<Pool>,
@@ -855,12 +858,13 @@ impl Helper {
         start_pool: Option<&Pool>,
         connection_overdue: bool,
         xp_alive: bool,
+        proxy_port: u16,
         p2pool_port: u16,
     ) -> Option<&'static str> {
         sent.into_iter().find_map(|(sent_to, sent_at)| {
             let shown = Self::reached_pool(shown.clone(), sent_to.as_ref(), sent_at.elapsed());
             let sent_to = Self::given_pool(sent_to, start_pool, connection_overdue);
-            Self::lost_local_pool(mined, shown, sent_to, xp_alive, p2pool_port)
+            Self::lost_local_pool(mined, shown, sent_to, xp_alive, proxy_port, p2pool_port)
         })
     }
 
@@ -871,6 +875,7 @@ impl Helper {
         shown: Option<Pool>,
         sent_to: Option<Pool>,
         xp_alive: bool,
+        proxy_port: u16,
         p2pool_port: u16,
     ) -> Option<&'static str> {
         let lost_jobs = shown.is_none();
@@ -879,6 +884,10 @@ impl Helper {
         }
         match sent_to.as_ref().or(mined.as_ref()) {
             Some(Pool::XmrigProxy(_)) if !xp_alive => Some("XMRig-Proxy is not alive"),
+            // Gupax sends XMRig to 127.0.0.1. XMRig can show another address of this machine.
+            Some(Pool::XmrigProxy(port)) if sent_to.is_some() && *port != proxy_port => {
+                Some("XMRig-Proxy listens on another address")
+            }
             Some(Pool::P2pool(port)) if *port != p2pool_port => {
                 Some("p2pool listens on another port")
             }
@@ -1800,7 +1809,17 @@ mod tests {
         sent_earlier(&xmrig, answered, Instant::now());
         xmrig.with_record(|record| record.send(unanswered, Instant::now()));
         let sent = xmrig.may_be_on();
-        Helper::lost_pool(sent, &mut None, None, None, false, false, P2POOL_PORT).is_some()
+        Helper::lost_pool(
+            sent,
+            &mut None,
+            None,
+            None,
+            false,
+            false,
+            PROXY_PORT,
+            P2POOL_PORT,
+        )
+        .is_some()
     }
 
     #[test]
@@ -2918,7 +2937,7 @@ mod tests {
         let overdue = api.lock().unwrap().connection_overdue;
         let start_pool = Helper::own_p2pool(url, PROXY_PORT);
         let pool = Helper::given_pool(None, start_pool.as_ref(), overdue);
-        Helper::lost_local_pool(&mut None, None, pool, false, 3334).is_some()
+        Helper::lost_local_pool(&mut None, None, pool, false, PROXY_PORT, 3334).is_some()
     }
 
     #[test]
@@ -2958,7 +2977,7 @@ mod tests {
     // 3334 and a move that fails. Returns whether the move is tried.
     fn move_tried(start_pool: &mut Option<Pool>, p2pool_alive: bool) -> bool {
         let given = Helper::given_pool(None, start_pool.as_ref(), true);
-        let lost = Helper::lost_local_pool(&mut None, None, given, false, 3334);
+        let lost = Helper::lost_local_pool(&mut None, None, given, false, PROXY_PORT, 3334);
         Helper::move_reason(lost, p2pool_alive, start_pool).is_some()
     }
 
@@ -3009,8 +3028,8 @@ mod tests {
     fn the_dev_donation_does_not_change_the_pool_xmrig_is_on() {
         let mut mined = Some(Pool::P2pool(P2POOL_PORT));
         let donation = Some(Pool::Custom("donate.ssl.xmrig.com".to_string(), 443));
-        Helper::lost_local_pool(&mut mined, donation, None, false, P2POOL_PORT);
-        assert!(Helper::lost_local_pool(&mut mined, None, None, false, 3334).is_some());
+        Helper::lost_local_pool(&mut mined, donation, None, false, PROXY_PORT, P2POOL_PORT);
+        assert!(Helper::lost_local_pool(&mut mined, None, None, false, PROXY_PORT, 3334).is_some());
     }
 
     fn sent_to_xmrig_proxy() -> Mutex<ImgXmrig> {
@@ -3043,36 +3062,77 @@ mod tests {
     fn xmrig_leaves_a_stopped_xmrig_proxy_it_mined_on() {
         let mut mined = None;
         let proxy = Some(Pool::XmrigProxy(PROXY_PORT));
-        assert!(Helper::lost_local_pool(&mut mined, proxy, None, true, P2POOL_PORT).is_none());
-        let lost = Helper::lost_local_pool(&mut mined, None, None, false, P2POOL_PORT);
+        assert!(
+            Helper::lost_local_pool(&mut mined, proxy, None, true, PROXY_PORT, P2POOL_PORT)
+                .is_none()
+        );
+        let lost = Helper::lost_local_pool(&mut mined, None, None, false, PROXY_PORT, P2POOL_PORT);
         assert_eq!(lost, Some("XMRig-Proxy is not alive"));
+    }
+
+    #[test]
+    fn xmrig_leaves_an_xmrig_proxy_that_no_longer_takes_it_on_the_port_it_was_sent_to() {
+        let sent_to = Some(Pool::XmrigProxy(PROXY_PORT));
+        let lost = |proxy_port| {
+            Helper::lost_local_pool(
+                &mut None,
+                None,
+                sent_to.clone(),
+                true,
+                proxy_port,
+                P2POOL_PORT,
+            )
+        };
+        assert_eq!(lost(PROXY_PORT), None);
+        let elsewhere = Some("XMRig-Proxy listens on another address");
+        assert_eq!(lost(PROXY_PORT + 1), elsewhere);
+        assert_eq!(lost(Pool::NO_PORT), elsewhere);
+    }
+
+    #[test]
+    fn xmrig_keeps_an_xmrig_proxy_it_reaches_at_another_local_address() {
+        let line = "net      use pool 127.0.0.2:3355  127.0.0.2";
+        let shown = crate::regex::detect_pool_xmrig(line, PROXY_PORT, P2POOL_PORT);
+        assert!(
+            matches!(shown, Some(Pool::XmrigProxy(PROXY_PORT))),
+            "{shown:?}"
+        );
+        let lost =
+            Helper::lost_local_pool(&mut None, shown, None, true, Pool::NO_PORT, P2POOL_PORT);
+        assert_eq!(lost, None);
     }
 
     #[test]
     fn xmrig_leaves_an_xmrig_proxy_that_stopped_before_the_first_job() {
         let mut mined = Some(Pool::P2pool(P2POOL_PORT));
         let sent_to = Some(Pool::XmrigProxy(PROXY_PORT));
-        assert!(Helper::lost_local_pool(&mut mined, None, sent_to, false, P2POOL_PORT).is_some());
+        assert!(
+            Helper::lost_local_pool(&mut mined, None, sent_to, false, PROXY_PORT, P2POOL_PORT)
+                .is_some()
+        );
     }
 
     #[test]
     fn xmrig_sent_back_to_p2pool_stays_on_it() {
         let mut mined = Some(Pool::XmrigProxy(PROXY_PORT));
         let sent_to = Some(Pool::P2pool(P2POOL_PORT));
-        assert!(Helper::lost_local_pool(&mut mined, None, sent_to, false, P2POOL_PORT).is_none());
+        assert!(
+            Helper::lost_local_pool(&mut mined, None, sent_to, false, PROXY_PORT, P2POOL_PORT)
+                .is_none()
+        );
     }
 
     #[test]
     fn xmrig_follows_p2pool_to_its_new_port() {
         let mut mined = Some(Pool::P2pool(P2POOL_PORT));
-        let lost = Helper::lost_local_pool(&mut mined, None, None, false, 3334);
+        let lost = Helper::lost_local_pool(&mut mined, None, None, false, PROXY_PORT, 3334);
         assert_eq!(lost, Some("p2pool listens on another port"));
     }
 
     #[test]
     fn xmrig_follows_p2pool_to_its_new_port_while_xmrig_proxy_runs() {
         let mut mined = Some(Pool::P2pool(P2POOL_PORT));
-        assert!(Helper::lost_local_pool(&mut mined, None, None, true, 3334).is_some());
+        assert!(Helper::lost_local_pool(&mut mined, None, None, true, PROXY_PORT, 3334).is_some());
     }
 
     #[test]
@@ -3080,8 +3140,8 @@ mod tests {
         let line = "net      new job from localhost:3333 diff 402K algo rx/0 height 2241142";
         let shown = crate::regex::detect_pool_xmrig(line, PROXY_PORT, P2POOL_PORT);
         let mut mined = None;
-        Helper::lost_local_pool(&mut mined, shown, None, false, P2POOL_PORT);
-        let lost = Helper::lost_local_pool(&mut mined, None, None, false, 3334);
+        Helper::lost_local_pool(&mut mined, shown, None, false, PROXY_PORT, P2POOL_PORT);
+        let lost = Helper::lost_local_pool(&mut mined, None, None, false, PROXY_PORT, 3334);
         assert_eq!(lost, Some("p2pool listens on another port"));
     }
 
@@ -3091,17 +3151,25 @@ mod tests {
         let simple = crate::disk::state::Xmrig::default();
         Helper::mutate_img_xmrig(&img, &simple, P2POOL_PORT);
         let sent_to = img.lock().unwrap().sent_to.clone();
-        assert!(Helper::lost_local_pool(&mut None, None, sent_to, false, 3334).is_some());
+        assert!(
+            Helper::lost_local_pool(&mut None, None, sent_to, false, PROXY_PORT, 3334).is_some()
+        );
     }
 
     #[test]
     fn xmrig_returns_to_p2pool_when_its_xvb_pool_gives_no_job() {
         let mut mined = None;
         let xvb = Some(Pool::XvBEurope(String::new()));
-        let mining =
-            Helper::lost_local_pool(&mut mined, xvb.clone(), xvb.clone(), false, P2POOL_PORT);
+        let mining = Helper::lost_local_pool(
+            &mut mined,
+            xvb.clone(),
+            xvb.clone(),
+            false,
+            PROXY_PORT,
+            P2POOL_PORT,
+        );
         assert!(mining.is_none());
-        let lost = Helper::lost_local_pool(&mut mined, None, xvb, false, P2POOL_PORT);
+        let lost = Helper::lost_local_pool(&mut mined, None, xvb, false, PROXY_PORT, P2POOL_PORT);
         assert_eq!(lost, Some("its XvB pool gives no job"));
     }
 
@@ -3109,16 +3177,22 @@ mod tests {
     fn xmrig_keeps_an_xvb_pool_set_in_its_start_options() {
         let mut mined = None;
         let own = Some(Pool::XvBEurope(String::new()));
-        Helper::lost_local_pool(&mut mined, own, None, false, P2POOL_PORT);
-        assert!(Helper::lost_local_pool(&mut mined, None, None, false, P2POOL_PORT).is_none());
+        Helper::lost_local_pool(&mut mined, own, None, false, PROXY_PORT, P2POOL_PORT);
+        assert!(
+            Helper::lost_local_pool(&mut mined, None, None, false, PROXY_PORT, P2POOL_PORT)
+                .is_none()
+        );
     }
 
     #[test]
     fn xmrig_keeps_a_pool_set_in_its_start_options() {
         let mut mined = None;
         let own = Some(Pool::Custom("pool.example.com".to_string(), 3333));
-        Helper::lost_local_pool(&mut mined, own, None, true, P2POOL_PORT);
-        assert!(Helper::lost_local_pool(&mut mined, None, None, false, P2POOL_PORT).is_none());
+        Helper::lost_local_pool(&mut mined, own, None, true, PROXY_PORT, P2POOL_PORT);
+        assert!(
+            Helper::lost_local_pool(&mut mined, None, None, false, PROXY_PORT, P2POOL_PORT)
+                .is_none()
+        );
     }
 
     // Whether XMRig goes back to P2Pool, `since_sent` seconds after it was sent to an XvB pool,
@@ -3127,7 +3201,7 @@ mod tests {
         let xvb = Some(Pool::XvBEurope(String::new()));
         let since_sent = Duration::from_secs(since_sent);
         let shown = Helper::reached_pool(Some(shown), xvb.as_ref(), since_sent);
-        Helper::lost_local_pool(&mut None, shown, xvb, false, P2POOL_PORT).is_some()
+        Helper::lost_local_pool(&mut None, shown, xvb, false, PROXY_PORT, P2POOL_PORT).is_some()
     }
 
     #[test]

@@ -209,6 +209,7 @@ impl Helper {
             api_host: state.api_host(),
             api_port: state.api_port(),
             port: state.bind_port(),
+            listens_on_localhost: state.listens_on_localhost(),
             token: state.api_token().to_string(),
             sent_to: None,
             sent_at: Instant::now(),
@@ -548,6 +549,7 @@ pub struct ImgProxy {
     pub api_host: String,
     pub api_port: u16,
     pub port: u16,
+    pub listens_on_localhost: bool,
     pub token: String,
     pub sent_to: Option<Pool>, // The pool of the last config change that XMRig-Proxy answered
     pub sent_at: Instant,
@@ -566,10 +568,19 @@ impl ImgProxy {
             api_host: "127.0.0.1".to_string(),
             api_port: PROXY_API_PORT_DEFAULT,
             port: PROXY_PORT_DEFAULT,
+            listens_on_localhost: true,
             token: String::new(),
             sent_to: None,
             sent_at: Instant::now(),
             unanswered: Vec::new(),
+        }
+    }
+    // The port on which the local XMRig reaches this run of XMRig-Proxy.
+    pub fn local_port(&self) -> u16 {
+        if self.listens_on_localhost {
+            self.port
+        } else {
+            Pool::NO_PORT
         }
     }
 }
@@ -1767,5 +1778,14 @@ mod tests {
         assert!(XmrigProxy::default().redirects_local_xmrig());
         assert!(!off.redirects_local_xmrig());
         assert!(!advanced_bind("192.168.1.5").redirects_local_xmrig());
+    }
+
+    #[test]
+    fn a_run_of_xmrig_proxy_on_another_address_takes_no_local_xmrig() {
+        let img = Mutex::new(ImgProxy::new());
+        Helper::mutate_img_proxy(&img, &advanced_bind("192.168.1.5"));
+        assert_eq!(img.lock().unwrap().local_port(), Pool::NO_PORT);
+        Helper::mutate_img_proxy(&img, &XmrigProxy::default());
+        assert_eq!(img.lock().unwrap().local_port(), PROXY_PORT_DEFAULT);
     }
 }
