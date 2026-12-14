@@ -135,7 +135,7 @@ To do so, start the executable with the argument `--daemon`.
 The daemon is configurable by the same configuration file that is used by the normal GUI mode that you can find in the following path depending on your OS  
 |            |                                              |                                                 |
 | ---------- | -------------------------------------------- | ------------------------------------------------|
-| Linux      | $XDG_DATA_HOME or $HOME/.local/share/gupax  | /home/alice/.local/state/gupax                 |  
+| Linux      | $XDG_DATA_HOME/gupax or $HOME/.local/share/gupax | /home/alice/.local/share/gupax                 |  
 | macOS      | $HOME/Library/Application Support/Gupax     | /Users/Alice/Library/Application Support/Gupax |
 | Windows    | {FOLDERID_RoamingAppData}\Gupax             | C:\Users\Alice\AppData\Roaming\Gupax           |
 

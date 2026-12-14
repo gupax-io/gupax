@@ -65,7 +65,7 @@ pub mod tests;
 
 pub fn get_gupax_data_path() -> Result<PathBuf, TomlError> {
     // Get OS data folder
-    // Linux   | $XDG_DATA_HOME or $HOME/.local/share/gupax  | /home/alice/.local/state/gupax
+    // Linux   | $XDG_DATA_HOME/gupax or $HOME/.local/share/gupax  | /home/alice/.local/share/gupax
     // macOS   | $HOME/Library/Application Support/Gupax     | /Users/Alice/Library/Application Support/Gupax
     // Windows | {FOLDERID_RoamingAppData}\Gupax             | C:\Users\Alice\AppData\Roaming\Gupax
     match dirs::data_dir() {
