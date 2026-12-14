@@ -1707,4 +1707,10 @@ mod tests {
         Helper::start_xp(&helper, &state, &p2pool, Path::new("/"), Path::new("/"));
         assert!(!*reachable.lock().unwrap());
     }
+
+    #[test]
+    fn xmrig_proxy_started_without_a_bind_address_listens_on_port_3333() {
+        let options = custom_start_options("-o 127.0.0.1:3333 --user x");
+        assert_eq!(options.bind_port(), 3333);
+    }
 }
