@@ -1126,6 +1126,34 @@ impl XmrigProxy {
             self.port.parse().unwrap_or(PROXY_PORT_DEFAULT)
         }
     }
+    pub fn redirects_local_xmrig(&self) -> bool {
+        self.redirect_local_xmrig && self.listens_on_localhost()
+    }
+    // Gupax sends the local XMRig to 127.0.0.1.
+    pub fn listens_on_localhost(&self) -> bool {
+        use std::net::Ipv4Addr;
+        let ipv4 = |host: &str| host.parse::<Ipv4Addr>().ok();
+        // Linux refuses a wildcard bind on a port that XMRig-Proxy listens on already.
+        let takes = |ip: Ipv4Addr, first_on_port: bool| {
+            ip == Ipv4Addr::LOCALHOST
+                || ip.is_unspecified() && (first_on_port || !cfg!(target_os = "linux"))
+        };
+        if self.simple {
+            true
+        } else if !self.arguments.is_empty() {
+            let port = self.bind_port();
+            let mut binds = values(&self.arguments, &["--bind", "-b"]).peekable();
+            let on_port = |bind: &str| {
+                let (host, bind_port) = bind.rsplit_once(':')?;
+                ipv4(host).filter(|_| bind_port.parse() == Ok(port))
+            };
+            binds.peek().is_none()
+                || (binds.filter_map(on_port).enumerate()).any(|(i, ip)| takes(ip, i == 0))
+        } else {
+            let ip = ipv4(crate::helper::localhost_ip(&self.ip));
+            self.ip.is_empty() || ip.is_some_and(|ip| takes(ip, true))
+        }
+    }
     /// get the port that proxy process is currently using or that it will use if started with current settings
     /// return (bind port, api port)
     pub fn current_ports(&self, alive: bool, img_proxy: &ImgProxy) -> (u16, u16) {
