@@ -25,7 +25,7 @@ use crate::app::panels::middle::common::console::{console, input_args_field, sta
 use crate::app::panels::middle::common::header_tab::header_tab;
 use crate::app::panels::middle::common::list_poolnode::list_poolnode;
 use crate::disk::state::{StartOptionsMode, XmrigProxy};
-use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
+use crate::helper::xrig::xmrig_proxy::{ImgProxy, PubXmrigProxyApi};
 use crate::helper::{Helper, Process, ProcessName};
 use crate::miscs::height_txt_before_button;
 use crate::regex::{REGEXES, Regexes};
@@ -51,6 +51,8 @@ impl XmrigProxy {
         buffer: &mut String,
         ui: &mut egui::Ui,
         stratum_port: u16,
+        alive: bool,
+        proxy_img: &Mutex<ImgProxy>,
         local_ip: &Arc<Mutex<Option<IpAddr>>>,
         public_ip: &Arc<Mutex<Option<Ipv4Addr>>>,
         port_reachable: &Arc<Mutex<bool>>,
@@ -229,15 +231,16 @@ impl XmrigProxy {
         } else {
             ui.label(IP_NOT_FOUND);
         }
-        ui.label(format!("PORT of xmrig-proxy: {}", self.bind_port()));
+        let (proxy_port, _) = self.current_ports(alive, &proxy_img.lock().unwrap());
+        ui.label(format!("PORT of xmrig-proxy: {proxy_port}"));
 
-        ui.add_enabled_ui(process.lock().unwrap().is_alive(), |ui| {
+        ui.add_enabled_ui(alive, |ui| {
             if ui
                 .button("check if XMRig-Proxy is accessible outside of the local network")
                 .clicked()
             {
                 // check port
-                Helper::spawn_proxy_port_reachable(helper, self.bind_port());
+                Helper::spawn_proxy_port_reachable(helper, proxy_port);
             }
         })
         .response

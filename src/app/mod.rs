@@ -177,6 +177,7 @@ pub struct App {
     pub node_img: Arc<Mutex<ImgNode>>,
     pub p2pool_img: Arc<Mutex<ImgP2pool>>, // A one-time snapshot of what data P2Pool started with
     pub xmrig_img: Arc<Mutex<ImgXmrig>>,
+    pub proxy_img: Arc<Mutex<ImgProxy>>,
     pub ip_local: Arc<Mutex<Option<IpAddr>>>,
     pub ip_public: Arc<Mutex<Option<Ipv4Addr>>>,
     pub proxy_port_reachable: Arc<Mutex<bool>>, // is the proxy port reachable from public ip ?
@@ -430,6 +431,7 @@ impl App {
             node_img,
             p2pool_img,
             xmrig_img,
+            proxy_img,
             node_stdin: String::with_capacity(10),
             p2pool_stdin: String::with_capacity(10),
             xmrig_stdin: String::with_capacity(10),
