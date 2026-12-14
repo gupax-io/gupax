@@ -312,6 +312,28 @@ mod test {
     }
 
     #[test]
+    fn a_short_option_reads_a_value_attached_to_its_letter() {
+        use crate::disk::state::{XmrigProxy, values};
+
+        let arguments = "--http-access-token -bsecret -o 127.0.0.1:3333 -b0.0.0.0:3356";
+        let binds: Vec<_> = values(arguments, &["-b"]).collect();
+        assert_eq!(binds, ["0.0.0.0:3356"]);
+        let token = values(arguments, &["--http-access-token"]).next();
+        assert_eq!(token, Some("-bsecret"));
+        let pools: Vec<_> = values("--pass -oops -o 127.0.0.1:3333", &["-o"]).collect();
+        assert_eq!(pools, ["127.0.0.1:3333"]);
+        assert_eq!(values("-u -bob", &["-b"]).next(), None);
+        let after_value: Vec<_> = values("--pass=x -b0.0.0.0:3356", &["-b"]).collect();
+        assert_eq!(after_value, ["0.0.0.0:3356"]);
+        let proxy = XmrigProxy {
+            simple: false,
+            arguments: arguments.to_string(),
+            ..XmrigProxy::default()
+        };
+        assert_eq!(proxy.bind_port(), 3356);
+    }
+
+    #[test]
     fn stratum_port_of_a_p2pool_params_file() {
         use crate::app::submenu_enum::SubmenuP2pool;
         use crate::disk::state::P2pool;

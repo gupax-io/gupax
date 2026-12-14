@@ -1738,6 +1738,8 @@ mod tests {
             (custom_start_options("-o 127.0.0.1:3333"), true),
             (custom_start_options("-b 127.0.0.1:3356"), true),
             (custom_start_options("-b 127.0.0.2:3356"), false),
+            (custom_start_options("-b127.0.0.1:3356"), true),
+            (custom_start_options("-b192.168.1.5:3356"), false),
             (custom_start_options("--bind=192.168.1.5:3356"), false),
             (
                 custom_start_options("-b 192.168.1.5:3356 -b 0.0.0.0:3356"),
