@@ -140,6 +140,8 @@ The daemon is configurable by the same configuration file that is used by the no
 | Windows    | {FOLDERID_RoamingAppData}\Gupax             | C:\Users\Alice\AppData\Roaming\Gupax           |
 
 
+A Node whose `api_ip` under `[node]` in `state.toml` is outside this machine is started by the daemon once `confirmed_external_bind = true` is set there. This RPC has no restriction: anyone who can reach this address can control the Node.
+
 Once started, you can enter the key 's' to print the status of started processes.
 
 ## System tray

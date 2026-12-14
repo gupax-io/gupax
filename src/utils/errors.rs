@@ -4,6 +4,7 @@
 pub enum ErrorButtons {
     UseDetectedLocalNode((u16, u16)),
     UseNonSyncedNode,
+    ConfirmExternalBind(NodeLaunch),
     StayQuit,
     TrayOnClose,
     ResetState,
@@ -19,6 +20,14 @@ pub struct WarnUpdateData {
     pub yes_button: String,
     pub no_button: String,
     pub name: String,
+}
+
+// What waits for the answer to the warning of an RPC bound outside this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeLaunch {
+    None,
+    Start,
+    Restart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

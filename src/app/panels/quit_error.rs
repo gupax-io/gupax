@@ -207,6 +207,26 @@ impl crate::app::App {
                             self.error_state.reset()
                         }
                     },
+                    ConfirmExternalBind(launch) => {
+                        if ui
+                            .add_sized(
+                                [width, height / 2.0],
+                                Button::new("Bind the RPC outside this machine"),
+                            )
+                            .clicked()
+                        {
+                            self.error_state.reset();
+                            self.confirm_external_bind();
+                            self.launch_node(launch);
+                        } else if key.is_esc()
+                            || ui
+                                .add_sized([width, height / 2.0], Button::new("Cancel"))
+                                .clicked()
+                        {
+                            self.error_state.reset();
+                            self.state.node.api_ip = crate::disk::state::Node::default().api_ip;
+                        }
+                    }
                     // One-time question on the first close of the window.
                     // [Esc] cancels the close and asks again at the next close.
                     TrayOnClose => {
