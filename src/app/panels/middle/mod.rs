@@ -600,4 +600,14 @@ mod tests {
             "Proxy port is reachable from outside the local network"
         );
     }
+
+    #[test]
+    fn node_log_level_slider_stops_at_the_highest_level_of_monerod() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::Node;
+        app.state.node.simple = false;
+        app.state.node.log_level = 6;
+        frame(&Context::default(), &mut app, Vec::new());
+        assert_eq!(app.state.node.log_level, 4);
+    }
 }

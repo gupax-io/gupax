@@ -557,6 +557,7 @@ pub struct Node {
     pub api_port: String,
     pub out_peers: u16,
     pub in_peers: u16,
+    #[serde(deserialize_with = "node_log_level")]
     pub log_level: u16,
     pub arguments: String,
     pub zmq_ip: String,
@@ -568,6 +569,12 @@ pub struct Node {
     pub path_db: String,
     pub full_memory: bool,
     pub console_height: u32,
+}
+
+// monerod keeps its default level, 0, for a level above its highest.
+fn node_log_level<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    let level = u16::deserialize(deserializer)?;
+    Ok(if level > NODE_LOG_LEVEL_MAX { 0 } else { level })
 }
 
 impl Default for Node {

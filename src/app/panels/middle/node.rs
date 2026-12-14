@@ -33,7 +33,7 @@ use crate::components::gupax::FileWindow;
 use crate::disk::state::{Node, StartOptionsMode};
 use crate::helper::node::PubNodeApi;
 use crate::helper::{Process, ProcessName};
-use crate::{P2POOL_IN, P2POOL_LOG, P2POOL_OUT, SPACE};
+use crate::{NODE_LOG, NODE_LOG_LEVEL_MAX, P2POOL_IN, P2POOL_OUT, SPACE};
 
 impl Node {
     #[inline(always)] // called once
@@ -160,9 +160,9 @@ impl Node {
                                 slider_state_field(
                                     ui,
                                     "Log level [ 0-4 ]:",
-                                    P2POOL_LOG,
+                                    NODE_LOG,
                                     &mut self.log_level,
-                                    0..=6,
+                                    0..=NODE_LOG_LEVEL_MAX,
                                 );
                                 ui.add_space(SPACE);
                             });

@@ -44,6 +44,19 @@ mod test {
     }
 
     #[test]
+    fn node_log_level_above_the_levels_of_monerod_in_the_state_gives_its_default_level() {
+        for (saved, read) in [(6, 0), (5, 0), (4, 4), (1, 1)] {
+            let mut state = State::new();
+            state.node.log_level = saved;
+            let saved = State::to_string(&state).unwrap();
+            let loaded = State::from_str(&saved).unwrap();
+            assert_eq!(loaded.node.log_level, read);
+            let merged = State::merge(&saved).unwrap();
+            assert_eq!(merged.node.log_level, read);
+        }
+    }
+
+    #[test]
     fn serde_default_state() {
         let state = State::new();
         let string = State::to_string(&state).unwrap();
