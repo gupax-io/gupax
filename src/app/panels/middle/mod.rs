@@ -212,7 +212,7 @@ fn rpc_bind_field(field: &mut String, ui: &mut Ui) -> bool {
 
 fn zmq_bind_field(field: &mut String, ui: &mut Ui) -> bool {
     StateTextEdit::new(ui)
-        .description("API BIND IP ")
+        .description("ZMQ BIND IP ")
         .max_ch(255)
         .help_msg(NODE_ZMQ_BIND)
         .validations(&[|x| REGEXES.ipv4.is_match(x), |x| REGEXES.domain.is_match(x)])
