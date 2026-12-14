@@ -351,7 +351,7 @@ impl crate::app::App {
                             spawn_local_outside_checker(check_local_outside.clone());
                             let mut count = 0;
                             while check_local_outside.get().is_none() {
-                                // a precaution to free the UI from the freeze after 500ms if something wrong happens with the check and it get stuck.
+                                // a precaution to free the UI from the freeze after 3s if something wrong happens with the check and it get stuck.
                                 if count >= 300 {break}
                                 // wait just a little bit with the UI freezing, it should take under 100ms which is too short to be annoying.
                                 sleep!(10);
