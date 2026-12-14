@@ -1120,4 +1120,18 @@ Uptime         = 0h 2m 4s
         assert!(request.is_err());
         assert_eq!(requests.load(Ordering::Relaxed), 1);
     }
+
+    #[test]
+    fn a_proxy_port_check_without_a_public_ip_looks_it_up_then_checks_the_port() {
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let img_p2pool = Arc::new(Mutex::new(ImgP2pool::new()));
+        let helper = Arc::new(Mutex::new(crate::helper::helper_with(img_p2pool)));
+        let port = proxy.local_addr().unwrap().port();
+        Helper::proxy_port_reachable(&helper, port, async { Some(Ipv4Addr::LOCALHOST) });
+        let helper = helper.lock().unwrap();
+        assert_eq!(*helper.ip_public.lock().unwrap(), Some(Ipv4Addr::LOCALHOST));
+        assert!(*helper.proxy_port_reachable.lock().unwrap());
+    }
 }
