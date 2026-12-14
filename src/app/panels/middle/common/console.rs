@@ -370,6 +370,8 @@ mod tests {
                 &mut buffer,
                 ui,
                 3333,
+                false,
+                &Mutex::new(ImgProxy::new()),
                 &local_ip,
                 &public_ip,
                 &reachable,

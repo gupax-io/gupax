@@ -135,6 +135,8 @@ impl crate::app::App {
                         &mut self.xmrig_proxy_stdin,
                         ui,
                         p2pool_stratum_port,
+                        states.is_alive(ProcessName::XmrigProxy),
+                        &self.proxy_img,
                         &self.ip_local,
                         &self.ip_public,
                         &self.proxy_port_reachable,
@@ -517,5 +519,63 @@ mod tests {
             arguments.contains("--rpc-port 18089 --zmq-port 18084"),
             "{arguments}"
         );
+    }
+
+    #[test]
+    fn xmrig_proxy_tab_shows_the_port_the_proxy_runs_or_will_run_on() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        app.state.xmrig_proxy.simple = false;
+        app.state.xmrig_proxy.port = "3356".to_string();
+        app.proxy_img.lock().unwrap().port = 3357;
+        let port = |app: &mut App| {
+            text(
+                &frame(&Context::default(), app, Vec::new()),
+                "PORT of xmrig-proxy",
+            )
+        };
+        assert_eq!(port(&mut app), "PORT of xmrig-proxy: 3356");
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
+        assert_eq!(port(&mut app), "PORT of xmrig-proxy: 3357");
+    }
+
+    #[test]
+    fn xmrig_proxy_tab_shows_the_port_of_options_set_in_the_same_frame() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        app.state.xmrig_proxy.simple = false;
+        app.state.xmrig_proxy.port = "3356".to_string();
+        let tree = click(&mut app, " Reset to Simple options ");
+        assert_eq!(
+            text(&tree, "PORT of xmrig-proxy"),
+            "PORT of xmrig-proxy: 3355"
+        );
+    }
+
+    #[test]
+    fn xmrig_proxy_tab_checks_the_port_the_proxy_runs_on() {
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let [running, set] = [(); 2].map(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+        let port = |listener: &TcpListener| listener.local_addr().unwrap().port();
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        app.state.xmrig_proxy.simple = false;
+        app.state.xmrig_proxy.port = port(&set).to_string();
+        app.proxy_img.lock().unwrap().port = port(&running);
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
+        *app.ip_public.lock().unwrap() = Some(Ipv4Addr::LOCALHOST);
+        click(
+            &mut app,
+            "check if XMRig-Proxy is accessible outside of the local network",
+        );
+        running.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        while running.accept().is_err() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        set.set_nonblocking(true).unwrap();
+        assert!(set.accept().is_err());
     }
 }
