@@ -472,6 +472,7 @@ pub const NODE_RESTART_DETECTED: &str = "Gupax restarts only a Node that it star
 pub const NODE_PRUNNING: &str = "Reduce the database size to a third. Does not have any security/privacy impact.If you have enough storage, a full node is preferable to make the network even more decentralized.";
 pub const NODE_START_DETECT_VALID: &str = "A monero Node has been detected running on your system.\n\nGupax can not start a Node if there is already one running on the same system.\nThis is a Node that can be used by Gupax for P2Pool.\n\nDo you want to use the already running Node ? You will have a limited control from Gupax.";
 pub const NODE_START_DETECT_NON_VALID: &str = "A monero Node has been detected running on your system.\n\nGupax can not start a Node if there is already one running on the same system.\nThis is a Node that can not be used by Gupax for P2Pool.\n\nYou will not be able to use P2Pool or start a Node from Gupax while this node is running.";
+pub const NODE_EXTERNAL_BIND: &str = "The RPC BIND IP of the Node is outside this machine.\n\nThis RPC has no restriction: anyone who can reach this address can control the Node.\n\nGupax will start the Node with --confirm-external-bind. You will not be asked again.";
 #[cfg(not(windows))]
 pub const NODE_DB_PATH_EMPTY: &str =
     "If the PATH of the DB is empty, the default ~/.bitmonero will be used.";

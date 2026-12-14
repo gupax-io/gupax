@@ -569,6 +569,9 @@ pub struct Node {
     pub path_db: String,
     pub full_memory: bool,
     pub console_height: u32,
+    // Asked once, for any RPC bind address outside this machine.
+    #[serde(default)]
+    pub confirmed_external_bind: bool,
 }
 
 // monerod keeps its default level, 0, for a level above its highest.
@@ -596,6 +599,7 @@ impl Default for Node {
             path_db: String::new(),
             full_memory: false,
             console_height: APP_DEFAULT_CONSOLE_HEIGHT,
+            confirmed_external_bind: false,
         }
     }
 }
@@ -939,6 +943,12 @@ impl Node {
     }
     pub fn start_options(&self, mode: StartOptionsMode) -> String {
         Helper::build_node_args(self, mode).join(" ")
+    }
+    pub fn unconfirmed_external_bind(&self) -> bool {
+        let advanced = !self.simple && self.arguments.is_empty();
+        advanced
+            && !self.confirmed_external_bind
+            && crate::helper::node::external_bind(&self.api_ip)
     }
     /// Return rpc port, zmq port from state
     pub fn ports(&self) -> (u16, u16) {

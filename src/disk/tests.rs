@@ -22,6 +22,15 @@ mod test {
     }
 
     #[test]
+    fn state_saved_before_the_external_bind_warning_leaves_it_unanswered() {
+        let state = State::to_string(&State::new()).unwrap();
+        let previous = state.replace("confirmed_external_bind = false\n", "");
+        assert_ne!(previous, state);
+        let loaded = State::from_str(&previous).unwrap();
+        assert!(!loaded.node.confirmed_external_bind);
+    }
+
+    #[test]
     fn state_that_holds_the_removed_selection_of_the_xvb_pool() {
         let state = State::to_string(&State::new()).unwrap();
         let selection = "[xvb]\nmanual_pool_enabled = true\nmanual_pool_eu = false\n";

@@ -78,8 +78,11 @@ impl<'a> StateTextEdit<'a> {
         }
     }
     pub fn build(self, ui: &mut Ui, state_field: &mut String) -> bool {
+        self.build_response(ui, state_field).0
+    }
+    pub fn build_response(self, ui: &mut Ui, state_field: &mut String) -> (bool, Response) {
         let mut valid = false;
-        ui.horizontal_centered(|ui| {
+        let field = ui.horizontal_centered(|ui| {
             let color;
             let symbol;
             let mut input_validated = true;
@@ -116,9 +119,9 @@ impl<'a> StateTextEdit<'a> {
             // allocate the size to leave half of the total width free.
             ui.spacing_mut().text_edit_width = self.text_edit_width;
             ui.add(TextEdit::singleline(state_field).char_limit(self.max_ch.into()))
-                .on_hover_text(self.help_msg);
+                .on_hover_text(self.help_msg)
         });
-        valid
+        (valid, field.inner)
     }
     pub fn description(mut self, description: &'a str) -> Self {
         self.description = description;

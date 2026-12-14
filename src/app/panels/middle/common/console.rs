@@ -252,7 +252,7 @@ mod tests {
         };
         let (mut buffer, file_window) = (String::new(), FileWindow::new());
         assert!(!console_locked_by_command(&api, &process, |ui| {
-            node.show(&process, &api, &mut buffer, &file_window, ui)
+            node.show(&process, &api, &mut buffer, &file_window, ui);
         }));
     }
 

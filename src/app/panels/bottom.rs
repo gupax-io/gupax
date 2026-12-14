@@ -10,7 +10,7 @@ use crate::helper::node::{CheckLocalOutsideNode, spawn_local_outside_checker};
 use crate::helper::xvb::algorithm::XvbMode;
 use crate::helper::{Helper, ProcessName, ProcessState};
 use crate::utils::constants::*;
-use crate::utils::errors::{ErrorButtons, ErrorFerris};
+use crate::utils::errors::{ErrorButtons, ErrorFerris, NodeLaunch};
 use crate::utils::macros::sleep;
 use crate::utils::regex::Regexes;
 use egui::*;
@@ -274,12 +274,7 @@ impl crate::app::App {
                     // could improve this code with helper
                     match process.name {
                         ProcessName::Node => {
-                            Helper::restart_node(
-                                &self.helper,
-                                &self.state.node,
-                                &self.state.gupax.absolute_node_path,
-                                &self.os_data_path,
-                            );
+                            self.launch_node(NodeLaunch::Restart);
                         }
                         ProcessName::P2pool => {
                             Helper::restart_p2pool(
@@ -382,11 +377,8 @@ impl crate::app::App {
                                     }
                                     CheckLocalOutsideNode::None => {
                                         // No running local outside node, nothing special to do. Start normally.
-                                        Helper::start_node(
-                                        &self.helper,
-                                        &self.state.node,
-                                        &self.state.gupax.absolute_node_path,
-                                        &self.os_data_path);                                    }
+                                        self.launch_node(NodeLaunch::Start);
+                                    }
                                     }
                                 } else {
                                     // if for some reason we were stuck for 3s, we go back to process_running check
@@ -398,11 +390,8 @@ impl crate::app::App {
                                 ErrorButtons::Okay,
                             );
                                 } else {
-                                        Helper::start_node(
-                                        &self.helper,
-                                        &self.state.node,
-                                        &self.state.gupax.absolute_node_path,
-                                        &self.os_data_path);                                    }
+                                        self.launch_node(NodeLaunch::Start);
+                                    }
                                 }
                                 },
                             ProcessName::P2pool => {
@@ -880,13 +869,45 @@ mod tests {
         assert!(!stopped_by_key(&xmrig));
     }
 
-    // Whether the Restart button of the Node is enabled.
-    fn restart_enabled(app: &mut crate::app::App) -> bool {
+    #[test]
+    fn restart_of_a_node_bound_outside_this_machine_waits_for_the_warning() {
+        use crate::app::App;
+        use std::time::Instant;
+
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::Node;
+        app.state.node.simple = false;
+        app.state.node.api_ip = "192.168.1.6".to_string();
+        app.node.lock().unwrap().state = ProcessState::Alive;
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let bottom = |app: &mut App, events| {
+            let states = ProcessStatesGui::new(app);
+            let input = RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.bottom_panel(ui, &KeyPressed::None, false, &states)
+            });
+            let tree = output.platform_output.accesskit_update.take().unwrap();
+            output.drop_without_applying_deltas();
+            tree
+        };
+        let tree = bottom(&mut app, Vec::new());
+        bottom(&mut app, vec![crate::app::click_on(&tree, "⟲")]);
+        let warning = ErrorButtons::ConfirmExternalBind(NodeLaunch::Restart);
+        assert_eq!(app.error_state.buttons, warning);
+        assert_eq!(app.node.lock().unwrap().signal, ProcessSignal::None);
+    }
+
+    // Whether the Restart button of the Node is enabled, in a frame where `key` is pressed.
+    fn restart_enabled(app: &mut crate::app::App, key: KeyPressed) -> bool {
         let ctx = Context::default();
         ctx.enable_accesskit();
         let states = ProcessStatesGui::new(app);
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            app.bottom_panel(ui, &KeyPressed::None, false, &states)
+            app.bottom_panel(ui, &key, false, &states)
         });
         let tree = output.platform_output.accesskit_update.take().unwrap();
         output.drop_without_applying_deltas();
@@ -903,9 +924,14 @@ mod tests {
         let now = std::time::Instant::now();
         let mut app = crate::app::App::in_memory(now, sysinfo::System::new(), vec![]);
         app.tab = Tab::Node;
+        app.state.node.simple = false;
+        app.state.node.api_ip = "192.168.1.6".to_string();
         app.node.lock().unwrap().state = ProcessState::Alive;
-        assert!(restart_enabled(&mut app));
+        assert!(restart_enabled(&mut app, KeyPressed::None));
         app.node.lock().unwrap().external = true;
-        assert!(!restart_enabled(&mut app));
+        assert!(!restart_enabled(&mut app, KeyPressed::None));
+        // A restart of this node opens the warning of the bind outside this machine.
+        assert!(!restart_enabled(&mut app, KeyPressed::Up));
+        assert!(!app.error_state.error);
     }
 }

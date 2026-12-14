@@ -78,7 +78,7 @@ impl crate::app::App {
                 }
                 Tab::Node => {
                     debug!("App | Entering [Node] Tab");
-                    crate::disk::state::Node::show(
+                    let left_rpc_bind = crate::disk::state::Node::show(
                         &mut self.state.node,
                         &self.node,
                         &self.node_api,
@@ -86,6 +86,10 @@ impl crate::app::App {
                         &self.file_window,
                         ui,
                     );
+                    // A Start or a Restart of this pass can hold the warning already.
+                    if left_rpc_bind && !self.error_state.error {
+                        self.launch_node(crate::errors::NodeLaunch::None);
+                    }
                 }
                 Tab::P2pool => {
                     let (rpc_port, zmq_port) = self.state.node.current_ports(
@@ -207,13 +211,13 @@ fn zmq_port_field(field: &mut String, ui: &mut Ui) -> bool {
         .validations(&[|x| REGEXES.port.is_match(x)])
         .build(ui, field)
 }
-fn rpc_bind_field(field: &mut String, ui: &mut Ui) -> bool {
+fn rpc_bind_field(field: &mut String, ui: &mut Ui) -> (bool, Response) {
     StateTextEdit::new(ui)
         .description("RPC BIND IP ")
         .max_ch(255)
         .help_msg(NODE_API_BIND)
         .validations(&[Regexes::bind_ip_ok])
-        .build(ui, field)
+        .build_response(ui, field)
 }
 
 fn zmq_bind_field(field: &mut String, ui: &mut Ui) -> bool {
@@ -504,6 +508,67 @@ mod tests {
         app.tab = Tab::Xmrig;
         click(&mut app, "Delete");
         assert_eq!(app.pool_vec, vec![pool("B")]);
+    }
+
+    fn leave_rpc_bind_field(app: &mut App, api_ip: &str) {
+        use egui::accesskit::{Action, ActionRequest, TreeId};
+        use egui::{Key, Modifiers};
+
+        let ctx = Context::default();
+        app.tab = Tab::Node;
+        app.state.node.simple = false;
+        app.state.node.api_ip = api_ip.to_string();
+        let tree = frame(&ctx, app, Vec::new());
+        let (field, _) = (tree.nodes.iter())
+            .find(|(_, node)| node.role() == Role::TextInput && node.value() == Some(api_ip))
+            .unwrap();
+        let focus = Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Focus,
+            target_tree: TreeId::ROOT,
+            target_node: *field,
+            data: None,
+        });
+        frame(&ctx, app, vec![focus]);
+        let enter = Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&ctx, app, vec![enter]);
+    }
+
+    #[test]
+    fn rpc_bind_field_left_with_an_address_outside_this_machine_shows_the_warning() {
+        use crate::errors::{ErrorButtons, NodeLaunch};
+
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        leave_rpc_bind_field(&mut app, "192.168.1.6");
+        assert!(app.error_state.error);
+        let warning = ErrorButtons::ConfirmExternalBind(NodeLaunch::None);
+        assert_eq!(app.error_state.buttons, warning);
+    }
+
+    #[test]
+    fn rpc_bind_field_shows_no_warning_on_this_machine_or_once_acknowledged() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        leave_rpc_bind_field(&mut app, "LocalHost");
+        assert!(!app.error_state.error);
+        app.state.node.confirmed_external_bind = true;
+        leave_rpc_bind_field(&mut app, "10.0.0.2");
+        assert!(!app.error_state.error);
+    }
+
+    #[test]
+    fn rpc_bind_field_keeps_the_warning_held_by_a_start() {
+        use crate::errors::{ErrorButtons, ErrorFerris, NodeLaunch};
+
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        let warning = ErrorButtons::ConfirmExternalBind(NodeLaunch::Start);
+        app.error_state.set("", ErrorFerris::Cute, warning.clone());
+        leave_rpc_bind_field(&mut app, "192.168.1.6");
+        assert_eq!(app.error_state.buttons, warning);
     }
 
     #[test]

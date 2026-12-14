@@ -24,7 +24,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    net::{SocketAddr, ToSocketAddrs},
+    net::{Ipv4Addr, SocketAddr, ToSocketAddrs},
     path::Path,
     process::Command,
     sync::{Arc, Mutex, OnceLock},
@@ -103,6 +103,9 @@ impl Helper {
                 args.push(format!("tcp://{zmq_ip}:{}", state.zmq_port));
                 args.push("--rpc-bind-ip".to_string());
                 args.push(localhost_ip(&state.api_ip).to_string());
+                if state.confirmed_external_bind && external_bind(&state.api_ip) {
+                    args.push("--confirm-external-bind".to_string());
+                }
                 args.push("--rpc-bind-port".to_string());
                 args.push(state.api_port.to_string());
                 args.push("--out-peers".to_string());
@@ -711,6 +714,13 @@ fn rpc_host(bind_ip: &str) -> String {
     }
 }
 
+// monerod binds its RPC to an address other machines can reach only with --confirm-external-bind.
+pub fn external_bind(bind_ip: &str) -> bool {
+    localhost_ip(bind_ip)
+        .parse::<Ipv4Addr>()
+        .is_ok_and(|ip| !ip.is_loopback())
+}
+
 pub fn spawn_local_outside_checker(tx: Arc<OnceLock<CheckLocalOutsideNode>>) {
     thread::spawn(move || check_local_node_outside(tx));
 }
@@ -795,6 +805,26 @@ mod tests {
         );
         let zmq = value("--zmq-pub").map(String::as_str);
         assert_eq!(zmq, Some("tcp://127.0.0.1:18083"));
+    }
+
+    #[test]
+    fn an_rpc_bound_outside_this_machine_is_confirmed_once_the_user_acknowledged_it() {
+        let confirms = |api_ip: &str, confirmed_external_bind| {
+            let state = Node {
+                api_ip: api_ip.to_string(),
+                confirmed_external_bind,
+                ..Node::default()
+            };
+            let args = Helper::build_node_args(&state, StartOptionsMode::Advanced);
+            args.contains(&"--confirm-external-bind".to_string())
+        };
+        for ip in ["192.168.1.6", "0.0.0.0"] {
+            assert!(confirms(ip, true), "{ip}");
+            assert!(!confirms(ip, false), "{ip}");
+        }
+        for ip in ["127.0.0.1", "LocalHost", "::1"] {
+            assert!(!confirms(ip, true), "{ip}");
+        }
     }
 
     #[test]

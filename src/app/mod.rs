@@ -9,6 +9,7 @@ use crate::GUPAX_TAB_XMRIG;
 use crate::GUPAX_TAB_XMRIG_PROXY;
 use crate::GUPAX_TAB_XVB;
 use crate::GUPAX_VERSION;
+use crate::NODE_EXTERNAL_BIND;
 use crate::OS;
 use crate::app::panels::middle::ThreadsGiven;
 use crate::app::panels::middle::common::list_poolnode::follow_entry;
@@ -35,6 +36,7 @@ use crate::disk::state::State;
 use crate::errors::ErrorButtons;
 use crate::errors::ErrorFerris;
 use crate::errors::ErrorState;
+use crate::errors::NodeLaunch;
 use crate::helper::Helper;
 use crate::helper::Process;
 use crate::helper::ProcessName;
@@ -784,9 +786,8 @@ impl App {
         app.show_start_warnings();
         // An error stops the auto-start, so a [--tray] start shows the window
         // with the error.
-        if app.error_state.error && app.window_state == WindowState::StartingInTray {
-            app.window_state = WindowState::Visible;
-            app.start_in_tray_flag = false;
+        if app.error_state.error {
+            app.show_tray_start_window();
         }
 
         info!("App ... OK");
@@ -851,6 +852,41 @@ impl App {
         let xmrig = &mut self.state.xmrig;
         xmrig.max_threads = self.max_threads;
         xmrig.current_threads = xmrig.current_threads.min(self.max_threads);
+    }
+    fn show_tray_start_window(&mut self) {
+        if self.window_state == WindowState::StartingInTray {
+            self.window_state = WindowState::Visible;
+            self.start_in_tray_flag = false;
+        }
+    }
+    pub fn launch_node(&mut self, launch: NodeLaunch) {
+        if self.state.node.unconfirmed_external_bind() {
+            // A daemon has no window to ask in.
+            if self.daemon {
+                warn!(
+                    "Gupax | Node RPC bind IP [api_ip] is outside this machine! This RPC has no restriction: anyone who can reach this address can control the Node. Set [confirmed_external_bind = true] under [node] in the state file to allow it. Skipping the Node..."
+                );
+                return;
+            }
+            let warning = ErrorButtons::ConfirmExternalBind(launch);
+            self.error_state
+                .set(NODE_EXTERNAL_BIND, ErrorFerris::Cute, warning);
+            self.show_tray_start_window();
+            return;
+        }
+        let (helper, path) = (&self.helper, &self.state.gupax.absolute_node_path);
+        match launch {
+            NodeLaunch::Start => {
+                Helper::start_node(helper, &self.state.node, path, &self.os_data_path)
+            }
+            NodeLaunch::Restart => {
+                Helper::restart_node(helper, &self.state.node, path, &self.os_data_path);
+            }
+            NodeLaunch::None => (),
+        }
+    }
+    pub fn confirm_external_bind(&mut self) {
+        self.persist_flag(|state| state.node.confirmed_external_bind = true);
     }
     // [og] follows its saved lists, so that only a change of the user shows as unsaved.
     pub fn follow_entries(&mut self) {
@@ -1462,5 +1498,218 @@ mod test {
             long
         ));
         assert!(!auto_start(|_| (), Duration::from_millis(300)));
+    }
+
+    // An advanced Node bound to `api_ip`, whose start fails at once.
+    fn node_bound_to(api_ip: &str, dir: &std::path::Path) -> App {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.state.node.simple = false;
+        app.state.node.api_ip = api_ip.to_string();
+        app.state.gupax.absolute_node_path = dir.join("missing");
+        // An empty data folder puts the ban list of a node start in the crate folder.
+        app.os_data_path = dir.to_path_buf();
+        app
+    }
+
+    fn node_started(app: &App) -> bool {
+        app.node.lock().unwrap().state != crate::helper::ProcessState::Dead
+    }
+
+    #[test]
+    fn node_bound_on_this_machine_or_by_other_options_starts_without_the_warning() {
+        use crate::errors::NodeLaunch;
+
+        let dir = tempfile::tempdir().unwrap();
+        let setups: [fn(&mut App); 3] = [
+            |app| app.state.node.api_ip = "LocalHost".to_string(),
+            |app| app.state.node.simple = true,
+            |app| app.state.node.arguments = "--confirm-external-bind".to_string(),
+        ];
+        for setup in setups {
+            let mut app = node_bound_to("192.168.1.6", dir.path());
+            setup(&mut app);
+            app.launch_node(NodeLaunch::Start);
+            assert!(!app.error_state.error);
+            assert!(node_started(&app));
+        }
+    }
+
+    // One pass of the error screen.
+    fn error_screen(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        key: crate::app::keys::KeyPressed,
+    ) -> egui::accesskit::TreeUpdate {
+        ctx.enable_accesskit();
+        let states = crate::app::eframe_impl::ProcessStatesGui::new(app);
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.quit_error_panel(ui, &states, &key));
+        let tree = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        tree
+    }
+
+    fn click(app: &mut App, label: &str, key: crate::app::keys::KeyPressed) {
+        use crate::app::keys::KeyPressed;
+
+        let ctx = egui::Context::default();
+        let tree = error_screen(&ctx, app, Vec::new(), KeyPressed::None);
+        let events = vec![super::click_on(&tree, label)];
+        error_screen(&ctx, app, events, key);
+    }
+
+    #[test]
+    fn acknowledged_warning_goes_on_with_the_start_it_held() {
+        use crate::app::keys::KeyPressed;
+        use crate::errors::NodeLaunch;
+
+        let dir = tempfile::tempdir().unwrap();
+        // [Esc] in the pass of the click leaves the answer to the click.
+        for key in [KeyPressed::None, KeyPressed::Esc] {
+            let mut app = node_bound_to("192.168.1.6", dir.path());
+            app.launch_node(NodeLaunch::Start);
+            click(&mut app, "Bind the RPC outside this machine", key);
+            assert!(!app.error_state.error);
+            assert!(app.state.node.confirmed_external_bind);
+            assert_eq!(app.state.node.api_ip, "192.168.1.6");
+            assert!(node_started(&app));
+        }
+    }
+
+    #[test]
+    fn acknowledged_warning_goes_on_with_the_restart_it_held() {
+        use crate::app::keys::KeyPressed;
+        use crate::errors::NodeLaunch;
+        use crate::helper::{ProcessSignal, ProcessState};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node_bound_to("192.168.1.6", dir.path());
+        app.node.lock().unwrap().state = ProcessState::Alive;
+        app.launch_node(NodeLaunch::Restart);
+        click(
+            &mut app,
+            "Bind the RPC outside this machine",
+            KeyPressed::None,
+        );
+        assert_eq!(app.node.lock().unwrap().signal, ProcessSignal::Restart);
+        // Ends the thread of the restart.
+        app.node.lock().unwrap().state = ProcessState::Waiting;
+    }
+
+    #[test]
+    fn acknowledged_warning_of_a_left_field_starts_nothing() {
+        use crate::app::keys::KeyPressed;
+        use crate::errors::NodeLaunch;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node_bound_to("192.168.1.6", dir.path());
+        app.launch_node(NodeLaunch::None);
+        click(
+            &mut app,
+            "Bind the RPC outside this machine",
+            KeyPressed::None,
+        );
+        assert!(app.state.node.confirmed_external_bind);
+        assert!(!node_started(&app));
+    }
+
+    #[test]
+    fn cancelled_warning_binds_the_rpc_on_this_machine_without_a_start() {
+        use crate::app::keys::KeyPressed;
+        use crate::errors::NodeLaunch;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cancels: [fn(&mut App); 2] = [
+            |app| click(app, "Cancel", KeyPressed::None),
+            |app| {
+                error_screen(&egui::Context::default(), app, Vec::new(), KeyPressed::Esc);
+            },
+        ];
+        for cancel in cancels {
+            let mut app = node_bound_to("192.168.1.6", dir.path());
+            app.launch_node(NodeLaunch::Start);
+            cancel(&mut app);
+            assert!(!app.error_state.error);
+            assert!(!app.state.node.confirmed_external_bind);
+            assert_eq!(app.state.node.api_ip, "127.0.0.1");
+            assert!(!node_started(&app));
+        }
+    }
+
+    #[test]
+    fn acknowledged_warning_is_saved_at_once_without_the_unsaved_settings() {
+        use crate::disk::state::State;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node_bound_to("192.168.1.6", dir.path());
+        app.state_path = dir.path().join("state.toml");
+        State::save(&mut State::new(), &app.state_path).unwrap();
+        app.confirm_external_bind();
+        assert!(app.state.node.confirmed_external_bind);
+        assert!(app.og.lock().unwrap().node.confirmed_external_bind);
+        let saved = State::get(&app.state_path).unwrap();
+        assert!(saved.node.confirmed_external_bind);
+        assert_eq!(saved.node.api_ip, "127.0.0.1");
+    }
+
+    #[test]
+    fn auto_start_of_a_node_bound_outside_this_machine_waits_for_the_warning() {
+        use crate::disk::state::AutoStart;
+        use crate::errors::{ErrorButtons, NodeLaunch};
+        use crate::helper::ProcessName;
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = executable(dir.path(), ProcessName::Node);
+        for confirmed in [false, true] {
+            let mut app = node_bound_to("192.168.1.6", dir.path());
+            app.state.gupax.auto.crawl = false;
+            app.state.gupax.updates.notification_update = false;
+            app.state
+                .gupax
+                .auto
+                .enable(&AutoStart::Process(ProcessName::Node), true);
+            app.state.gupax.node_path = binary.display().to_string();
+            app.state.node.confirmed_external_bind = confirmed;
+            crate::inits::init_auto(&mut app, |_| false);
+            let warning = ErrorButtons::ConfirmExternalBind(NodeLaunch::Start);
+            assert_eq!(app.error_state.buttons == warning, !confirmed);
+            assert_eq!(node_started(&app), confirmed);
+        }
+    }
+
+    #[test]
+    fn daemon_starts_a_node_bound_outside_this_machine_only_once_acknowledged() {
+        use crate::errors::NodeLaunch;
+
+        let dir = tempfile::tempdir().unwrap();
+        for confirmed in [false, true] {
+            let mut app = node_bound_to("192.168.1.6", dir.path());
+            app.daemon = true;
+            app.state.node.confirmed_external_bind = confirmed;
+            app.launch_node(NodeLaunch::Start);
+            assert!(!app.error_state.error);
+            assert_eq!(node_started(&app), confirmed);
+        }
+    }
+
+    #[test]
+    fn warning_held_by_a_start_in_the_tray_shows_the_window() {
+        use crate::app::WindowState;
+        use crate::errors::NodeLaunch;
+
+        let dir = tempfile::tempdir().unwrap();
+        for confirmed in [false, true] {
+            let mut app = node_bound_to("192.168.1.6", dir.path());
+            app.window_state = WindowState::StartingInTray;
+            app.start_in_tray_flag = true;
+            app.state.node.confirmed_external_bind = confirmed;
+            app.launch_node(NodeLaunch::Start);
+            assert_eq!(app.window_state == WindowState::Visible, !confirmed);
+            assert_eq!(app.start_in_tray_flag, confirmed);
+        }
     }
 }

@@ -199,14 +199,18 @@ impl App {
         });
     }
 
+    pub(super) fn persist_gupax_flag(&mut self, set: impl Fn(&mut crate::disk::state::Gupax)) {
+        self.persist_flag(|state| set(&mut state.gupax));
+    }
+
     /// Write a setting Gupax decided by itself, and nothing else: the file
     /// gets this one change, so the tabs' unsaved edits stay unsaved, and
     /// [`App::og`] gets it too for [`App::diff`] and the Reset button.
-    pub(super) fn persist_gupax_flag(&mut self, set: impl Fn(&mut crate::disk::state::Gupax)) {
-        set(&mut self.state.gupax);
-        set(&mut self.og.lock().unwrap().gupax);
+    pub(super) fn persist_flag(&mut self, set: impl Fn(&mut crate::disk::state::State)) {
+        set(&mut self.state);
+        set(&mut self.og.lock().unwrap());
         let saved = crate::disk::state::State::get(&self.state_path).and_then(|mut on_disk| {
-            set(&mut on_disk.gupax);
+            set(&mut on_disk);
             crate::disk::state::State::save(&mut on_disk, &self.state_path)
         });
         if let Err(e) = saved {

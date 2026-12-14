@@ -193,12 +193,7 @@ pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
         } else {
             // enable hugepage on linux
             // sudo sysctl vm.nr_hugepages=3072
-            Helper::start_node(
-                &app.helper,
-                &app.state.node,
-                &app.state.gupax.absolute_node_path,
-                &app.os_data_path,
-            );
+            app.launch_node(crate::errors::NodeLaunch::Start);
         }
     } else {
         info!("Skipping auto-node...");

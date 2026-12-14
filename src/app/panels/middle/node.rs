@@ -44,7 +44,8 @@ impl Node {
         buffer: &mut String,
         file_window: &Arc<Mutex<FileWindow>>,
         ui: &mut egui::Ui,
-    ) {
+    ) -> bool {
+        let mut left_rpc_bind = false;
         ui.style_mut().override_text_style = Some(TextStyle::Body);
         let logo = Some(Image::from_bytes("bytes:/monero.png", BYTES_MONERO));
         header_tab(
@@ -137,7 +138,7 @@ impl Node {
                     egui::ScrollArea::horizontal().show(ui, |ui| {
                         ui.group(|ui| {
                             ui.vertical(|ui| {
-                                rpc_bind_field(&mut self.api_ip, ui);
+                                left_rpc_bind = rpc_bind_field(&mut self.api_ip, ui).1.lost_focus();
                                 rpc_port_field(&mut self.api_port, ui);
                                 ui.add_space(SPACE);
                                 zmq_bind_field(&mut self.zmq_ip, ui);
@@ -191,6 +192,7 @@ impl Node {
                 ui.add_space(SPACE);
             }
         });
+        left_rpc_bind
     }
 }
 
@@ -248,7 +250,7 @@ mod tests {
             };
             let mut output = self.ctx.run_ui(input, |ui| {
                 self.node
-                    .show(&process, &api, &mut buffer, &file_window, ui)
+                    .show(&process, &api, &mut buffer, &file_window, ui);
             });
             let update = output.platform_output.accesskit_update.take().unwrap();
             output.drop_without_applying_deltas();
