@@ -497,7 +497,7 @@ impl Helper {
                 // update xmrig to use xmrig-proxy if option enabled and local xmrig alive
                 // if the request was just sent, do not repeat it, let xmrig time to apply the change.
                 let pool = Pool::XmrigProxy(state.bind_port()); // get current port of xmrig-proxy
-                if (state.redirect_local_xmrig
+                if (state.redirects_local_xmrig()
                     && Self::off_proxy(pub_api_xmrig.lock().unwrap().pool.as_ref(), &pool)
                     && (process_xmrig.lock().unwrap().state == ProcessState::Alive
                         || process_xmrig.lock().unwrap().state == ProcessState::NotMining))
@@ -1712,5 +1712,60 @@ mod tests {
     fn xmrig_proxy_started_without_a_bind_address_listens_on_port_3333() {
         let options = custom_start_options("-o 127.0.0.1:3333 --user x");
         assert_eq!(options.bind_port(), 3333);
+    }
+
+    #[test]
+    fn xmrig_proxy_listens_on_127_0_0_1_through_it_or_an_ipv4_wildcard() {
+        for (proxy, listens) in [
+            (XmrigProxy::default(), true),
+            (advanced_bind(""), true),
+            (advanced_bind("0.0.0.0"), true),
+            (advanced_bind("127.0.0.1"), true),
+            (advanced_bind("LocalHost"), true),
+            (advanced_bind("127.0.0.2"), false),
+            (advanced_bind("192.168.1.5"), false),
+            (custom_start_options("-o 127.0.0.1:3333"), true),
+            (custom_start_options("-b 127.0.0.1:3356"), true),
+            (custom_start_options("-b 127.0.0.2:3356"), false),
+            (custom_start_options("--bind=192.168.1.5:3356"), false),
+            (
+                custom_start_options("-b 192.168.1.5:3356 -b 0.0.0.0:3356"),
+                !cfg!(target_os = "linux"),
+            ),
+            (
+                custom_start_options("-b 192.168.1.5:3356 -b 127.0.0.1:3356"),
+                true,
+            ),
+            (
+                custom_start_options("-b 0.0.0.0:3356 -b 192.168.1.5:3356"),
+                true,
+            ),
+            (
+                custom_start_options("-b 192.168.1.5:3356 -b 0.0.0.0:3357"),
+                false,
+            ),
+        ] {
+            let shown = format!("{} {}", proxy.ip, proxy.arguments);
+            assert_eq!(proxy.listens_on_localhost(), listens, "{shown}");
+        }
+    }
+
+    fn advanced_bind(ip: &str) -> XmrigProxy {
+        XmrigProxy {
+            simple: false,
+            ip: ip.to_string(),
+            ..XmrigProxy::default()
+        }
+    }
+
+    #[test]
+    fn xmrig_proxy_redirects_the_local_xmrig_only_to_an_address_it_listens_on() {
+        let off = XmrigProxy {
+            redirect_local_xmrig: false,
+            ..XmrigProxy::default()
+        };
+        assert!(XmrigProxy::default().redirects_local_xmrig());
+        assert!(!off.redirects_local_xmrig());
+        assert!(!advanced_bind("192.168.1.5").redirects_local_xmrig());
     }
 }
