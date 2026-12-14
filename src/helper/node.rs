@@ -407,10 +407,8 @@ impl Helper {
                 }
                 // No need to check output since monerod has a sufficient API
                 // Always update from output
-                if let Some(output) = &output_pub {
-                    debug!("Node Watchdog | Starting [update_from_output()]");
-                    PubNodeApi::update_from_output(pub_api, output, start.elapsed());
-                }
+                debug!("Node Watchdog | Starting [update_from_output()]");
+                PubNodeApi::update_from_output(pub_api, output_pub.as_ref(), start.elapsed());
                 // update data from api
                 debug!("Node Watchdog | Attempting HTTP API request...");
                 // need to construct the socket from String and possibly domain name
@@ -544,16 +542,16 @@ impl PubNodeApi {
     }
     pub fn update_from_output(
         public: &Arc<Mutex<Self>>,
-        output_pub: &Arc<Mutex<String>>,
+        output_pub: Option<&Arc<Mutex<String>>>,
         elapsed: std::time::Duration,
     ) {
         // 1. Take the process's current output buffer and combine it with Pub (if not empty)
-        let mut output_pub = output_pub.lock().unwrap();
+        let mut output_pub = output_pub.map(|output| output.lock().unwrap());
 
         {
             let mut public = public.lock().unwrap();
-            if !output_pub.is_empty() {
-                public.output.push_str(&std::mem::take(&mut *output_pub));
+            if let Some(output) = output_pub.as_mut().filter(|output| !output.is_empty()) {
+                public.output.push_str(&std::mem::take(&mut **output));
             }
             // Update uptime
             public.uptime = HumanTime::into_human(elapsed);
@@ -1291,6 +1289,15 @@ mod tests {
         });
         drop(held);
         start.join().unwrap();
+    }
+
+    #[test]
+    fn a_node_that_gupax_did_not_start_gets_its_uptime() {
+        let public = Arc::new(Mutex::new(PubNodeApi::new()));
+        let elapsed = Duration::from_secs(90);
+        PubNodeApi::update_from_output(&public, None, elapsed);
+        let uptime = public.lock().unwrap().uptime.clone();
+        assert_eq!(uptime, HumanTime::into_human(elapsed));
     }
 
     #[tokio::test]
