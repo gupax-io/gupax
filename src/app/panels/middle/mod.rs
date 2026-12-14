@@ -578,4 +578,26 @@ mod tests {
         set.set_nonblocking(true).unwrap();
         assert!(set.accept().is_err());
     }
+
+    #[test]
+    fn xmrig_proxy_tab_shows_its_port_reachable_only_while_the_proxy_runs() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        *app.proxy_port_reachable.lock().unwrap() = true;
+        let reachable = |app: &mut App| {
+            text(
+                &frame(&Context::default(), app, Vec::new()),
+                "Proxy port is",
+            )
+        };
+        assert_eq!(
+            reachable(&mut app),
+            "Proxy port is not reachable from outside the local network"
+        );
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
+        assert_eq!(
+            reachable(&mut app),
+            "Proxy port is reachable from outside the local network"
+        );
+    }
 }
