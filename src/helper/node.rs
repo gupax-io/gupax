@@ -32,7 +32,6 @@ use std::{
     time::{Duration, Instant},
 };
 use sysinfo::{MemoryRefreshKind, System};
-use tokio::spawn;
 
 use crate::{
     disk::state::{Node, StartOptionsMode, values},
@@ -339,7 +338,7 @@ impl Helper {
             let (stdout_reader, end) = crate::helper::output(Box::new(stdout_reader));
             output_end = end;
             stdin = Some(Box::new(stdin_writer));
-            spawn(enc!((output_pub) async move {
+            thread::spawn(enc!((output_pub) move || {
                 Self::read_pty_node(output_pub.unwrap(), stdout_reader);
             }));
         }

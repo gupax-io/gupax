@@ -790,7 +790,7 @@ impl Helper {
         let gupax_p2pool_api_c = Arc::clone(&gupax_p2pool_api);
         let p2pool_api_c = Arc::clone(&gui_api);
         let (stdout, output_end) = crate::helper::output(Box::new(stdout_reader));
-        tokio::spawn(async move {
+        thread::spawn(move || {
             Self::read_pty_p2pool(
                 output_parse,
                 output_pub,
@@ -1846,6 +1846,32 @@ mod tests {
         let output = &gui_api.lock().unwrap().output;
         let last = output.find("last").expect(output);
         assert!(output[last..].contains("Exit status: [Failed]"), "{output}");
+    }
+
+    #[test]
+    fn a_stop_ends_a_running_p2pool() {
+        // Runs until it is stopped.
+        let p2pool = shell("ping -n 30 127.0.0.1 >nul", "exec sleep 30");
+        let process = not_alive(ProcessName::P2pool);
+        let stopped = crate::helper::within(move || {
+            let watchdog = thread::spawn({
+                let process = Arc::clone(&process);
+                move || watch(process, &Arc::new(Mutex::new(PubP2poolApi::new())), p2pool)
+            });
+            let wait_for = |reached: fn(&Process) -> bool| {
+                while !reached(&process.lock().unwrap()) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            };
+            wait_for(Process::is_alive);
+            process.lock().unwrap().input.push(String::new());
+            // The watchdog takes the input in each pass, after its check of the signal.
+            wait_for(|process| process.input.is_empty());
+            assert!(Process::raise(&process, ProcessSignal::Stop));
+            watchdog.join().unwrap();
+            process.lock().unwrap().state
+        });
+        assert_eq!(stopped, ProcessState::Dead);
     }
 
     #[test]
