@@ -107,7 +107,7 @@ pub struct Helper {
     pub img_node: Arc<Mutex<ImgNode>>, // A static "image" of the data the Node started with
     pub img_p2pool: Arc<Mutex<ImgP2pool>>, // A static "image" of the data P2Pool started with
     pub img_xmrig: Arc<Mutex<ImgXmrig>>, // The data XMRig started with and its thread count
-    pub img_proxy: Arc<Mutex<ImgProxy>>, // A static "image" of the data XMRig started with
+    pub img_proxy: Arc<Mutex<ImgProxy>>, // The data XMRig-Proxy started with and the config changes sent to it
     pub_api_p2pool: Arc<Mutex<PubP2poolApi>>, // P2Pool API state (for Helper/P2Pool thread)
     pub_api_xmrig: Arc<Mutex<PubXmrigApi>>, // XMRig API state (for Helper/XMRig thread)
     pub_api_xp: Arc<Mutex<PubXmrigProxyApi>>, // XMRig-Proxy API state (for Helper/XMRig-Proxy thread)

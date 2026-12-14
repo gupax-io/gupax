@@ -264,7 +264,6 @@ impl Helper {
         path: &Path,
     ) {
         let state_p2pool = &state_p2pool.with_params_file(p2pool_path);
-        helper.lock().unwrap().xmrig_proxy.lock().unwrap().state = ProcessState::Middle;
 
         let mode = if state_proxy.simple {
             StartOptionsMode::Simple
@@ -283,6 +282,7 @@ impl Helper {
         );
         // store the data used for startup to make it available to the other processes.
         Helper::mutate_img_proxy(&helper.lock().unwrap().img_proxy, state_proxy);
+        helper.lock().unwrap().xmrig_proxy.lock().unwrap().state = ProcessState::Middle;
         let args = Self::build_xp_args(state_proxy, mode, p2pool_stratum_port);
         // Print arguments & user settings to console
         crate::disk::print_dash(&format!("XMRig-Proxy | Launch arguments: {args:#?}"));
@@ -1666,5 +1666,31 @@ mod tests {
         gupax.read(&connection(&xvb_pool()));
         let shown = gupax.api.lock().unwrap().pool.clone();
         assert!(matches!(shown, Some(Pool::XvBEurope(_))), "{shown:?}");
+    }
+
+    #[test]
+    fn a_starting_xmrig_proxy_counts_as_alive_only_once_its_image_is_written() {
+        let helper = Arc::new(Mutex::new(crate::helper::helper_with(Arc::new(
+            Mutex::new(ImgP2pool::new()),
+        ))));
+        let img = Arc::clone(&helper.lock().unwrap().img_proxy);
+        let process = Arc::clone(&helper.lock().unwrap().xmrig_proxy);
+        let state = XmrigProxy {
+            simple: false,
+            port: "3356".to_string(),
+            ..XmrigProxy::default()
+        };
+        let held = process.lock().unwrap();
+        let start = thread::spawn(move || {
+            let p2pool = P2pool::default();
+            Helper::start_xp(&helper, &state, &p2pool, Path::new("/"), Path::new("/"));
+        });
+        within(move || {
+            while img.lock().unwrap().port != 3356 {
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        drop(held);
+        start.join().unwrap();
     }
 }
