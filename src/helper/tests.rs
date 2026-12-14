@@ -674,6 +674,37 @@ Uptime         = 0h 2m 4s
     }
 
     #[test]
+    fn a_log_line_shared_by_the_watchdogs_is_written_under_the_name_of_its_process() {
+        testing_logger::setup();
+        let names = [
+            (ProcessName::Node, "Node"),
+            (ProcessName::P2pool, "P2Pool"),
+            (ProcessName::Xmrig, "XMRig"),
+            (ProcessName::XmrigProxy, "XMRig-Proxy"),
+            (ProcessName::Xvb, "XvB"),
+        ];
+        for (name, logged) in names {
+            let process = not_alive(name);
+            let start = spawn_piped(Command::new("/missing/binary"));
+            started(start, &mut process.lock().unwrap(), &mut String::new());
+            process.lock().unwrap().input = vec!["status".to_string()];
+            crate::helper::check_user_input(&process, &mut (Box::new(Vec::new()) as Box<_>));
+            let _ = Helper::path_to_string(Path::new("/missing/file"), name);
+            let lines = [
+                format!("{logged} Watchdog | Could not start: "),
+                format!("{logged} Watchdog | User input not empty, "),
+                format!("{logged} API | "),
+            ];
+            testing_logger::validate(|logs| {
+                for line in &lines {
+                    let logged = logs.iter().any(|log| log.body.starts_with(line));
+                    assert!(logged, "{line}");
+                }
+            });
+        }
+    }
+
+    #[test]
     fn a_binary_at_the_root_runs_in_no_folder() {
         let mut cmd = Command::new("/");
         run_in_folder_of(&mut cmd, Path::new("/"));

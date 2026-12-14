@@ -66,7 +66,7 @@ impl XmrigProxy {
             true,
         );
         // console output for log
-        debug!("Xmrig-Proxy Tab | Rendering [Console]");
+        debug!("XMRig-Proxy Tab | Rendering [Console]");
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.group(|ui| {
                 console(

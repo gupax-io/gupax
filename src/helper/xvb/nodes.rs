@@ -148,7 +148,7 @@ impl Pool {
                 &format!("XvB Pool ping, {xvb_pool} is online."),
                 ProcessName::Xvb,
             );
-            info!("ProcessState to Syncing after finding joinable node");
+            info!("XvB | ProcessState to Syncing after finding joinable node");
             // could be used by xmrig who signal that a node is not joignable
             // or by the start of xvb
             // next iteration of the loop of XvB process will verify if all conditions are met to be alive.

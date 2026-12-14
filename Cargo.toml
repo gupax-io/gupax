@@ -148,6 +148,7 @@ egui = {version="0.36.2", features=["callstack"]}
 mockito = "1.7.2"
 tempfile = "3.27.0"
 shell-escape = "0.1.5"
+testing_logger = "0.1.1"
 # egui = {git="https://github.com/emilk/egui", features=["callstack"]}
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

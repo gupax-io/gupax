@@ -134,7 +134,7 @@ impl Algorithm {
             timeframe: self.parameters.config.timeframe,
             min_time: self.parameters.config.minimum_time_send,
         };
-        info!("Run of a decision of the distribution algorithm");
+        info!("XvB | Run of a decision of the distribution algorithm");
 
         let started = Instant::now();
         if let Err(e) = distributor.run_decision(gui_api_xvb).await {
@@ -401,7 +401,7 @@ impl Algorithm {
             * (1.0 + (p2pool_buffer as f32 / 100.0)))
             - estimated_external_p2pool_hr;
         info!(
-            "Minimum HR required on P2Pool is {minimum_hr}H/s = P2Pool difficulty ({p2pool_difficulty}) / (PWS ({pws}) * SECONDS PER BLOCK ({second_per_block})) * (1.0 + (p2pool_buffer ({p2pool_buffer}) / 100)) - estimated external p2pool hr ({estimated_external_p2pool_hr})"
+            "XvB | Minimum HR required on P2Pool is {minimum_hr}H/s = P2Pool difficulty ({p2pool_difficulty}) / (PWS ({pws}) * SECONDS PER BLOCK ({second_per_block})) * (1.0 + (p2pool_buffer ({p2pool_buffer}) / 100)) - estimated external p2pool hr ({estimated_external_p2pool_hr})"
         );
         minimum_hr.max(0.0)
     }

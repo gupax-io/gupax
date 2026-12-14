@@ -218,16 +218,16 @@ impl Helper {
     pub fn stop_xp(helper: &Arc<Mutex<Self>>) {
         info!("XMRig-Proxy | Attempting to stop...");
         Process::raise(&helper.lock().unwrap().xmrig_proxy, ProcessSignal::Stop);
-        info!("locked signal ok");
-        info!("locked state ok");
+        info!("XMRig-Proxy | locked signal ok");
+        info!("XMRig-Proxy | locked state ok");
         let gui_api = Arc::clone(&helper.lock().unwrap().gui_api_xp);
-        info!("clone gui ok");
+        info!("XMRig-Proxy | clone gui ok");
         let pub_api = Arc::clone(&helper.lock().unwrap().pub_api_xp);
-        info!("clone pub ok");
+        info!("XMRig-Proxy | clone pub ok");
         *pub_api.lock().unwrap() = PubXmrigProxyApi::new();
-        info!("pub api reset ok");
+        info!("XMRig-Proxy | pub api reset ok");
         *gui_api.lock().unwrap() = PubXmrigProxyApi::new();
-        info!("gui api reset ok");
+        info!("XMRig-Proxy | gui api reset ok");
     }
     // The "restart frontend" to a "frontend" function.
     // Basically calls to kill the current xmrig-proxy, waits a little, then starts the below function in a a new thread, then exit.
@@ -247,7 +247,7 @@ impl Helper {
         thread::spawn(enc!((helper, state,  state_p2pool, path)move || {
             while helper.lock().unwrap().xmrig_proxy.lock().unwrap().state != ProcessState::Waiting
             {
-                warn!("XMRig-proxy | Want to restart but process is still alive, waiting...");
+                warn!("XMRig-Proxy | Want to restart but process is still alive, waiting...");
                 sleep!(1000);
             }
             // Ok, process is not alive, start the new one!
@@ -403,10 +403,10 @@ impl Helper {
         *gui_api.lock().unwrap() = PubXmrigProxyApi::new();
         // loop
         let start = process.lock().unwrap().start;
-        debug!("Xmrig-Proxy Watchdog | enabling verbose mode");
+        debug!("XMRig-Proxy Watchdog | enabling verbose mode");
         #[cfg(target_os = "windows")]
         if let Err(e) = write!(stdin, "v\r\n") {
-            error!("P2Pool Watchdog | STDIN error: {e}");
+            error!("XMRig-Proxy Watchdog | STDIN error: {e}");
         }
         #[cfg(target_family = "unix")]
         if let Err(e) = writeln!(stdin, "v") {
@@ -504,7 +504,7 @@ impl Helper {
                     && (first_loop || last_redirect_request.elapsed() > Duration::from_secs(5))
                 {
                     last_redirect_request = Instant::now();
-                    info!("redirect local xmrig instance to xmrig-proxy");
+                    info!("XMRig-Proxy Watchdog | redirect local xmrig instance to xmrig-proxy");
                     let hashrate_provider = HashrateProvider::Xmrig(
                         pub_api_xmrig.clone(),
                         xmrig_img.clone(),
@@ -524,7 +524,7 @@ impl Helper {
                 }
             } // locked are dropped here
             // do not use more than 1 second for the loop
-            sleep_end_loop(now, ProcessName::XmrigProxy).await;
+            sleep_end_loop(now, ProcessName::XmrigProxy.log_name()).await;
             if first_loop {
                 first_loop = false;
             }

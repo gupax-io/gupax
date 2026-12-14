@@ -119,7 +119,7 @@ impl Helper {
                     }
                 } else {
                     error!(
-                        "P2pool | PTY Getting data from status: Lines contains a Monero node but no value found: {line}"
+                        "P2Pool | PTY Getting data from status: Lines contains a Monero node but no value found: {line}"
                     );
                 }
             }
@@ -133,17 +133,17 @@ impl Helper {
                 if contains_yourhashrate(&line) {
                     if let Some(ehr) = estimated_hr(&line) {
                         debug!(
-                            "P2pool | PTY getting current estimated HR data from status: {ehr} KH/s"
+                            "P2Pool | PTY getting current estimated HR data from status: {ehr} KH/s"
                         );
                         // multiply by a thousand because value is given as kH/s instead H/s
                         gui_api.lock().unwrap().sidechain_ehr = ehr;
                         debug!(
-                            "P2pool | PTY getting current estimated HR data from status: {} H/s",
+                            "P2Pool | PTY getting current estimated HR data from status: {} H/s",
                             gui_api.lock().unwrap().sidechain_ehr
                         );
                     } else {
                         error!(
-                            "P2pool | PTY Getting data from status: Lines contains Your shares but no value found: {line}"
+                            "P2Pool | PTY Getting data from status: Lines contains Your shares but no value found: {line}"
                         );
                     }
                 }
@@ -151,12 +151,12 @@ impl Helper {
                     // update sidechain shares
                     if let Some(shares) = nb_current_shares(&line) {
                         debug!(
-                            "P2pool | PTY getting current shares data from status: {shares} share"
+                            "P2Pool | PTY getting current shares data from status: {shares} share"
                         );
                         gui_api.lock().unwrap().sidechain_shares = shares;
                     } else {
                         error!(
-                            "P2pool | PTY Getting data from status: Lines contains Your shares but no value found: {line}"
+                            "P2Pool | PTY Getting data from status: Lines contains Your shares but no value found: {line}"
                         );
                     }
                 }
@@ -982,7 +982,7 @@ impl Helper {
                     payout_sync::start(&mut api, &gupax_p2pool_api);
                 }
             }
-            sleep_end_loop(now, ProcessName::P2pool).await;
+            sleep_end_loop(now, ProcessName::P2pool.log_name()).await;
         }
 
         // 5. If loop broke, we must be done here.
