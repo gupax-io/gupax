@@ -280,6 +280,8 @@ impl Helper {
             process_p2pool.lock().unwrap().is_alive(),
             &p2pool_img.lock().unwrap(),
         );
+        // The port check of the previous run does not hold for this one.
+        *helper.lock().unwrap().proxy_port_reachable.lock().unwrap() = false;
         // store the data used for startup to make it available to the other processes.
         Helper::mutate_img_proxy(&helper.lock().unwrap().img_proxy, state_proxy);
         helper.lock().unwrap().xmrig_proxy.lock().unwrap().state = ProcessState::Middle;
@@ -1692,5 +1694,17 @@ mod tests {
         });
         drop(held);
         start.join().unwrap();
+    }
+
+    #[test]
+    fn a_starting_xmrig_proxy_drops_the_port_check_of_the_previous_run() {
+        let helper = Arc::new(Mutex::new(crate::helper::helper_with(Arc::new(
+            Mutex::new(ImgP2pool::new()),
+        ))));
+        let reachable = Arc::clone(&helper.lock().unwrap().proxy_port_reachable);
+        *reachable.lock().unwrap() = true;
+        let (state, p2pool) = (XmrigProxy::default(), P2pool::default());
+        Helper::start_xp(&helper, &state, &p2pool, Path::new("/"), Path::new("/"));
+        assert!(!*reachable.lock().unwrap());
     }
 }
