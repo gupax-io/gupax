@@ -3313,6 +3313,14 @@ mod tests {
     }
 
     #[test]
+    fn custom_options_threads_attached_to_their_letter_are_shown_in_the_status_tab() {
+        let img = Mutex::new(ImgXmrig::new());
+        let options = custom_start_options("-o pool.example.com:3333 -t6");
+        Helper::mutate_img_xmrig(&img, &options, 3333);
+        assert_eq!(img.lock().unwrap().threads, "6");
+    }
+
+    #[test]
     fn custom_options_without_threads_show_an_unknown_count() {
         let img = Mutex::new(ImgXmrig {
             threads: "2".to_string(),

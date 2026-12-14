@@ -1176,13 +1176,21 @@ impl XmrigProxy {
 // monerod, XMRig and XMRig-Proxy accept a long option value after `=` or as the next argument.
 pub fn option_values(arguments: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut last = "";
-    arguments.split_whitespace().map(move |arg| {
+    arguments.split_whitespace().flat_map(move |arg| {
         let option_value = match arg.split_once('=') {
             Some(option_value) if arg.starts_with("--") => option_value,
             _ => (last, arg),
         };
+        // XMRig and XMRig-Proxy also read a short option value attached to its letter, except in an
+        // argument that can be the value of the option before it.
+        let value_of_last = last.starts_with('-')
+            && (last.len() == 2 || last.starts_with("--") && !last.contains('='));
         last = arg;
-        option_value
+        let short = arg.starts_with('-') && !arg.starts_with("--") && !value_of_last;
+        let attached = (arg.char_indices().nth(2))
+            .filter(|_| short)
+            .map(|(value_at, _)| arg.split_at(value_at));
+        std::iter::once(option_value).chain(attached)
     })
 }
 
