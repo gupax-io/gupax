@@ -56,19 +56,12 @@ use super::{Helper, HumanNumber, HumanTime, Process};
 impl Helper {
     #[cold]
     #[inline(never)]
-    fn read_pty_node(
-        output_parse: Arc<Mutex<String>>,
-        output_pub: Arc<Mutex<String>>,
-        reader: Box<dyn std::io::Read + Send>,
-    ) {
+    fn read_pty_node(output_pub: Arc<Mutex<String>>, reader: Box<dyn std::io::Read + Send>) {
         let mut stdout = crate::helper::text_lines(reader);
 
         // Run a ANSI escape sequence filter.
         while let Some(Ok(line)) = stdout.next() {
             let line = strip_ansi_escapes::strip_str(line);
-            if let Err(e) = writeln!(output_parse.lock().unwrap(), "{line}") {
-                error!("Node PTY Parse | Output error: {e}");
-            }
             if let Err(e) = writeln!(output_pub.lock().unwrap(), "{line}") {
                 error!("Node PTY Pub | Output error: {e}");
             }
@@ -313,7 +306,6 @@ impl Helper {
         if ports_detected_local_node.is_none() {
             // 4. Spawn PTY read thread
             debug!("Node | Spawning PTY read thread...");
-            let output_parse = Arc::clone(&process.lock().unwrap().output_parse);
             output_pub = Some(Arc::clone(&process.lock().unwrap().output_pub));
             // 1b. Create command
             debug!("Node | Creating command...");
@@ -347,8 +339,8 @@ impl Helper {
             let (stdout_reader, end) = crate::helper::output(Box::new(stdout_reader));
             output_end = end;
             stdin = Some(Box::new(stdin_writer));
-            spawn(enc!((output_parse, output_pub) async move {
-                Self::read_pty_node(output_parse, output_pub.unwrap(), stdout_reader);
+            spawn(enc!((output_pub) async move {
+                Self::read_pty_node(output_pub.unwrap(), stdout_reader);
             }));
         }
         // set state
@@ -794,6 +786,18 @@ mod tests {
         let output = &gui_api.lock().unwrap().output;
         let last = output.find("last").expect(output);
         assert!(output[last..].contains("Exit status: [Failed]"), "{output}");
+    }
+
+    #[test]
+    fn lines_of_a_run_are_kept_for_the_console_only() {
+        let process = not_alive(ProcessName::Node);
+        watch(
+            &process,
+            &Arc::new(Mutex::new(PubNodeApi::new())),
+            shell("echo line", "echo line"),
+        );
+        let process = process.lock().unwrap();
+        assert!(process.output_parse.lock().unwrap().is_empty());
     }
 
     #[test]
