@@ -17,6 +17,7 @@ use crate::{
         p2pool::{ImgP2pool, stratum_port_of},
         xrig::xmrig_proxy::ImgProxy,
         xvb::algorithm::{AlgoConfig, ManualDonationLevel, ManualDonationMetric, XvbModeChoice},
+        xvb::nodes::Pool,
     },
 };
 //---------------------------------------------------------------------------------------------------- [State] Impl
@@ -1119,7 +1120,8 @@ impl XmrigProxy {
             values(&self.arguments, &["--bind", "-b"])
                 .next()
                 .and_then(|bind| bind.split(':').next_back()?.parse().ok())
-                .unwrap_or(PROXY_PORT_DEFAULT)
+                // XMRig-Proxy listens on port 3333 without a --bind address.
+                .unwrap_or(3333)
         } else {
             self.port.parse().unwrap_or(PROXY_PORT_DEFAULT)
         }
@@ -1131,6 +1133,14 @@ impl XmrigProxy {
             (img_proxy.port, img_proxy.api_port)
         } else {
             (self.bind_port(), self.api_port())
+        }
+    }
+    // The port of XMRig-Proxy in the pools that XMRig names. A stopped XMRig-Proxy leaves the
+    // port it shares with P2Pool to P2Pool.
+    pub fn pool_port(&self, alive: bool, img_proxy: &ImgProxy, p2pool_port: u16) -> u16 {
+        match self.current_ports(alive, img_proxy).0 {
+            port if !alive && port == p2pool_port => Pool::NO_PORT,
+            port => port,
         }
     }
 }

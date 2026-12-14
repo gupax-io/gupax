@@ -117,15 +117,14 @@ impl Helper {
                 && !provides
                 && !proxy_provides(&process_xp.lock().unwrap(), provides)
             {
-                let proxy_port = proxy_state
-                    .current_ports(
-                        process_xp.lock().unwrap().is_alive(),
-                        &proxy_img.lock().unwrap(),
-                    )
-                    .0;
                 let p2pool_port = p2pool_state.current_port(
                     process_p2pool.lock().unwrap().is_alive(),
                     &p2pool_img.lock().unwrap(),
+                );
+                let proxy_port = proxy_state.pool_port(
+                    process_xp.lock().unwrap().is_alive(),
+                    &proxy_img.lock().unwrap(),
+                    p2pool_port,
                 );
                 Pool::update_current_pool(
                     &line,
@@ -716,9 +715,12 @@ impl Helper {
         let hashrate_provider =
             HashrateProvider::Xmrig(gui_api.clone(), xmrig_img.clone(), client.clone());
         let proxy_alive = process_xp.lock().unwrap().is_alive();
-        let proxy_port = proxy_state
-            .current_ports(proxy_alive, &proxy_img.lock().unwrap())
-            .0;
+        let p2pool_port = p2pool_state.current_port(
+            process_p2pool.lock().unwrap().is_alive(),
+            &p2pool_img.lock().unwrap(),
+        );
+        let proxy_port =
+            proxy_state.pool_port(proxy_alive, &proxy_img.lock().unwrap(), p2pool_port);
         let mut start_pool = Self::own_p2pool(&xmrig_img.lock().unwrap().url, proxy_port);
         let mut mined_pool = None;
         loop {
@@ -1107,14 +1109,17 @@ impl PubXmrigApi {
         });
         if last.is_some_and(|line| XMRIG_REGEX.new_job.is_match(line)) {
             process.state.set_running(ProcessState::Alive);
+            let p2pool_port =
+                p2pool_state.current_port(process_p2pool.is_alive(), &p2pool_img.lock().unwrap());
+            let proxy_port = proxy_state.pool_port(
+                process_proxy.is_alive(),
+                &proxy_img.lock().unwrap(),
+                p2pool_port,
+            );
             // get the pool we mine on to put it on stats
-            if let Some(name_pool) = crate::regex::detect_pool_xmrig(
-                &output_parse,
-                proxy_state
-                    .current_ports(process_proxy.is_alive(), &proxy_img.lock().unwrap())
-                    .0,
-                p2pool_state.current_port(process_p2pool.is_alive(), &p2pool_img.lock().unwrap()),
-            ) {
+            if let Some(name_pool) =
+                crate::regex::detect_pool_xmrig(&output_parse, proxy_port, p2pool_port)
+            {
                 public.pool = Some(name_pool);
             }
         } else if last.is_some() {
@@ -3330,5 +3335,98 @@ mod tests {
             local_client(),
         );
         assert_eq!(xmrig.url_api_config(), "http://192.168.1.5:18089/1/config");
+    }
+
+    // XMRig-Proxy started with these options listens on the port of P2Pool.
+    fn proxy_without_bind() -> XmrigProxy {
+        XmrigProxy {
+            simple: false,
+            arguments: "-o pool.example:3333 --user x".to_string(),
+            ..XmrigProxy::default()
+        }
+    }
+
+    fn process(name: ProcessName, state: ProcessState) -> Arc<Mutex<Process>> {
+        let process = not_alive(name);
+        process.lock().unwrap().state = state;
+        process
+    }
+
+    // The states of P2Pool and of XMRig-Proxy, both set to the port of P2Pool, with the pool that
+    // XMRig mines on there. An XMRig-Proxy without a pool job leaves XvB on the console of XMRig.
+    fn on_shared_port() -> [(ProcessState, ProcessState, Pool); 4] {
+        use ProcessState::{Alive, Dead, NotMining};
+        let (p2pool, proxy) = (Pool::P2pool(P2POOL_PORT), Pool::XmrigProxy(P2POOL_PORT));
+        [
+            (Dead, Dead, p2pool.clone()),
+            (Alive, Dead, p2pool),
+            (Alive, NotMining, proxy.clone()),
+            (Dead, NotMining, proxy),
+        ]
+    }
+
+    fn proxy_on_p2pool_port() -> ImgProxy {
+        ImgProxy {
+            port: P2POOL_PORT,
+            ..ImgProxy::new()
+        }
+    }
+
+    #[test]
+    fn xmrig_shows_xmrig_proxy_on_a_port_it_shares_with_p2pool_only_while_it_runs() {
+        for (p2pool_state, proxy_state, pool) in on_shared_port() {
+            let xmrig = xmrig();
+            *xmrig.lock().unwrap().output_parse.lock().unwrap() =
+                "net      use pool 127.0.0.1:3333  127.0.0.1\n\
+                 net      new job from 127.0.0.1:3333 diff 402K algo rx/0 height 2241142\n"
+                    .to_string();
+            let p2pool = process(ProcessName::P2pool, p2pool_state);
+            let proxy = process(ProcessName::XmrigProxy, proxy_state);
+            let mut shown = PubXmrigApi::new();
+            PubXmrigApi::update_from_output(
+                &mut shown,
+                Duration::ZERO,
+                &mut xmrig.lock().unwrap(),
+                &p2pool.lock().unwrap(),
+                &proxy.lock().unwrap(),
+                &Arc::new(Mutex::new(proxy_on_p2pool_port())),
+                &Arc::new(Mutex::new(ImgP2pool::new())),
+                &proxy_without_bind(),
+                &P2pool::default(),
+            );
+            assert_eq!(shown.pool, Some(pool), "{p2pool_state:?} {proxy_state:?}");
+        }
+    }
+
+    #[test]
+    fn xvb_sees_xmrig_on_xmrig_proxy_on_a_port_it_shares_with_p2pool_only_while_it_runs() {
+        for (p2pool_state, proxy_state, pool) in on_shared_port() {
+            let xvb_api = Arc::new(Mutex::new(PubXvbApi::new()));
+            let line = "[2026-12-07 22:06:23.238]  net      use pool 127.0.0.1:3333  127.0.0.1\n";
+            Helper::read_pty_xmrig(
+                Arc::new(Mutex::new(String::new())),
+                Arc::new(Mutex::new(String::new())),
+                Box::new(std::io::Cursor::new(line)),
+                xvb(ProcessState::Alive),
+                process(ProcessName::XmrigProxy, proxy_state),
+                process(ProcessName::P2pool, p2pool_state),
+                &xvb_api,
+                &P2pool::default(),
+                &Arc::new(Mutex::new(ImgP2pool::new())),
+                &Arc::new(Mutex::new(proxy_on_p2pool_port())),
+                &proxy_without_bind(),
+            );
+            let held = xvb_api.lock().unwrap().current_pool.clone();
+            assert_eq!(held, Some(pool), "{p2pool_state:?} {proxy_state:?}");
+        }
+    }
+
+    #[test]
+    fn a_start_pool_on_the_port_of_xmrig_proxy_is_p2pool_while_the_proxy_is_stopped() {
+        let (proxy, img) = (proxy_without_bind(), proxy_on_p2pool_port());
+        let start_pool =
+            |alive| Helper::own_p2pool("127.0.0.1:3333", proxy.pool_port(alive, &img, P2POOL_PORT));
+        assert_eq!(start_pool(false), Some(Pool::P2pool(P2POOL_PORT)));
+        assert_eq!(start_pool(true), None);
     }
 }
