@@ -100,9 +100,6 @@ impl XmrigProxy {
                     Self::process_name().start_options_hint(),
                     START_OPTIONS_HOVER,
                 );
-                if !self.arguments.is_empty() {
-                    ui.disable();
-                }
                 ui.add_space(SPACE);
                 // ui.style_mut().spacing.icon_width_inner = width / 45.0;
                 // ui.style_mut().spacing.icon_width = width / 35.0;
@@ -119,88 +116,91 @@ impl XmrigProxy {
                 // need to show local ip address
                 // need to show public ip
 
-                debug!("XMRig-Proxy Tab | Rendering [Pool List] elements");
-                // let width = ui.available_width() - 10.0;
+                ui.add_enabled_ui(self.arguments.is_empty(), |ui| {
+                    debug!("XMRig-Proxy Tab | Rendering [Pool List] elements");
+                    // let width = ui.available_width() - 10.0;
                 let mut incorrect_input = false; // This will disable [Add/Delete] on bad input
-                // [Pool IP/Port]
-                egui::ScrollArea::horizontal()
-                    .id_salt("proxy_horizontal")
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.group(|ui| {
-                                // let width = width / 10.0;
-                                ui.vertical(|ui| {
-                                    if !self.name_field(ui) {
+                    // [Pool IP/Port]
+                    egui::ScrollArea::horizontal()
+                        .id_salt("proxy_horizontal")
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.group(|ui| {
+                                    // let width = width / 10.0;
+                                    ui.vertical(|ui| {
+                                        if !self.name_field(ui) {
                                         incorrect_input = false;
-                                    }
-                                    if !self.ip_field(ui) {
+                                        }
+                                        if !self.ip_field(ui) {
                                         incorrect_input = false;
-                                    }
-                                    if !self.rpc_port_field(ui) {
+                                        }
+                                        if !self.rpc_port_field(ui) {
                                         incorrect_input = false;
                                     }
                                     if !self.rig_field(ui) {
                                         incorrect_input = false;
-                                    }
-                                });
+                                        }
+                                    });
 
-                                ui.vertical(|ui| {
-                                    list_poolnode(
-                                        ui,
-                                        &mut (
-                                            &mut self.name,
-                                            &mut self.p2pool_ip,
-                                            &mut self.p2pool_port,
-                                            &mut self.rig,
-                                        ),
-                                        &mut self.selected_pool,
-                                        pool_vec,
-                                        incorrect_input,
-                                    );
+                                    ui.vertical(|ui| {
+                                        list_poolnode(
+                                            ui,
+                                            &mut (
+                                                &mut self.name,
+                                                &mut self.p2pool_ip,
+                                                &mut self.p2pool_port,
+                                                &mut self.rig,
+                                            ),
+                                            &mut self.selected_pool,
+                                            pool_vec,
+                                            incorrect_input,
+                                        );
+                                    });
                                 });
                             });
-                        });
-                        ui.add_space(5.0);
+                            ui.add_space(5.0);
 
-                        debug!("XMRig-Proxy Tab | Rendering [API/BIND] TextEdits");
-                        // [HTTP API IP/Port]
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    // HTTP API
-                                    self.api_ip_field(ui);
-                                    self.api_port_field(ui);
-                                    self.api_token_field(ui);
-                                    self.stratum_ip_field(ui);
-                                    self.stratum_port_field(ui);
-                                });
+                            debug!("XMRig-Proxy Tab | Rendering [API/BIND] TextEdits");
+                            // [HTTP API IP/Port]
+                            ui.group(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        // HTTP API
+                                        self.api_ip_field(ui);
+                                        self.api_port_field(ui);
+                                        self.api_token_field(ui);
+                                        self.stratum_ip_field(ui);
+                                        self.stratum_port_field(ui);
+                                    });
 
-                                ui.separator();
+                                    ui.separator();
 
-                                debug!("XMRig-Proxy Tab | Rendering [TLS/Keepalive] buttons");
-                                ui.vertical(|ui| {
-                                    // TLS/Keepalive
-                                    ui.horizontal(|ui| {
-                                        let width = (ui.available_width() / 2.0) - 11.0;
-                                        let height =
-                                            height_txt_before_button(ui, &TextStyle::Button) * 2.0;
-                                        let size = vec2(width, height);
-                                        ui.add_sized(
-                                            size,
-                                            Checkbox::new(&mut self.tls, "TLS Connection"),
-                                        )
-                                        .on_hover_text(XMRIG_TLS);
-                                        ui.separator();
-                                        ui.add_sized(
-                                            size,
-                                            Checkbox::new(&mut self.keepalive, "Keepalive"),
-                                        )
-                                        .on_hover_text(XMRIG_KEEPALIVE);
+                                    debug!("XMRig-Proxy Tab | Rendering [TLS/Keepalive] buttons");
+                                    ui.vertical(|ui| {
+                                        // TLS/Keepalive
+                                        ui.horizontal(|ui| {
+                                            let width = (ui.available_width() / 2.0) - 11.0;
+                                            let height =
+                                                height_txt_before_button(ui, &TextStyle::Button)
+                                                    * 2.0;
+                                            let size = vec2(width, height);
+                                            ui.add_sized(
+                                                size,
+                                                Checkbox::new(&mut self.tls, "TLS Connection"),
+                                            )
+                                            .on_hover_text(XMRIG_TLS);
+                                            ui.separator();
+                                            ui.add_sized(
+                                                size,
+                                                Checkbox::new(&mut self.keepalive, "Keepalive"),
+                                            )
+                                            .on_hover_text(XMRIG_KEEPALIVE);
+                                        });
                                     });
                                 });
                             });
                         });
-                    });
+                });
             }
         // show instructions to connect miners to the proxy
         ui.add_space(SPACE);

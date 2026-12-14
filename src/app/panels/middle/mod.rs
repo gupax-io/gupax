@@ -221,9 +221,13 @@ fn zmq_bind_field(field: &mut String, ui: &mut Ui) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::app::App;
+    use crate::app::Tab;
     use crate::app::eframe_impl::ProcessStatesGui;
+    use crate::app::keys::KeyPressed;
     use crate::app::submenu_enum::SubmenuP2pool;
     use crate::helper::ProcessState;
+    use egui::accesskit::{Role, TreeUpdate};
+    use egui::{Context, Event, RawInput};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -254,5 +258,43 @@ mod tests {
         std::fs::write(dir.path().join("other.conf"), "stratum 0.0.0.0:3335\n").unwrap();
         app.state.p2pool.arguments = "--params-file other.conf".to_string();
         assert_eq!(app.p2pool_stratum_port(&states, now), 3335);
+    }
+
+    fn frame(ctx: &Context, app: &mut App, events: Vec<Event>) -> TreeUpdate {
+        ctx.enable_accesskit();
+        let states = ProcessStatesGui::new(app);
+        let input = RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.middle_panel(ui, KeyPressed::None, &states));
+        let tree = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        tree
+    }
+
+    fn enabled(tree: &TreeUpdate, label: &str) -> bool {
+        (tree.nodes.iter())
+            .find(|(_, node)| {
+                matches!(node.role(), Role::Button | Role::CheckBox) && node.label() == Some(label)
+            })
+            .map(|(_, node)| !node.is_disabled())
+            .unwrap()
+    }
+
+    #[test]
+    fn xmrig_proxy_custom_start_options_disable_only_the_fields_they_replace() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        app.state.xmrig_proxy.simple = false;
+        app.state.xmrig_proxy.name = "New pool".to_string();
+        app.state.xmrig_proxy.arguments = "--bind 0.0.0.0:3355".to_string();
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
+        let tree = frame(&Context::default(), &mut app, Vec::new());
+        assert!(!enabled(&tree, "Add"));
+        assert!(enabled(&tree, "Auto Redirect local Xmrig to Xmrig-Proxy"));
+        assert!(enabled(&tree, "refresh ip"));
+        let check = "check if XMRig-Proxy is accessible outside of the local network";
+        assert!(enabled(&tree, check));
     }
 }
