@@ -1406,12 +1406,17 @@ pub(crate) fn helper_with(img_p2pool: Arc<Mutex<ImgP2pool>>) -> Helper {
 #[cfg(test)]
 fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
     let (sender, returned) = std::sync::mpsc::channel();
-    thread::spawn(move || {
+    let call = thread::spawn(move || {
         let _ = sender.send(call());
     });
-    returned
-        .recv_timeout(Duration::from_secs(20))
-        .expect("the call still waited after 20 s")
+    match returned.recv_timeout(Duration::from_secs(20)) {
+        Ok(value) => value,
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("the call still waited after 20 s"),
+        // A call that panicked dropped the sender.
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            std::panic::resume_unwind(call.join().unwrap_err())
+        }
+    }
 }
 
 #[cfg(test)]

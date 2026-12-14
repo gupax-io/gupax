@@ -30,7 +30,6 @@ use std::{
     thread,
     time::Instant,
 };
-use tokio::spawn;
 
 use crate::disk::state::{P2pool, StartOptionsMode, XmrigProxy};
 use crate::helper::localhost_ip;
@@ -63,7 +62,7 @@ impl Helper {
     #[cold]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    pub async fn read_pty_xp(
+    pub fn read_pty_xp(
         output_parse: Arc<Mutex<String>>,
         output_pub: Arc<Mutex<String>>,
         reader: impl Read,
@@ -387,9 +386,9 @@ impl Helper {
         #[cfg(target_os = "windows")]
         let mut child_pty = Some(child);
         let (stdout_reader, output_end) = crate::helper::output(Box::new(stdout_reader));
-        spawn(
-            enc!((pub_api_xvb, output_parse, output_pub, process_p2pool, p2pool_state, p2pool_img) async move {
-                Self::read_pty_xp(output_parse, output_pub, stdout_reader, process_xvb, &pub_api_xvb, process_p2pool, &p2pool_state, &p2pool_img).await;
+        thread::spawn(
+            enc!((pub_api_xvb, output_parse, output_pub, process_p2pool, p2pool_state, p2pool_img) move || {
+                Self::read_pty_xp(output_parse, output_pub, stdout_reader, process_xvb, &pub_api_xvb, process_p2pool, &p2pool_state, &p2pool_img);
             }),
         );
         let mut stdin: Box<dyn IoWrite + Send> = Box::new(stdin_writer);
@@ -946,7 +945,6 @@ mod tests {
     }
 
     // Returns once `process` waits for its new start, as the thread of a restart does.
-    // The watchdog thread ends later, once the output of XMRig-Proxy closed.
     fn wait_restart(process: &Mutex<Process>) {
         let restarted = Instant::now();
         while process.lock().unwrap().state != ProcessState::Waiting {
@@ -1358,7 +1356,7 @@ mod tests {
                     Arc::clone(&proxy.output_pub),
                 )
             };
-            crate::helper::block_on(Helper::read_pty_xp(
+            Helper::read_pty_xp(
                 parse,
                 shown,
                 lines.as_bytes(),
@@ -1367,7 +1365,7 @@ mod tests {
                 Arc::clone(&p2pool),
                 &P2pool::default(),
                 &p2pool_img,
-            ));
+            );
             PubXmrigProxyApi::update_from_output(
                 &mut self.api.lock().unwrap(),
                 Duration::ZERO,

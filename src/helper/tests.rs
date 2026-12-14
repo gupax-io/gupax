@@ -1060,7 +1060,7 @@ Uptime         = 0h 2m 4s
     #[test]
     fn xmrig_proxy_lines_show_as_text() {
         let output_pub = Arc::new(Mutex::new(String::new()));
-        futures::executor::block_on(Helper::read_pty_xp(
+        Helper::read_pty_xp(
             Arc::new(Mutex::new(String::new())),
             Arc::clone(&output_pub),
             std::io::Cursor::new(concat!(
@@ -1075,7 +1075,7 @@ Uptime         = 0h 2m 4s
             not_alive(ProcessName::P2pool),
             &P2pool::default(),
             &Arc::new(Mutex::new(ImgP2pool::new())),
-        ));
+        );
         assert_eq!(
             *output_pub.lock().unwrap(),
             " * ABOUT XMRig-Proxy/6.22\nnew job from pool\nend\n"
@@ -1133,5 +1133,41 @@ Uptime         = 0h 2m 4s
         let helper = helper.lock().unwrap();
         assert_eq!(*helper.ip_public.lock().unwrap(), Some(Ipv4Addr::LOCALHOST));
         assert!(*helper.proxy_port_reachable.lock().unwrap());
+    }
+
+    // Each of these tests runs a watchdog on a process that keeps its output open. Here they
+    // run in a process whose runtimes get one worker thread, as on a machine with one CPU
+    // thread.
+    #[test]
+    fn watchdogs_run_while_the_read_of_the_output_blocks() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let tests = [
+            "helper::node::tests::the_rpc_is_asked_at_the_host_of_the_image",
+            "helper::p2pool::tests::a_stop_ends_a_running_p2pool",
+            "helper::xrig::xmrig_proxy::tests::xmrig_proxy_leaves_p2pool_unlocked_while_its_api_answers",
+        ];
+        let runs = tests.map(|test| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test])
+                .env("TOKIO_WORKER_THREADS", "1")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        let start = Instant::now();
+        let outputs = runs.map(|mut run| {
+            while run.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(15) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = run.kill();
+            let output = run.wait_with_output().unwrap();
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        });
+        for (test, output) in tests.iter().zip(outputs) {
+            assert!(output.contains("1 passed"), "{test}: {output}");
+        }
     }
 }
