@@ -305,6 +305,30 @@ mod tests {
         assert!(enabled(&tree, check));
     }
 
+    fn command_field_enabled(app: &mut App) -> bool {
+        let tree = frame(&Context::default(), app, Vec::new());
+        (tree.nodes.iter())
+            .find(|(_, node)| {
+                node.placeholder()
+                    .is_some_and(|hint| hint.starts_with("Commands:"))
+            })
+            .map(|(_, node)| !node.is_disabled())
+            .unwrap()
+    }
+
+    #[test]
+    fn the_command_field_of_the_node_is_disabled_while_gupax_watches_a_node_it_did_not_start() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::Node;
+        app.state.node.simple = false;
+        app.node.lock().unwrap().state = ProcessState::Alive;
+        assert!(command_field_enabled(&mut app));
+        app.node.lock().unwrap().external = true;
+        assert!(!command_field_enabled(&mut app));
+        app.node.lock().unwrap().state = ProcessState::Dead;
+        assert!(command_field_enabled(&mut app));
+    }
+
     fn add_enabled(app: &mut App) -> bool {
         enabled(&frame(&Context::default(), app, Vec::new()), "Add")
     }

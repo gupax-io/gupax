@@ -22,7 +22,7 @@ use crate::app::panels::middle::{rpc_bind_field, rpc_port_field, zmq_bind_field,
 use crate::utils::constants::BYTES_MONERO;
 use crate::{
     NODE_BAN_LIST, NODE_DNS_BLOCKLIST, NODE_DNS_CHECKPOINT, NODE_FULL_MEM, NODE_INPUT,
-    NODE_PRUNNING, NODE_URL, START_OPTIONS_HOVER,
+    NODE_INPUT_DETECTED, NODE_PRUNNING, NODE_URL, START_OPTIONS_HOVER,
 };
 use egui::{Image, TextStyle};
 use std::sync::{Arc, Mutex};
@@ -66,13 +66,22 @@ impl Node {
                 );
                 if !self.simple {
                     ui.separator();
-                    input_args_field(
-                        ui,
-                        buffer,
-                        process,
-                        r#"Commands: help, status, set_log <level>, diff"#,
-                        NODE_INPUT,
-                    );
+                    // Gupax holds the input of a node only when it started it.
+                    let detected = {
+                        let process = process.lock().unwrap();
+                        process.external && process.is_alive()
+                    };
+                    ui.add_enabled_ui(!detected, |ui| {
+                        input_args_field(
+                            ui,
+                            buffer,
+                            process,
+                            r#"Commands: help, status, set_log <level>, diff"#,
+                            NODE_INPUT,
+                        );
+                    })
+                    .response
+                    .on_disabled_hover_text(NODE_INPUT_DETECTED);
                 }
             });
             //---------------------------------------------------------------------------------------------------- [Advanced] Console
