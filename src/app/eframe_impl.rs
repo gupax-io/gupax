@@ -535,6 +535,7 @@ pub struct ProcessStateGui {
     pub waiting: bool,
     // XMRig starts behind an admin prompt, which a Stop cancels.
     pub cancelable: bool,
+    pub external: bool,
 }
 
 impl ProcessStateGui {
@@ -544,6 +545,7 @@ impl ProcessStateGui {
             alive: process.is_alive(),
             waiting: process.is_waiting(),
             cancelable: process.name == ProcessName::Xmrig && process.is_starting(),
+            external: process.external,
             state: process.state,
         }
     }
