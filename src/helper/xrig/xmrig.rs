@@ -169,17 +169,26 @@ impl Helper {
         p2pool_path: &Path,
         state_proxy: &XmrigProxy,
         path: &Path,
-    ) {
+    ) -> bool {
         info!("XMRig | Attempting to restart...");
-        Process::raise(&helper.lock().unwrap().xmrig, ProcessSignal::Restart);
+        if !Process::request_restart(&helper.lock().unwrap().xmrig, "XMRig") {
+            return false;
+        }
 
         let path = path.to_path_buf();
         let p2pool_path = p2pool_path.to_path_buf();
         // This thread lives to wait, start xmrig then die.
         thread::spawn(enc!((helper, state, state_p2pool, state_proxy)move || {
-            while helper.lock().unwrap().xmrig.lock().unwrap().state != ProcessState::Waiting {
+            let ready = || helper.lock().unwrap().xmrig.lock().unwrap().restart_ready();
+            let mut starts = ready();
+            while starts.is_none() {
                 warn!("XMRig | Want to restart but process is still alive, waiting...");
                 sleep!(1000);
+                starts = ready();
+            }
+            if starts == Some(false) {
+                info!("XMRig | Restart ... cancelled");
+                return;
             }
             // Ok, process is not alive, start the new one!
             info!("XMRig | Old process seems dead, starting new one!");
@@ -187,6 +196,7 @@ impl Helper {
             Self::start_xmrig(&helper, &state, &state_p2pool, &p2pool_path, &state_proxy, &path);
         }));
         info!("XMRig | Restart ... OK");
+        true
     }
 
     fn restart_state(

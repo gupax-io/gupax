@@ -68,9 +68,11 @@ impl Helper {
         p2pool_path: &Path,
         state_xmrig: &crate::disk::state::Xmrig,
         state_xp: &crate::disk::state::XmrigProxy,
-    ) {
+    ) -> bool {
         info!("XvB | Attempting to restart...");
-        Process::raise(&helper.lock().unwrap().xvb, ProcessSignal::Restart);
+        if !Process::request_restart(&helper.lock().unwrap().xvb, "XvB") {
+            return false;
+        }
         let helper = helper.clone();
         let state_xvb = state_xvb.clone();
         let state_p2pool = state_p2pool.clone();
@@ -79,9 +81,16 @@ impl Helper {
         let state_xp = state_xp.clone();
         // This thread lives to wait, start XvB then die.
         thread::spawn(move || {
-            while helper.lock().unwrap().xvb.lock().unwrap().state != ProcessState::Waiting {
+            let ready = || helper.lock().unwrap().xvb.lock().unwrap().restart_ready();
+            let mut starts = ready();
+            while starts.is_none() {
                 warn!("XvB | Want to restart but process is still alive, waiting...");
                 sleep!(1000);
+                starts = ready();
+            }
+            if starts == Some(false) {
+                info!("XvB | Restart ... cancelled");
+                return;
             }
             // Ok, process is not alive, start the new one!
             info!("XvB | Old process seems dead, starting new one!");
@@ -95,6 +104,7 @@ impl Helper {
             );
         });
         info!("XvB | Restart ... OK");
+        true
     }
     pub fn start_xvb(
         helper: &Arc<Mutex<Self>>,

@@ -1014,6 +1014,122 @@ Uptime         = 0h 2m 4s
         assert_eq!(process.lock().unwrap().state, ProcessState::Alive);
     }
 
+    // A restart that waits for its start: after the end of its run, then of a process that had
+    // exited.
+    fn pending_restarts(name: ProcessName) -> [Arc<Mutex<Process>>; 2] {
+        let ended = signalled(ProcessSignal::Restart);
+        ended.lock().unwrap().name = name;
+        ended.lock().unwrap().state = ProcessState::Waiting;
+        let exited = not_alive(name);
+        assert!(Process::raise(&exited, ProcessSignal::Restart));
+        [ended, exited]
+    }
+
+    #[test]
+    fn a_restart_raised_while_a_restart_is_pending_is_left_to_it() {
+        for name in [ProcessName::P2pool, ProcessName::Xvb] {
+            for process in pending_restarts(name) {
+                assert!(!Process::raise(&process, ProcessSignal::Restart), "{name}");
+                assert_eq!(
+                    process.lock().unwrap().state,
+                    ProcessState::Waiting,
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_raised_while_a_restart_is_pending_ends_it() {
+        for name in [ProcessName::P2pool, ProcessName::Xvb] {
+            for process in pending_restarts(name) {
+                assert!(Process::raise(&process, ProcessSignal::Stop), "{name}");
+                let process = process.lock().unwrap();
+                assert_eq!(process.state, ProcessState::Dead, "{name}");
+                assert_eq!(process.signal, ProcessSignal::None, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_signal_reaches_xvb_while_it_checks_its_pool() {
+        for signal in [ProcessSignal::Stop, ProcessSignal::Restart] {
+            let process = not_alive(ProcessName::Xvb);
+            process.lock().unwrap().state = ProcessState::Waiting;
+            assert!(Process::raise(&process, signal.clone()));
+            assert_eq!(process.lock().unwrap().signal, signal);
+            assert_eq!(process.lock().unwrap().state, ProcessState::Middle);
+        }
+    }
+
+    // Asks each process of `helper` for a restart and tells which requests were taken.
+    fn request_restarts(helper: &Arc<Mutex<Helper>>) -> [bool; 5] {
+        use crate::disk::state::{Node, Xmrig, Xvb};
+        let path = Path::new("");
+        // An empty data folder puts the ban list of a node start in the crate folder.
+        let data_dir = tempfile::tempdir().unwrap();
+        let (node, p2pool, xmrig) = (Node::default(), P2pool::default(), Xmrig::default());
+        let (proxy, xvb) = (XmrigProxy::default(), Xvb::default());
+        let (hosts, crawler) = (
+            Arc::new(Mutex::new(vec![])),
+            crate::helper::crawler::Crawler::new(),
+        );
+        [
+            Helper::restart_node(helper, &node, path, data_dir.path()),
+            Helper::restart_p2pool(helper, &p2pool, &node, path, hosts, false, &crawler),
+            Helper::restart_xmrig(helper, &xmrig, &p2pool, path, &proxy, path),
+            Helper::restart_xp(helper, &proxy, &p2pool, path, path),
+            Helper::restart_xvb(helper, &xvb, &p2pool, path, &xmrig, &proxy),
+        ]
+    }
+
+    fn processes(helper: &Helper) -> [Arc<Mutex<Process>>; 5] {
+        [
+            &helper.node,
+            &helper.p2pool,
+            &helper.xmrig,
+            &helper.xmrig_proxy,
+            &helper.xvb,
+        ]
+        .map(Arc::clone)
+    }
+
+    #[test]
+    fn a_restart_request_leaves_the_start_to_a_pending_restart() {
+        let helper = crate::helper::helper_with(Arc::new(Mutex::new(ImgP2pool::new())));
+        for process in processes(&helper) {
+            let mut process = process.lock().unwrap();
+            process.state = ProcessState::Waiting;
+            process.signal = ProcessSignal::Restart;
+        }
+        assert_eq!(request_restarts(&Arc::new(Mutex::new(helper))), [false; 5]);
+    }
+
+    #[test]
+    fn a_stop_ends_the_thread_of_a_restart_with_no_start() {
+        let helper = crate::helper::helper_with(Arc::new(Mutex::new(ImgP2pool::new())));
+        let restarted = processes(&helper);
+        for process in &restarted {
+            process.lock().unwrap().state = ProcessState::Alive;
+        }
+        let helper = Arc::new(Mutex::new(helper));
+        assert_eq!(request_restarts(&helper), [true; 5]);
+        for process in &restarted {
+            // As the watchdog that ends the run for a Stop.
+            process.lock().unwrap().cancel_start();
+        }
+        // The thread of a restart holds the helper until it ends.
+        let waited = Instant::now();
+        while Arc::strong_count(&helper) > 1 {
+            assert!(waited.elapsed() < Duration::from_secs(20));
+            thread::sleep(Duration::from_millis(10));
+        }
+        for process in &restarted {
+            let process = process.lock().unwrap();
+            assert_eq!(process.state, ProcessState::Dead, "{}", process.name);
+        }
+    }
+
     #[test]
     fn a_stop_in_progress_keeps_its_state() {
         let process = signalled(ProcessSignal::Stop);

@@ -237,11 +237,22 @@ impl Process {
         // The XvB loop keeps running while its requests fail.
         let exited = process.state == ProcessState::Dead
             || process.state == ProcessState::Failed && process.name != ProcessName::Xvb;
+        // The thread of a pending restart starts the process. XvB also waits, with another
+        // signal, while its loop checks its pool.
+        let restarting =
+            process.state == ProcessState::Waiting && process.signal == ProcessSignal::Restart;
         if exited {
             if restart {
                 process.state = ProcessState::Waiting;
+                process.signal = signal;
             }
             restart
+        } else if restarting {
+            // A second restart request is left to the pending one, which a Stop ends.
+            if !restart {
+                process.cancel_start();
+            }
+            !restart
         } else if restart && process.external {
             // Only its owner restarts a node that Gupax did not start.
             false
@@ -250,6 +261,17 @@ impl Process {
             process.state = ProcessState::Middle;
             true
         }
+    }
+
+    // A restart request of the user. Tells whether its caller starts the process once the run
+    // ended.
+    pub fn request_restart(process: &Mutex<Process>, name: &str) -> bool {
+        let mut process = process.lock().unwrap();
+        let raised = Self::raise_held(&mut process, ProcessSignal::Restart);
+        if !raised && process.state == ProcessState::Waiting {
+            info!("{name} | Restart ... already pending");
+        }
+        raised
     }
 
     pub fn is_starting(&self) -> bool {
