@@ -1245,6 +1245,63 @@ Uptime         = 0h 2m 4s
     }
 
     #[test]
+    fn a_start_request_of_xmrig_drops_the_commands_of_the_previous_run() {
+        let process = not_alive(ProcessName::Xmrig);
+        process.lock().unwrap().input = vec!["exit".to_string()];
+        process.lock().unwrap().set_starting();
+        assert_eq!(process.lock().unwrap().input, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_restart_request_drops_the_commands_typed_before_it() {
+        for state in [ProcessState::Alive, ProcessState::Dead] {
+            let process = not_alive(ProcessName::Xmrig);
+            process.lock().unwrap().state = state;
+            process.lock().unwrap().input = vec!["exit".to_string()];
+            assert!(Process::request_restart(&process, "XMRig"));
+            assert_eq!(
+                process.lock().unwrap().input,
+                Vec::<String>::new(),
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_restart_request_of_p2pool_drops_the_commands_typed_before_it() {
+        let helper = crate::helper::helper_with(Arc::new(Mutex::new(ImgP2pool::new())));
+        let process = Arc::clone(&helper.p2pool);
+        process.lock().unwrap().state = ProcessState::Alive;
+        process.lock().unwrap().input = vec!["exit".to_string()];
+        assert!(Helper::restart_p2pool(
+            &Arc::new(Mutex::new(helper)),
+            &P2pool::default(),
+            &crate::disk::state::Node::default(),
+            Path::new(""),
+            Arc::new(Mutex::new(vec![])),
+            false,
+            &crate::helper::crawler::Crawler::new(),
+        ));
+        let mut process = process.lock().unwrap();
+        assert_eq!(process.input, Vec::<String>::new());
+        // Ends the thread of the restart.
+        process.cancel_start();
+    }
+
+    #[test]
+    fn a_command_typed_after_a_restart_request_is_kept_for_the_run_it_starts() {
+        let process = not_alive(ProcessName::Xmrig);
+        process.lock().unwrap().state = ProcessState::Alive;
+        Process::request_restart(&process, "XMRig");
+        let mut process = process.lock().unwrap();
+        process.input.push("v".to_string());
+        // Set by the watchdog of the run that ends.
+        process.state = ProcessState::Waiting;
+        process.set_starting();
+        assert_eq!(process.input, ["v"]);
+    }
+
+    #[test]
     fn a_failing_local_api_is_asked_once() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();

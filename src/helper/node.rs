@@ -260,6 +260,7 @@ impl Helper {
             // Set the ImgNode with ports that the Node started with
             *helper.lock().unwrap().img_node.lock().unwrap() = ImgNode::new(state, &mode);
             // The node counts as alive from its Middle state on, when its image gives its ports.
+            helper.lock().unwrap().node.lock().unwrap().drop_commands();
             helper.lock().unwrap().node.lock().unwrap().state = ProcessState::Middle;
             (args, ban_list_off) = Self::launch_args(state, mode, path, data_dir);
 
@@ -1302,6 +1303,21 @@ mod tests {
         });
         drop(held);
         start.join().unwrap();
+    }
+
+    #[test]
+    fn a_start_request_of_the_node_keeps_only_the_commands_typed_since_a_restart_request() {
+        for (state, kept) in [(ProcessState::Dead, 0), (ProcessState::Waiting, 1)] {
+            let img_p2pool = Arc::new(Mutex::new(crate::helper::p2pool::ImgP2pool::new()));
+            let helper = Arc::new(Mutex::new(crate::helper::helper_with(img_p2pool)));
+            let process = Arc::clone(&helper.lock().unwrap().node);
+            process.lock().unwrap().state = state;
+            process.lock().unwrap().input = vec!["status".to_string()];
+            let path = Path::new(crate::helper::NOT_A_BINARY);
+            let data_dir = tempfile::tempdir().unwrap();
+            Helper::start_node(&helper, &Node::default(), path, data_dir.path());
+            assert_eq!(process.lock().unwrap().input.len(), kept, "{state:?}");
+        }
     }
 
     #[test]

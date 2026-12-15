@@ -212,6 +212,7 @@ impl Helper {
         let run = {
             let helper = helper.lock().unwrap();
             let mut process = helper.p2pool.lock().unwrap();
+            process.drop_commands();
             if !Process::raise_held(&mut process, ProcessSignal::Restart) {
                 info!("P2Pool | Restart ... already pending");
                 return false;
@@ -326,6 +327,7 @@ impl Helper {
         };
         let helper = helper.lock().unwrap();
         *helper.img_p2pool.lock().unwrap() = img;
+        helper.p2pool.lock().unwrap().drop_commands();
         helper.p2pool.lock().unwrap().state = ProcessState::Middle;
     }
     #[tokio::main]
@@ -1850,6 +1852,20 @@ mod tests {
     }
 
     #[test]
+    fn a_start_request_of_p2pool_keeps_only_the_commands_typed_since_a_restart_request() {
+        for (state, kept) in [(ProcessState::Dead, 0), (ProcessState::Waiting, 1)] {
+            let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+                ImgP2pool::new(),
+            )))));
+            let process = Arc::clone(&helper.lock().unwrap().p2pool);
+            process.lock().unwrap().state = state;
+            process.lock().unwrap().input = vec!["status".to_string()];
+            Helper::set_middle_p2pool(&helper, &P2pool::default(), Path::new("/"));
+            assert_eq!(process.lock().unwrap().input.len(), kept, "{state:?}");
+        }
+    }
+
+    #[test]
     fn a_stop_ends_a_running_p2pool() {
         // Runs until it is stopped.
         let p2pool = shell("ping -n 30 127.0.0.1 >nul", "exec sleep 30");
@@ -2092,6 +2108,29 @@ mod tests {
             ));
             assert_eq!(p2pool.signal, signal);
         }
+    }
+
+    #[test]
+    fn a_switch_of_p2pool_to_the_local_node_keeps_the_commands_typed_before_it() {
+        let state = P2pool {
+            submenu: SubmenuP2pool::Simple,
+            local_node: false,
+            ..P2pool::default()
+        };
+        let mut gui_api = PubP2poolApi::new();
+        gui_api.prefer_local_node = true;
+        let mut node = Process::new(ProcessName::Node, String::new(), PathBuf::new());
+        node.state = ProcessState::Alive;
+        let mut p2pool = Process::new(ProcessName::P2pool, String::new(), PathBuf::new());
+        p2pool.state = ProcessState::Alive;
+        p2pool.input = vec!["status".to_string()];
+        assert!(Helper::switch_to_local_node(
+            &state,
+            &gui_api,
+            &node,
+            &mut p2pool
+        ));
+        assert_eq!(p2pool.input, ["status"]);
     }
 
     #[test]
