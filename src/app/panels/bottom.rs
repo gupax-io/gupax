@@ -262,12 +262,13 @@ impl crate::app::App {
                     process.stop(&self.helper);
                 }
                 ui.add(Separator::default().grow(0.0));
-                if key.is_up() && !wants_input
-                    || ui
-                        .add_sized(size, Button::new("⟲"))
-                        .on_hover_text(restart_msg)
-                        .clicked()
-                {
+                let restartable = !process.external;
+                let restart = ui.add_enabled_ui(restartable, |ui| {
+                    let button = ui.add_sized(size, Button::new("⟲"));
+                    let button = button.on_hover_text(restart_msg);
+                    button.on_disabled_hover_text(NODE_RESTART_DETECTED).clicked()
+                });
+                if restart.inner || restartable && key.is_up() && !wants_input {
                     let _ = self.og.lock().unwrap().update_absolute_path();
                     let _ = self.state.update_absolute_path();
                     // could improve this code with helper
@@ -877,5 +878,34 @@ mod tests {
         let mut xmrig = starting(ProcessName::Xmrig);
         xmrig.signal = ProcessSignal::Stop;
         assert!(!stopped_by_key(&xmrig));
+    }
+
+    // Whether the Restart button of the Node is enabled.
+    fn restart_enabled(app: &mut crate::app::App) -> bool {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let states = ProcessStatesGui::new(app);
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            app.bottom_panel(ui, &KeyPressed::None, false, &states)
+        });
+        let tree = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        (tree.nodes.iter())
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button && node.label() == Some("⟲")
+            })
+            .map(|(_, node)| !node.is_disabled())
+            .unwrap()
+    }
+
+    #[test]
+    fn restart_is_disabled_for_a_node_that_gupax_did_not_start() {
+        let now = std::time::Instant::now();
+        let mut app = crate::app::App::in_memory(now, sysinfo::System::new(), vec![]);
+        app.tab = Tab::Node;
+        app.node.lock().unwrap().state = ProcessState::Alive;
+        assert!(restart_enabled(&mut app));
+        app.node.lock().unwrap().external = true;
+        assert!(!restart_enabled(&mut app));
     }
 }
