@@ -184,10 +184,15 @@ impl Helper {
     #[inline(never)]
     // The "restart frontend" to a "frontend" function.
     // Basically calls to kill the current p2pool, waits a little, then starts the below function in a a new thread, then exit.
-    pub fn restart_node(helper: &Arc<Mutex<Self>>, state: &Node, path: &Path, data_dir: &Path) {
+    pub fn restart_node(
+        helper: &Arc<Mutex<Self>>,
+        state: &Node,
+        path: &Path,
+        data_dir: &Path,
+    ) -> bool {
         info!("Node | Attempting to restart...");
-        if !Process::raise(&helper.lock().unwrap().node, ProcessSignal::Restart) {
-            return;
+        if !Process::request_restart(&helper.lock().unwrap().node, "Node") {
+            return false;
         }
 
         let helper = Arc::clone(helper);
@@ -196,15 +201,23 @@ impl Helper {
         let data_dir = data_dir.to_path_buf();
         // This thread lives to wait, start p2pool then die.
         thread::spawn(move || {
-            while helper.lock().unwrap().node.lock().unwrap().state != ProcessState::Waiting {
+            let ready = || helper.lock().unwrap().node.lock().unwrap().restart_ready();
+            let mut starts = ready();
+            while starts.is_none() {
                 warn!("Node | Want to restart but process is still alive, waiting...");
                 sleep!(1000);
+                starts = ready();
+            }
+            if starts == Some(false) {
+                info!("Node | Restart ... cancelled");
+                return;
             }
             // Ok, process is not alive, start the new one!
             info!("Node | Old process seems dead, starting new one!");
             Self::start_node(&helper, &state, &path, &data_dir);
         });
         info!("Node | Restart ... OK");
+        true
     }
     #[cold]
     #[inline(never)]

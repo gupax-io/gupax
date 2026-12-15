@@ -213,6 +213,7 @@ impl Helper {
             let helper = helper.lock().unwrap();
             let mut process = helper.p2pool.lock().unwrap();
             if !Process::raise_held(&mut process, ProcessSignal::Restart) {
+                info!("P2Pool | Restart ... already pending");
                 return false;
             }
             process.runs
