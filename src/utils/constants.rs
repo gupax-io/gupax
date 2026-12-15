@@ -466,6 +466,7 @@ pub const LIST_CLEAR: &str = "Clear all current values";
 pub const NODE_RPC_PORT_DEFAULT: u16 = 18081;
 pub const NODE_ZMQ_PORT_DEFAULT: u16 = 18083;
 pub const NODE_INPUT: &str = "Send a command to Node";
+pub const NODE_INPUT_DETECTED: &str = "Gupax sends commands only to a Node that it started";
 pub const NODE_PRUNNING: &str = "Reduce the database size to a third. Does not have any security/privacy impact.If you have enough storage, a full node is preferable to make the network even more decentralized.";
 pub const NODE_START_DETECT_VALID: &str = "A monero Node has been detected running on your system.\n\nGupax can not start a Node if there is already one running on the same system.\nThis is a Node that can be used by Gupax for P2Pool.\n\nDo you want to use the already running Node ? You will have a limited control from Gupax.";
 pub const NODE_START_DETECT_NON_VALID: &str = "A monero Node has been detected running on your system.\n\nGupax can not start a Node if there is already one running on the same system.\nThis is a Node that can not be used by Gupax for P2Pool.\n\nYou will not be able to use P2Pool or start a Node from Gupax while this node is running.";
