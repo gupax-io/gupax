@@ -111,6 +111,7 @@ pub const P2POOL_SYNCING: &str =
 pub const NODE_ALIVE: &str = "Node is online and fully synchronized";
 pub const NODE_DEAD: &str = "Node is offline";
 pub const NODE_FAILED: &str = "Node is offline and failed when exiting";
+pub const NODE_UNRESPONSIVE: &str = "Node is online but its RPC stopped answering";
 pub const NODE_MIDDLE: &str = "Node is in the middle of (re)starting/stopping";
 pub const NODE_SYNCING: &str =
     "Node is still syncing. This indicator will turn GREEN when Node is ready";

@@ -154,7 +154,7 @@ impl Helper {
                                 );
                                 node_alive = false;
                             }
-                            if node_alive && process_node_status == ProcessState::Failed {
+                            if node_alive && node_failed(process_node_status) {
                                 notif(
                                     "The Monero Node is now in a failed state\nCheck your network",
                                 );
@@ -223,6 +223,10 @@ impl Helper {
     }
 }
 
+fn node_failed(node: ProcessState) -> bool {
+    matches!(node, ProcessState::Failed | ProcessState::Unresponsive)
+}
+
 // XvB also passes through the state Syncing after a check of its pool, while its miner mines.
 fn xvb_waits_for_miner(xvb: ProcessState, xmrig: ProcessState, proxy: ProcessState) -> bool {
     xvb == ProcessState::Syncing && xmrig != ProcessState::Alive && proxy != ProcessState::Alive
@@ -242,6 +246,13 @@ pub fn notif(body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_whose_rpc_stopped_answering_is_notified_as_failed() {
+        assert!(node_failed(ProcessState::Unresponsive));
+        assert!(node_failed(ProcessState::Failed));
+        assert!(!node_failed(ProcessState::Syncing));
+    }
 
     #[test]
     fn xvb_that_waits_for_a_miner_is_notified_as_stopped() {

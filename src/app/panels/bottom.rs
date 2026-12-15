@@ -156,7 +156,7 @@ impl crate::app::App {
 
         self.set_theme(ctx);
     }
-    fn status_process(process: &ProcessStateGui, ui: &mut Ui, width: f32) {
+    fn status_look(process: &ProcessStateGui) -> (Color32, &'static str) {
         let color;
         let hover_text = match process.state {
             Alive => {
@@ -189,6 +189,10 @@ impl crate::app::App {
                     ProcessName::Xvb => XVB_FAILED,
                 }
             }
+            Unresponsive if process.name == ProcessName::Node => {
+                color = RED;
+                NODE_UNRESPONSIVE
+            }
             Syncing | NotMining | Unresponsive => {
                 color = ORANGE;
                 match process.name {
@@ -210,6 +214,10 @@ impl crate::app::App {
                 }
             }
         };
+        (color, hover_text)
+    }
+    fn status_process(process: &ProcessStateGui, ui: &mut Ui, width: f32) {
+        let (color, hover_text) = Self::status_look(process);
         let text = format!("{} ⏺", process.name);
         ui.add_sized(
             [width, ui.available_height()],
@@ -827,6 +835,22 @@ mod tests {
         let mut process = Process::new(name, String::new(), PathBuf::new());
         process.state = ProcessState::Middle;
         process
+    }
+
+    #[test]
+    fn a_node_whose_rpc_stopped_answering_is_shown_in_red() {
+        let mut node = Process::new(ProcessName::Node, String::new(), PathBuf::new());
+        node.state = ProcessState::Unresponsive;
+        let look = crate::app::App::status_look(&ProcessStateGui::new(&node));
+        assert_eq!(look, (RED, NODE_UNRESPONSIVE));
+    }
+
+    #[test]
+    fn an_xvb_whose_pool_stopped_answering_is_shown_in_orange() {
+        let mut xvb = Process::new(ProcessName::Xvb, String::new(), PathBuf::new());
+        xvb.state = ProcessState::Unresponsive;
+        let look = crate::app::App::status_look(&ProcessStateGui::new(&xvb));
+        assert_eq!(look, (ORANGE, XVB_PUBLIC_ONLY));
     }
 
     #[test]

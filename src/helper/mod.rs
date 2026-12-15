@@ -344,6 +344,7 @@ pub enum ProcessState {
     // XvB: token or address are invalid even if syntax correct
     NotMining,
     // XvB: if pool of XvB become unusable (ex: offline).
+    // Node, RED: its process runs while its RPC stopped answering.
     Unresponsive,
 }
 
