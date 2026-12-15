@@ -267,6 +267,7 @@ impl Process {
     // ended.
     pub fn request_restart(process: &Mutex<Process>, name: &str) -> bool {
         let mut process = process.lock().unwrap();
+        process.drop_commands();
         let raised = Self::raise_held(&mut process, ProcessSignal::Restart);
         if !raised && process.state == ProcessState::Waiting {
             info!("{name} | Restart ... already pending");
@@ -279,8 +280,17 @@ impl Process {
     }
 
     pub fn set_starting(&mut self) {
+        self.drop_commands();
         self.state = ProcessState::Middle;
         self.reset_signal_on_start();
+    }
+
+    // The commands still queued were typed for the previous run. A restart request of the user
+    // begins the queue of the next run, whose start request finds the process waiting.
+    pub fn drop_commands(&mut self) {
+        if self.state != ProcessState::Waiting {
+            self.input.clear();
+        }
     }
 
     // A Stop cancelled the start, which leaves no watchdog.
@@ -1407,6 +1417,10 @@ fn sleeping() -> Child {
         .spawn()
         .unwrap()
 }
+
+// A start of this path fails, which ends its watchdog before it reads the commands.
+#[cfg(test)]
+pub(crate) const NOT_A_BINARY: &str = "/";
 
 #[cfg(test)]
 pub(crate) fn not_alive(name: ProcessName) -> Arc<Mutex<Process>> {

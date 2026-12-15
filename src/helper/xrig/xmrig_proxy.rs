@@ -293,6 +293,13 @@ impl Helper {
         *helper.lock().unwrap().proxy_port_reachable.lock().unwrap() = false;
         // store the data used for startup to make it available to the other processes.
         Helper::mutate_img_proxy(&helper.lock().unwrap().img_proxy, state_proxy);
+        helper
+            .lock()
+            .unwrap()
+            .xmrig_proxy
+            .lock()
+            .unwrap()
+            .drop_commands();
         helper.lock().unwrap().xmrig_proxy.lock().unwrap().state = ProcessState::Middle;
         let args = Self::build_xp_args(state_proxy, mode, p2pool_stratum_port);
         // Print arguments & user settings to console
@@ -1724,6 +1731,22 @@ mod tests {
         let (state, p2pool) = (XmrigProxy::default(), P2pool::default());
         Helper::start_xp(&helper, &state, &p2pool, Path::new("/"), Path::new("/"));
         assert!(!*reachable.lock().unwrap());
+    }
+
+    #[test]
+    fn a_start_request_of_xmrig_proxy_keeps_only_the_commands_typed_since_a_restart_request() {
+        for (state, kept) in [(ProcessState::Dead, 0), (ProcessState::Waiting, 1)] {
+            let helper = Arc::new(Mutex::new(crate::helper::helper_with(Arc::new(
+                Mutex::new(ImgP2pool::new()),
+            ))));
+            let process = Arc::clone(&helper.lock().unwrap().xmrig_proxy);
+            process.lock().unwrap().state = state;
+            process.lock().unwrap().input = vec!["status".to_string()];
+            let (settings, p2pool) = (XmrigProxy::default(), P2pool::default());
+            let path = Path::new(crate::helper::NOT_A_BINARY);
+            Helper::start_xp(&helper, &settings, &p2pool, Path::new("/"), path);
+            assert_eq!(process.lock().unwrap().input.len(), kept, "{state:?}");
+        }
     }
 
     #[test]
