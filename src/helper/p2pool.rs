@@ -80,38 +80,13 @@ impl Helper {
     ) {
         let mut stdout = crate::helper::text_lines(reader);
 
-        // Run a ANSI escape sequence filter for the first few lines.
-        let mut i = 0;
+        // The terminal writes escape sequences with the first lines that it shows.
+        let mut shown = 0usize;
         let mut status_output = false;
-        while let Some(Ok(line)) = stdout.next() {
-            let line = strip_ansi_escapes::strip_str(line);
-
-            // status could be present before 20 lines with a low verbosity value
-            if gui_api.lock().unwrap().status_command && contains_statuscommand(&line) {
-                status_output = true;
-                continue;
+        while let Some(Ok(mut line)) = stdout.next() {
+            if shown < 22 {
+                line = strip_ansi_escapes::strip_str(line);
             }
-            if status_output {
-                if contains_end_status(&line) {
-                    // end of status
-                    status_output = false;
-                    continue;
-                }
-            } else {
-                if let Err(e) = writeln!(output_parse.lock().unwrap(), "{line}") {
-                    error!("P2Pool PTY Parse | Output error: {e}");
-                }
-                if let Err(e) = writeln!(output_pub.lock().unwrap(), "{line}") {
-                    error!("P2Pool PTY Pub | Output error: {e}");
-                }
-                if i > 20 {
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        while let Some(Ok(line)) = stdout.next() {
             if contains_node(&line) {
                 if let Some(node) = p2pool_monero_node(&line) {
                     if gui_api.lock().unwrap().current_node.as_ref() != Some(&node) {
@@ -184,6 +159,7 @@ impl Helper {
             if let Err(e) = writeln!(output_pub.lock().unwrap(), "{line}") {
                 error!("P2Pool PTY Pub | Output error: {e}");
             }
+            shown += 1;
         }
     }
     //---------------------------------------------------------------------------------------------------- P2Pool specific
@@ -2427,5 +2403,37 @@ mod tests {
             .map(|host| host.node.ip.as_str())
             .collect();
         assert_eq!(ips, ["127.0.0.1", "198.51.100.7"]);
+    }
+
+    #[test]
+    fn a_status_answer_among_the_first_lines_of_p2pool_is_read() {
+        let output = "\
+\u{1b}[0m2024-03-25 21:31:20.0000 Log started
+2024-03-25 21:31:21.7919 SideChain status
+Monero node               = node2.monerodevs.org:RPC 18089:ZMQ 18084 (37.187.74.171)
+PPLNS window              = 2160 blocks (+79 uncles, 0 orphans)
+Your hashrate (pool-side) = 1.500 KH/s
+Your shares               = 3 blocks (+0 uncles, 0 orphans)
+2024-03-25 21:31:21.7920 P2PServer status
+Uptime         = 0h 2m 4s
+";
+        let gui_api = Arc::new(Mutex::new(PubP2poolApi::new()));
+        gui_api.lock().unwrap().status_command = true;
+        let shown = Arc::new(Mutex::new(String::new()));
+        Helper::read_pty_p2pool(
+            Arc::new(Mutex::new(String::new())),
+            Arc::clone(&shown),
+            Box::new(output.as_bytes()),
+            Arc::new(Mutex::new(GupaxP2poolApi::new())),
+            Arc::clone(&gui_api),
+        );
+        let gui_api = gui_api.lock().unwrap();
+        assert_eq!(gui_api.sidechain_shares, 3);
+        assert_eq!(gui_api.sidechain_ehr, 1500.0);
+        assert!(!gui_api.status_command);
+        let node = gui_api.current_node.as_ref().unwrap();
+        assert_eq!(node.ip, "node2.monerodevs.org");
+        let shown = shown.lock().unwrap();
+        assert_eq!(*shown, "2024-03-25 21:31:20.0000 Log started\n");
     }
 }
