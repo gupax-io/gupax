@@ -372,6 +372,8 @@ impl Helper {
         }
         // loop
         let start = process.lock().unwrap().start;
+        // The RPC is closed while the node starts.
+        let mut answered = false;
         info!("Node | Entering watchdog mode... woof!");
         loop {
             let now = Instant::now();
@@ -439,16 +441,21 @@ impl Helper {
                             debug!(
                                 "Node Watchdog | HTTP API request OK, attempting [update_from_priv()]"
                             );
-                            if priv_api.result.synchronized && priv_api.result.status == "OK" {
-                                process
-                                    .lock()
-                                    .unwrap()
-                                    .state
-                                    .set_running(ProcessState::Alive)
-                            }
+                            answered = true;
+                            let state =
+                                if priv_api.result.synchronized && priv_api.result.status == "OK" {
+                                    ProcessState::Alive
+                                } else {
+                                    ProcessState::Syncing
+                                };
+                            process.lock().unwrap().state.set_running(state);
                             PubNodeApi::update_from_priv(pub_api, priv_api);
                         }
                         Err(err) => {
+                            if answered {
+                                let unresponsive = ProcessState::Unresponsive;
+                                process.lock().unwrap().state.set_running(unresponsive);
+                            }
                             // if node is just starting, do not throw an error
                             match start.elapsed() {
                                 x if x < Duration::from_secs(30) => {}
@@ -1340,5 +1347,91 @@ mod tests {
         let late = late.expect("the request has no time limit").err().unwrap();
         let late = late.downcast_ref::<reqwest::Error>().unwrap();
         assert!(late.is_timeout(), "{late}");
+    }
+
+    // Runs the watchdog of a node whose RPC is `rpc` until the node is stopped.
+    fn watched(rpc: &mockito::ServerGuard) -> (Arc<Mutex<Process>>, thread::JoinHandle<()>) {
+        let img = ImgNode {
+            rpc_port: rpc.socket_address().port(),
+            ..ImgNode::default()
+        };
+        let (path, args) = shell("ping -n 30 127.0.0.1 >nul", "exec sleep 30");
+        let process = not_alive(ProcessName::Node);
+        let watchdog = thread::spawn({
+            let process = Arc::clone(&process);
+            move || {
+                Helper::spawn_node_watchdog(
+                    &process,
+                    &Arc::new(Mutex::new(PubNodeApi::new())),
+                    &Arc::new(Mutex::new(PubNodeApi::new())),
+                    args,
+                    path,
+                    Node::default(),
+                    None,
+                    &Arc::new(Mutex::new(System::new())),
+                    img,
+                    None,
+                )
+            }
+        });
+        (process, watchdog)
+    }
+
+    fn info(rpc: &mut mockito::ServerGuard, synchronized: bool) -> mockito::Mock {
+        let result = ResultNodeJson {
+            height: 1,
+            difficulty: 1,
+            database_size: 1,
+            free_space: 1,
+            nettype: "mainnet".to_string(),
+            outgoing_connections_count: 1,
+            incoming_connections_count: 0,
+            status: "OK".to_string(),
+            synchronized,
+        };
+        let info = serde_json::to_string(&PrivNodeApi { result }).unwrap();
+        rpc.mock("POST", "/json_rpc").with_body(info).create()
+    }
+
+    fn wait_for(process: &Arc<Mutex<Process>>, state: ProcessState) {
+        let process = Arc::clone(process);
+        crate::helper::within(move || {
+            while process.lock().unwrap().state != state {
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+    }
+
+    #[test]
+    fn the_state_of_a_running_node_follows_the_answers_of_its_rpc() {
+        let mut rpc = mockito::Server::new();
+        let synchronized = info(&mut rpc, true);
+        let (process, watchdog) = watched(&rpc);
+        wait_for(&process, ProcessState::Alive);
+        synchronized.remove();
+        wait_for(&process, ProcessState::Unresponsive);
+        // Its buttons stay those of a running node.
+        assert!(process.lock().unwrap().is_alive());
+        info(&mut rpc, false);
+        wait_for(&process, ProcessState::Syncing);
+        Process::raise(&process, ProcessSignal::Stop);
+        watchdog.join().unwrap();
+    }
+
+    #[test]
+    fn a_starting_node_keeps_its_state_while_its_rpc_is_closed() {
+        let mut rpc = mockito::Server::new();
+        let closed = rpc.mock("POST", "/json_rpc").with_status(500);
+        let closed = closed.expect_at_least(2).create();
+        let (process, watchdog) = watched(&rpc);
+        // The second request follows the pass that read the first answer.
+        crate::helper::within(move || {
+            while !closed.matched() {
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        assert_eq!(process.lock().unwrap().state, ProcessState::Syncing);
+        Process::raise(&process, ProcessSignal::Stop);
+        watchdog.join().unwrap();
     }
 }
