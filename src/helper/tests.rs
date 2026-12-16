@@ -1339,6 +1339,22 @@ Uptime         = 0h 2m 4s
         assert!(*helper.proxy_port_reachable.lock().unwrap());
     }
 
+    #[test]
+    fn a_proxy_port_check_looks_up_the_public_ipv6_address_then_checks_the_port() {
+        use std::net::{Ipv6Addr, TcpListener};
+
+        let proxy = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
+        let img_p2pool = Arc::new(Mutex::new(ImgP2pool::new()));
+        let helper = Arc::new(Mutex::new(crate::helper::helper_with(img_p2pool)));
+        let port = proxy.local_addr().unwrap().port();
+        Helper::proxy_port_reachable(&helper, port, async { Some(Ipv6Addr::LOCALHOST) });
+        let helper = helper.lock().unwrap();
+        let public = *helper.ip_public_v6.lock().unwrap();
+        assert_eq!(public, Some(Ipv6Addr::LOCALHOST));
+        assert!(*helper.proxy_port_reachable_v6.lock().unwrap());
+        assert!(!*helper.proxy_port_reachable.lock().unwrap());
+    }
+
     // Each of these tests runs a watchdog on a process that keeps its output open. Here they
     // run in a process whose runtimes get one worker thread, as on a machine with one CPU
     // thread.

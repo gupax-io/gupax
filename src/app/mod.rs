@@ -77,6 +77,7 @@ use serde::Serialize;
 use std::fs::remove_dir_all;
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
+use std::net::Ipv6Addr;
 use std::path::PathBuf;
 use std::process::exit;
 use std::sync::Arc;
@@ -182,7 +183,9 @@ pub struct App {
     pub proxy_img: Arc<Mutex<ImgProxy>>,
     pub ip_local: Arc<Mutex<Option<IpAddr>>>,
     pub ip_public: Arc<Mutex<Option<Ipv4Addr>>>,
+    pub ip_public_v6: Arc<Mutex<Option<Ipv6Addr>>>,
     pub proxy_port_reachable: Arc<Mutex<bool>>, // is the proxy port reachable from public ip ?
+    pub proxy_port_reachable_v6: Arc<Mutex<bool>>,
     pub crawler: Arc<Mutex<Crawler>>,
     // STDIN Buffer
     pub node_stdin: String, // The buffer between the node console and the [Helper]
@@ -360,7 +363,9 @@ impl App {
         let proxy_img = Arc::new(Mutex::new(ImgProxy::new()));
         let ip_local = Arc::new(Mutex::new(None));
         let ip_public = Arc::new(Mutex::new(None));
+        let ip_public_v6 = Arc::new(Mutex::new(None));
         let proxy_port_reachable = Arc::new(Mutex::new(false));
+        let proxy_port_reachable_v6 = Arc::new(Mutex::new(false));
         let ports_detected_local_node = Arc::new(Mutex::new(None));
         let notifications_api = Arc::new(Mutex::new(NotificationApi {
             notifications: vec![],
@@ -414,7 +419,9 @@ impl App {
                 Arc::new(Mutex::new(GupaxP2poolApi::new())),
                 ip_local.clone(),
                 ip_public.clone(),
+                ip_public_v6.clone(),
                 proxy_port_reachable.clone(),
+                proxy_port_reachable_v6.clone(),
                 ports_detected_local_node.clone(),
                 sysinfo.clone(),
                 notifications_api.clone(),
@@ -468,7 +475,9 @@ impl App {
             name_version: format!("Gupax {GUPAX_VERSION}"),
             ip_local,
             ip_public,
+            ip_public_v6,
             proxy_port_reachable,
+            proxy_port_reachable_v6,
             notifications_api,
             #[cfg(target_os = "windows")]
             xmrig_outside_warning_acknowledge: false,

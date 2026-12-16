@@ -16,7 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::app::panels::middle::common::list_poolnode::PoolNode;
-use crate::helper::localhost_ip;
+use crate::helper::p2pool::p2pool_host;
 use crate::utils::node_latency::port_ping;
 use derive_more::{Deref, DerefMut};
 use egui::Color32;
@@ -41,7 +41,9 @@ pub struct RemoteNode {
 // we ignore latency to identify nodes
 impl PartialEq for RemoteNode {
     fn eq(&self, other: &Self) -> bool {
-        self.ip == other.ip && self.rpc == other.rpc && self.zmq == other.zmq
+        self.ip.to_canonical() == other.ip.to_canonical()
+            && self.rpc == other.rpc
+            && self.zmq == other.zmq
     }
 }
 
@@ -111,7 +113,7 @@ impl RemoteNode {
     // A host P2Pool gets as an IP address.
     pub fn from_host(host: &PoolNode) -> Option<Self> {
         Some(Self {
-            ip: localhost_ip(host.ip()).parse().ok()?,
+            ip: p2pool_host(host.ip()).parse().ok()?,
             rpc: host.port().parse().ok()?,
             zmq: host.custom().parse().ok()?,
             ms: 0,

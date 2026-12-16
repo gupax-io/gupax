@@ -392,6 +392,15 @@ pub fn reachable_host(api_ip: &str) -> String {
     }
 }
 
+// XMRig and XMRig-Proxy take the IPv6 address of a pool in brackets.
+fn pool_url(ip: &str, port: &str) -> String {
+    if ip.contains(':') && !ip.starts_with('[') {
+        format!("[{ip}]:{port}")
+    } else {
+        format!("{ip}:{port}")
+    }
+}
+
 // XMRig and XMRig-Proxy reject a request that carries a token when they have none.
 fn with_token(request: RequestBuilder, token: &str) -> RequestBuilder {
     if token.is_empty() {

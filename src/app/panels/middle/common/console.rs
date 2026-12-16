@@ -350,7 +350,9 @@ mod tests {
             Arc::new(Mutex::new(GupaxP2poolApi::new())),
             Arc::clone(&local_ip),
             Arc::clone(&public_ip),
+            Arc::new(Mutex::new(None)),
             Arc::clone(&reachable),
+            Arc::new(Mutex::new(false)),
             Arc::new(Mutex::new(None)),
             Arc::new(Mutex::new(sysinfo::System::new())),
             Arc::new(Mutex::new(NotificationApi {
@@ -374,7 +376,9 @@ mod tests {
                 &Mutex::new(ImgProxy::new()),
                 &local_ip,
                 &public_ip,
+                &Arc::new(Mutex::new(None)),
                 &reachable,
+                &Arc::new(Mutex::new(false)),
                 &helper,
             )
         }));

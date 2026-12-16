@@ -265,7 +265,7 @@ impl Xmrig {
             .description(" API IP    ")
             .max_ch(255)
             .help_msg(XMRIG_API_IP)
-            .validations(&[Regexes::bind_ip_ok])
+            .validations(&[Regexes::api_ip_ok])
             .build(ui, &mut self.api_ip)
     }
     fn api_port_field(&mut self, ui: &mut Ui) -> bool {

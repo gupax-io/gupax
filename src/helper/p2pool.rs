@@ -56,8 +56,11 @@ use crate::{
 use enclose::enc;
 use log::*;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::io::Write as IoWrite;
 use std::mem;
+use std::net::IpAddr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::process::Command;
 use std::{
@@ -616,7 +619,7 @@ impl Helper {
                 } else if let Some(remote_node) = &state.selected_remote_node {
                     // Do we want to show the args if there's no selected remote ?
                     args.push("--host".to_string());
-                    args.push(remote_node.ip.to_string());
+                    args.push(remote_node.ip.to_canonical().to_string());
                     args.push("--rpc-port".to_string());
                     args.push(remote_node.rpc.to_string());
                     args.push("--zmq-port".to_string());
@@ -626,22 +629,19 @@ impl Helper {
                 if state.backup_host {
                     let rpc = local_node_rpc_port.to_string();
                     let zmq = local_node_zmq_port.to_string();
-                    let local = ("127.0.0.1", rpc.as_str(), zmq.as_str());
+                    let local = ("127.0.0.1".into(), rpc.as_str(), zmq.as_str());
                     for node in backup_hosts.iter() {
                         // Add the backup node only if it's not the node given above, because it would had already been added
                         let given = if local_node {
-                            local == (localhost_ip(node.ip()), node.port(), node.custom())
+                            let host = (p2pool_host(node.ip()), node.port(), node.custom());
+                            // Another node can listen on an IPv6 loopback address.
+                            same_host(&local, &host)
                         } else {
                             (state.selected_remote_node.as_ref()).is_some_and(|s| s == node)
                         };
                         if !given {
-                            let ip = if node.ip() == "localhost" {
-                                "127.0.0.1"
-                            } else {
-                                node.ip()
-                            };
                             args.push("--host".to_string());
-                            args.push(ip.to_string());
+                            args.push(p2pool_host(node.ip()).to_string());
                             args.push("--rpc-port".to_string());
                             args.push(node.port().to_string());
                             args.push("--zmq-port".to_string());
@@ -657,11 +657,7 @@ impl Helper {
                     P2poolChain::Nano => args.push("--nano".to_string()),
                 }
                 // build the argument
-                let ip = if state.ip == "localhost" {
-                    "127.0.0.1"
-                } else {
-                    &state.ip
-                };
+                let ip = p2pool_host(&state.ip);
                 args.push("--loglevel".to_string());
                 args.push(state.log_level.to_string()); // Log Level
                 args.push("--out-peers".to_string());
@@ -681,21 +677,18 @@ impl Helper {
 
                 // Add backup hosts
                 if state.backup_host {
+                    let mut hosts = vec![(ip, state.rpc.as_str(), state.zmq.as_str())];
                     for node in backup_hosts.iter() {
-                        let host = (node.ip(), node.port(), node.custom());
-                        // Add the backup node only if it's not saved in state because it would had already been added
-                        if host != (&state.ip, &state.rpc, &state.zmq) {
-                            let ip = if node.ip() == "localhost" {
-                                "127.0.0.1"
-                            } else {
-                                node.ip()
-                            };
+                        let host = (p2pool_host(node.ip()), node.port(), node.custom());
+                        // A node written in two forms is given once.
+                        if !hosts.iter().any(|given| same_host(given, &host)) {
                             args.push("--host".to_string());
-                            args.push(ip.to_string());
+                            args.push(host.0.to_string());
                             args.push("--rpc-port".to_string());
                             args.push(node.port().to_string());
                             args.push("--zmq-port".to_string());
                             args.push(node.custom().to_string());
+                            hosts.push(host);
                         }
                     }
                 }
@@ -1192,6 +1185,33 @@ fn accepts_localhost(addresses: &str) -> bool {
     let port = stratum_port_of(addresses);
     stratum_addresses(addresses)
         .any(|address| address == ("0.0.0.0", port) || address == ("127.0.0.1", port))
+}
+// P2Pool takes an IPv6 address without brackets. An unspecified address becomes the one that
+// [rpc_host] of the Node asks.
+pub fn p2pool_host(ip: &str) -> Cow<'_, str> {
+    let ip = localhost_ip(ip);
+    let ip = (ip.strip_prefix('['))
+        .and_then(|ip| ip.strip_suffix(']'))
+        .unwrap_or(ip);
+    match ip.parse().map(|addr: IpAddr| addr.to_canonical()) {
+        Ok(IpAddr::V6(Ipv6Addr::UNSPECIFIED)) if cfg!(windows) => "::1".into(),
+        Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED) | IpAddr::V6(Ipv6Addr::UNSPECIFIED)) => {
+            "127.0.0.1".into()
+        }
+        Ok(ipv4 @ IpAddr::V4(_)) if ip.contains(':') => ipv4.to_string().into(),
+        _ => ip.into(),
+    }
+}
+fn same_host(a: &(Cow<str>, &str, &str), b: &(Cow<str>, &str, &str)) -> bool {
+    fn same<T: PartialEq, E>(a: &str, b: &str, read: fn(&str) -> Result<T, E>) -> bool {
+        match (read(a), read(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a.eq_ignore_ascii_case(b),
+        }
+    }
+    let ip = str::parse::<IpAddr>;
+    let port = str::parse::<u16>;
+    same(&a.0, &b.0, ip) && same(a.1, b.1, port) && same(a.2, b.2, port)
 }
 //---------------------------------------------------------------------------------------------------- [ImgP2pool]
 // A static "image" of data that P2Pool started with.
@@ -2259,31 +2279,39 @@ mod tests {
             rpc: "18089".to_string(),
             zmq: "18084".to_string(),
         };
-        let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
-            ImgP2pool::new(),
-        )))));
-        let ips = [
-            "node.example.org",
-            "localhost",
-            "127.0.0.1",
-            "0.0.0.0",
-            "198.51.100.9",
-        ];
-        let hosts: Vec<_> = ips.into_iter().map(|ip| PoolNode::Node(node(ip))).collect();
-        let dir = tempfile::tempdir().unwrap();
-        Helper::prestart_p2pool(
-            &helper,
-            &state,
-            &Node::default(),
-            &dir.path().join("p2pool"),
-            &Arc::new(Mutex::new(hosts)),
-            false,
-            &Crawler::new(),
-        );
-        let helper = helper.lock().unwrap();
-        let nodes = &helper.gupax_p2pool_api.lock().unwrap().nodes;
-        let first = nodes.hosts.first().map(|host| &host.node);
-        assert_eq!(first, Some(&node("198.51.100.9")));
+        for (other, picked) in [
+            ("[2001:db8::7]", "2001:db8::7"),
+            ("[::ffff:198.51.100.9]", "198.51.100.9"),
+        ] {
+            let helper = Arc::new(Mutex::new(helper_with(Arc::new(Mutex::new(
+                ImgP2pool::new(),
+            )))));
+            let ips = [
+                "node.example.org",
+                "localhost",
+                "127.0.0.1",
+                "[::1]",
+                "[::ffff:127.0.0.1]",
+                "0.0.0.0",
+                "[::]",
+                other,
+            ];
+            let hosts: Vec<_> = ips.into_iter().map(|ip| PoolNode::Node(node(ip))).collect();
+            let dir = tempfile::tempdir().unwrap();
+            Helper::prestart_p2pool(
+                &helper,
+                &state,
+                &Node::default(),
+                &dir.path().join("p2pool"),
+                &Arc::new(Mutex::new(hosts)),
+                false,
+                &Crawler::new(),
+            );
+            let helper = helper.lock().unwrap();
+            let nodes = &helper.gupax_p2pool_api.lock().unwrap().nodes;
+            let first = nodes.hosts.first().map(|host| &host.node);
+            assert_eq!(first, Some(&node(picked)));
+        }
     }
 
     #[test]
@@ -2295,32 +2323,35 @@ mod tests {
                 zmq: "18083".to_string(),
             })
         };
-        let state = P2pool {
-            submenu: SubmenuP2pool::Simple,
-            local_node: false,
-            backup_host: true,
-            selected_remote_node: Some(RemoteNode {
-                ip: "198.51.100.5".parse().unwrap(),
-                rpc: 18081,
-                zmq: 18083,
-                ms: 0,
-            }),
-            ..P2pool::default()
-        };
-        let hosts = [
-            host("198.51.100.5", "018081"),
-            host("198.51.100.7", "18081"),
-        ];
-        let mode = StartOptionsMode::Simple;
-        let args =
-            Helper::build_p2pool_args(&state, Path::new("p2pool"), &hosts, false, 0, 0, mode);
-        let nodes = P2poolNodes::from_args(&args);
-        let ips: Vec<_> = nodes
-            .hosts
-            .iter()
-            .map(|host| host.node.ip.as_str())
-            .collect();
-        assert_eq!(ips, ["198.51.100.5", "198.51.100.7"]);
+        for (selected, form, given) in [
+            ("2001:db8::1", "[2001:DB8::1]", "2001:db8::1"),
+            ("198.51.100.5", "::ffff:198.51.100.5", "198.51.100.5"),
+            ("::ffff:198.51.100.6", "198.51.100.6", "198.51.100.6"),
+        ] {
+            let state = P2pool {
+                submenu: SubmenuP2pool::Simple,
+                local_node: false,
+                backup_host: true,
+                selected_remote_node: Some(RemoteNode {
+                    ip: selected.parse().unwrap(),
+                    rpc: 18081,
+                    zmq: 18083,
+                    ms: 0,
+                }),
+                ..P2pool::default()
+            };
+            let hosts = [host(form, "018081"), host("198.51.100.7", "18081")];
+            let mode = StartOptionsMode::Simple;
+            let args =
+                Helper::build_p2pool_args(&state, Path::new("p2pool"), &hosts, false, 0, 0, mode);
+            let nodes = P2poolNodes::from_args(&args);
+            let ips: Vec<_> = nodes
+                .hosts
+                .iter()
+                .map(|host| host.node.ip.as_str())
+                .collect();
+            assert_eq!(ips, [given, "198.51.100.7"]);
+        }
     }
 
     #[test]
@@ -2335,6 +2366,9 @@ mod tests {
         let hosts = [
             host("198.51.100.7", "18081"),
             host("LocalHost", "18081"),
+            host("[::ffff:127.0.0.1]", "18081"),
+            host("[::1]", "18081"),
+            host("0.0.0.0", "18081"),
             host("127.0.0.1", "18089"),
         ];
         for (local_node, override_to_local_node) in [(true, false), (false, true)] {
@@ -2363,6 +2397,7 @@ mod tests {
             let given = [
                 ("127.0.0.1", "18081"),
                 ("198.51.100.7", "18081"),
+                ("::1", "18081"),
                 ("127.0.0.1", "18089"),
             ];
             assert_eq!(hosts, given);

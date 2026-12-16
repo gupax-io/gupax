@@ -54,7 +54,7 @@ use readable::up::Uptime;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Write};
 use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Child, ExitStatus};
 use std::{
@@ -115,8 +115,10 @@ pub struct Helper {
     pub_api_xvb: Arc<Mutex<PubXvbApi>>,       // XvB API state (for Helper/XvB thread)
     pub gupax_p2pool_api: Arc<Mutex<GupaxP2poolApi>>, //
     pub ip_public: Arc<Mutex<Option<Ipv4Addr>>>,
+    pub ip_public_v6: Arc<Mutex<Option<Ipv6Addr>>>,
     pub ip_local: Arc<Mutex<Option<IpAddr>>>,
     pub proxy_port_reachable: Arc<Mutex<bool>>,
+    pub proxy_port_reachable_v6: Arc<Mutex<bool>>,
     // consider it true if it is Some
     pub ports_detected_local_node: Arc<Mutex<Option<(u16, u16)>>>,
     pub sys_info: Arc<Mutex<System>>,
@@ -563,7 +565,9 @@ impl Helper {
         gupax_p2pool_api: Arc<Mutex<GupaxP2poolApi>>,
         ip_local: Arc<Mutex<Option<IpAddr>>>,
         ip_public: Arc<Mutex<Option<Ipv4Addr>>>,
+        ip_public_v6: Arc<Mutex<Option<Ipv6Addr>>>,
         proxy_port_reachable: Arc<Mutex<bool>>,
+        proxy_port_reachable_v6: Arc<Mutex<bool>>,
         ports_detected_local_node: Arc<Mutex<Option<(u16, u16)>>>,
         sys_info: Arc<Mutex<System>>,
         notifications_api: Arc<Mutex<NotificationApi>>,
@@ -595,7 +599,9 @@ impl Helper {
             gupax_p2pool_api,
             ip_local,
             ip_public,
+            ip_public_v6,
             proxy_port_reachable,
+            proxy_port_reachable_v6,
             ports_detected_local_node,
             sys_info,
             notifications_api,
@@ -855,31 +861,54 @@ impl Helper {
     async fn ip_fetch(helper: &Arc<Mutex<Self>>) {
         *helper.lock().unwrap().ip_public.lock().unwrap() = public_ip::addr_v4().await;
         *helper.lock().unwrap().ip_local.lock().unwrap() = local_ip_address::local_ip().ok();
+        *helper.lock().unwrap().ip_public_v6.lock().unwrap() = public_ip::addr_v6().await;
     }
     pub fn spawn_proxy_port_reachable(helper: &Arc<Mutex<Self>>, port: u16) {
         thread::spawn(enc!((helper) move || {
             Self::proxy_port_reachable(&helper, port, public_ip::addr_v4());
+            Self::proxy_port_reachable(&helper, port, public_ip::addr_v6());
         }));
     }
     #[tokio::main]
-    async fn proxy_port_reachable(
+    async fn proxy_port_reachable<Ip: PublicIp>(
         helper: &Arc<Mutex<Self>>,
         port: u16,
-        lookup: impl Future<Output = Option<Ipv4Addr>>,
+        lookup: impl Future<Output = Option<Ip>>,
     ) {
-        let known = *helper.lock().unwrap().ip_public.lock().unwrap();
+        let (public, reachable) = Ip::state(&helper.lock().unwrap());
+        let known = *public.lock().unwrap();
         let ip = match known {
             Some(ip) => ip,
             None => match lookup.await {
                 Some(ip) => {
-                    *helper.lock().unwrap().ip_public.lock().unwrap() = Some(ip);
+                    *public.lock().unwrap() = Some(ip);
                     ip
                 }
                 None => return,
             },
         };
-        *helper.lock().unwrap().proxy_port_reachable.lock().unwrap() =
-            is_port_reachable_with_timeout((ip, port), Duration::from_millis(500));
+        let proxy = SocketAddr::new(ip.into(), port);
+        *reachable.lock().unwrap() =
+            is_port_reachable_with_timeout(proxy, Duration::from_millis(500));
+    }
+}
+
+trait PublicIp: Copy + Into<IpAddr> {
+    // The public address of this IP version and the result of the port check on it.
+    fn state(helper: &Helper) -> (Arc<Mutex<Option<Self>>>, Arc<Mutex<bool>>);
+}
+
+impl PublicIp for Ipv4Addr {
+    fn state(helper: &Helper) -> (Arc<Mutex<Option<Self>>>, Arc<Mutex<bool>>) {
+        let reachable = Arc::clone(&helper.proxy_port_reachable);
+        (Arc::clone(&helper.ip_public), reachable)
+    }
+}
+
+impl PublicIp for Ipv6Addr {
+    fn state(helper: &Helper) -> (Arc<Mutex<Option<Self>>>, Arc<Mutex<bool>>) {
+        let reachable = Arc::clone(&helper.proxy_port_reachable_v6);
+        (Arc::clone(&helper.ip_public_v6), reachable)
     }
 }
 
@@ -1458,6 +1487,8 @@ pub(crate) fn helper_with(img_p2pool: Arc<Mutex<ImgP2pool>>) -> Helper {
         Arc::new(Mutex::new(GupaxP2poolApi::new())),
         Arc::new(Mutex::new(None)),
         Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(false)),
         Arc::new(Mutex::new(false)),
         Arc::new(Mutex::new(None)),
         Arc::new(Mutex::new(sysinfo::System::new())),
