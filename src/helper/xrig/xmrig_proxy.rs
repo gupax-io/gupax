@@ -137,6 +137,8 @@ impl Helper {
                 args.push(format!("127.0.0.1:{p2pool_stratum_port}")); // Local P2Pool (the default)
                 args.push("-b".to_string());
                 args.push(format!("0.0.0.0:{PROXY_PORT_DEFAULT}"));
+                args.push("-b".to_string());
+                args.push(format!("[::]:{PROXY_PORT_DEFAULT}"));
                 args.push("--user".to_string());
                 args.push(rig); // Rig name
                 args.push("--http-host".to_string());
@@ -171,8 +173,8 @@ impl Helper {
                 } else {
                     state.port.to_string()
                 };
-                let p2pool_url = format!("{}:{}", p2pool_ip, state.p2pool_port); // Combine IP:Port into one string
-                let bind_url = format!("{ip}:{port}"); // Combine IP:Port into one string
+                let p2pool_url = super::pool_url(p2pool_ip, &state.p2pool_port);
+                let bind_url = super::pool_url(&ip, &port);
                 args.push("--user".to_string());
                 args.push(state.address.clone()); // Wallet
                 args.push(format!("--rig-id={}", state.rig)); // Rig ID
@@ -291,6 +293,8 @@ impl Helper {
         );
         // The port check of the previous run does not hold for this one.
         *helper.lock().unwrap().proxy_port_reachable.lock().unwrap() = false;
+        let reachable_v6 = Arc::clone(&helper.lock().unwrap().proxy_port_reachable_v6);
+        *reachable_v6.lock().unwrap() = false;
         // store the data used for startup to make it available to the other processes.
         Helper::mutate_img_proxy(&helper.lock().unwrap().img_proxy, state_proxy);
         helper
@@ -1142,6 +1146,40 @@ mod tests {
     }
 
     #[test]
+    fn ipv6_address_of_a_pool_given_to_xmrig_proxy_in_brackets() {
+        for ip in ["::1", "[::1]"] {
+            let options = XmrigProxy {
+                simple: false,
+                p2pool_ip: ip.to_string(),
+                p2pool_port: "3333".to_string(),
+                ..Default::default()
+            };
+            let args = Helper::build_xp_args(&options, StartOptionsMode::Advanced, 3333);
+            let url = args.iter().skip_while(|arg| *arg != "-o").nth(1);
+            assert_eq!(url.map(String::as_str), Some("[::1]:3333"), "{ip}");
+        }
+    }
+
+    #[test]
+    fn xmrig_proxy_in_simple_mode_binds_the_ipv4_and_ipv6_wildcards() {
+        let args = Helper::build_xp_args(&XmrigProxy::default(), StartOptionsMode::Simple, 3333);
+        let binds = args.windows(2).filter(|pair| pair[0] == "-b");
+        let binds: Vec<_> = binds.map(|pair| pair[1].as_str()).collect();
+        assert_eq!(binds, ["0.0.0.0:3355", "[::]:3355"]);
+    }
+
+    #[test]
+    fn ipv6_address_given_to_xmrig_proxy_to_bind_in_brackets() {
+        let options = XmrigProxy {
+            port: "3356".to_string(),
+            ..advanced_bind("::1")
+        };
+        let args = Helper::build_xp_args(&options, StartOptionsMode::Advanced, 3333);
+        let bind = args.iter().skip_while(|arg| *arg != "-b").nth(1);
+        assert_eq!(bind.map(String::as_str), Some("[::1]:3356"));
+    }
+
+    #[test]
     fn an_xmrig_proxy_api_on_another_address_is_asked_on_that_address() {
         let advanced = XmrigProxy {
             simple: false,
@@ -1728,9 +1766,12 @@ mod tests {
         ))));
         let reachable = Arc::clone(&helper.lock().unwrap().proxy_port_reachable);
         *reachable.lock().unwrap() = true;
+        let reachable_v6 = Arc::clone(&helper.lock().unwrap().proxy_port_reachable_v6);
+        *reachable_v6.lock().unwrap() = true;
         let (state, p2pool) = (XmrigProxy::default(), P2pool::default());
         Helper::start_xp(&helper, &state, &p2pool, Path::new("/"), Path::new("/"));
         assert!(!*reachable.lock().unwrap());
+        assert!(!*reachable_v6.lock().unwrap());
     }
 
     #[test]
@@ -1765,6 +1806,7 @@ mod tests {
             (advanced_bind("LocalHost"), true),
             (advanced_bind("127.0.0.2"), false),
             (advanced_bind("192.168.1.5"), false),
+            (advanced_bind("::"), false),
             (custom_start_options("-o 127.0.0.1:3333"), true),
             (custom_start_options("-b 127.0.0.1:3356"), true),
             (custom_start_options("-b 127.0.0.2:3356"), false),
@@ -1783,10 +1825,12 @@ mod tests {
                 custom_start_options("-b 0.0.0.0:3356 -b 192.168.1.5:3356"),
                 true,
             ),
+            (custom_start_options("-b [::]:3356 -b 0.0.0.0:3356"), true),
             (
                 custom_start_options("-b 192.168.1.5:3356 -b 0.0.0.0:3357"),
                 false,
             ),
+            (custom_start_options("-b [::]:3356"), false),
         ] {
             let shown = format!("{} {}", proxy.ip, proxy.arguments);
             assert_eq!(proxy.listens_on_localhost(), listens, "{shown}");

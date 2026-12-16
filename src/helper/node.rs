@@ -709,7 +709,11 @@ fn holds_ban_list(written: &[u8]) -> bool {
 
 fn rpc_host(bind_ip: &str) -> String {
     match localhost_ip(bind_ip) {
-        "" | "0.0.0.0" => "127.0.0.1".to_string(),
+        // On Windows, a socket bound to :: takes IPv6 connections only. Elsewhere it takes IPv4
+        // ones by default, and 127.0.0.1 reaches it even with IPv6 disabled.
+        "::" if cfg!(windows) => "[::1]".to_string(),
+        "" | "0.0.0.0" | "::" => "127.0.0.1".to_string(),
+        ip if ip.contains(':') => format!("[{ip}]"),
         ip => ip.to_string(),
     }
 }
@@ -1126,6 +1130,8 @@ mod tests {
             Arc::new(Mutex::new(GupaxP2poolApi::new())),
             Arc::new(Mutex::new(None)),
             Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(false)),
             Arc::new(Mutex::new(false)),
             Arc::new(Mutex::new(None)),
             Arc::new(Mutex::new(System::new())),
@@ -1229,6 +1235,19 @@ mod tests {
             ..state
         };
         assert_eq!(host(&state, StartOptionsMode::Custom), "127.0.0.1");
+        let state = Node {
+            arguments: "--rpc-bind-ip ::".to_string(),
+            ..Node::default()
+        };
+        let any = if cfg!(windows) { "[::1]" } else { "127.0.0.1" };
+        assert_eq!(host(&state, StartOptionsMode::Custom), any);
+        let state = Node {
+            api_ip: "::1".to_string(),
+            arguments: "--rpc-bind-ip ::1".to_string(),
+            ..Node::default()
+        };
+        assert_eq!(host(&state, StartOptionsMode::Advanced), "[::1]");
+        assert_eq!(host(&state, StartOptionsMode::Custom), "[::1]");
     }
 
     #[test]
@@ -1377,6 +1396,20 @@ mod tests {
         let late = late.expect("the request has no time limit").err().unwrap();
         let late = late.downcast_ref::<reqwest::Error>().unwrap();
         assert!(late.is_timeout(), "{late}");
+    }
+
+    #[tokio::test]
+    async fn the_rpc_of_a_node_on_an_ipv6_address_is_asked_at_a_valid_url() {
+        let socket = "[::1]:9".parse().unwrap();
+        // Port 9 refuses the request or never answers it: either way it left the URL builder.
+        let client = Client::builder()
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        let err = PrivNodeApi::request_api(&client, &socket).await;
+        let err = err.err().unwrap();
+        let err = err.downcast_ref::<reqwest::Error>().unwrap();
+        assert!(!err.is_builder(), "{err}");
     }
 
     // Runs the watchdog of a node whose RPC is `rpc` until the node is stopped.

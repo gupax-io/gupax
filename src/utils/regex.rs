@@ -23,6 +23,7 @@ use log::warn;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::net::IpAddr;
+use std::net::Ipv6Addr;
 
 //---------------------------------------------------------------------------------------------------- Lazy
 pub static REGEXES: Lazy<Regexes> = Lazy::new(Regexes::new);
@@ -63,14 +64,36 @@ impl Regexes {
             && !address.contains('l')
     }
 
+    // An IPv6 address can be in brackets, as in a URL.
     pub fn host_ok(host: &str) -> bool {
-        REGEXES.ipv4.is_match(host) || REGEXES.domain.is_match(host)
+        let ipv6 = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        REGEXES.ipv4.is_match(host)
+            || REGEXES.domain.is_match(host)
+            || ipv6.parse::<Ipv6Addr>().is_ok()
     }
 
-    // monerod, XMRig and XMRig-Proxy take only an IP address to bind to. Gupax writes it in
-    // front of a port as ip:port, a form for IPv4 addresses.
+    // Gupax writes the ZMQ bind address of monerod as tcp://ip:port, a form for IPv4 only.
     pub fn bind_ip_ok(ip: &str) -> bool {
         REGEXES.ipv4.is_match(localhost_ip(ip))
+    }
+
+    // XMRig and XMRig-Proxy take their API address apart from its port, IPv6 included.
+    pub fn api_ip_ok(ip: &str) -> bool {
+        Self::bind_ip_ok(ip) || ip.parse::<Ipv6Addr>().is_ok()
+    }
+
+    // Gupax writes an IPv6 address in brackets for XMRig-Proxy to bind to.
+    pub fn proxy_bind_ip_ok(ip: &str) -> bool {
+        Self::api_ip_ok(ip)
+    }
+
+    // Gupax passes --confirm-external-bind to monerod for an IPv4 address only.
+    pub fn rpc_bind_ip_ok(ip: &str) -> bool {
+        let loopback = (localhost_ip(ip).parse::<IpAddr>()).is_ok_and(|ip| ip.is_loopback());
+        Self::bind_ip_ok(ip) || loopback
     }
 }
 
@@ -239,7 +262,7 @@ pub fn contains_no_payout(s: &str) -> bool {
 }
 pub fn detect_pool_xmrig(s: &str, proxy_port: u16, p2pool_port: u16) -> Option<Pool> {
     static CURRENT_SHARE: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"(use pool|new job from) (?P<pool>.*:\d{1,5})(| diff)").unwrap());
+        Lazy::new(|| Regex::new(r"(use pool|new job from) (?P<pool>\S+:\d{1,5})(| diff)").unwrap());
     let pool_of = |address: &str| Pool::at(address, proxy_port, p2pool_port);
     let lines: Vec<_> = CURRENT_SHARE.captures_iter(s).collect();
     // [s] can hold the lines of a second. Its last connection gives the pool: an upstream that
@@ -258,11 +281,15 @@ pub fn detect_pool_xmrig(s: &str, proxy_port: u16, p2pool_port: u16) -> Option<P
     }
     None
 }
+// An IPv6 address can come with or without brackets.
 pub fn local_host(host: &str) -> bool {
+    let unbracketed = (host.strip_prefix('[')).and_then(|host| host.strip_suffix(']'));
+    let host = unbracketed.unwrap_or(host);
     host.eq_ignore_ascii_case("localhost") || host.parse().is_ok_and(on_this_machine)
 }
 // An unspecified address reaches this machine or no machine, depending on the system.
 pub fn on_this_machine(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
     ip.is_loopback() || ip.is_unspecified()
 }
 impl Pool {
@@ -287,7 +314,7 @@ impl Pool {
                 return Some(Pool::XvBEurope("NONE".to_string()));
             }
             x => {
-                let (ip, port) = x.split_once(":").unwrap_or_default();
+                let (ip, port) = x.rsplit_once(":").unwrap_or_default();
                 if let Ok(port) = port.parse() {
                     return Some(Pool::Custom(ip.to_string(), port));
                 }
@@ -545,6 +572,13 @@ mod test {
     }
 
     #[test]
+    fn pool_resolved_to_an_ipv6_address_is_detected() {
+        let line = "net      0000 use pool eu.xmrvsbeast.com:4247 TLSv1.3 2001:db8::1 ";
+        let pool = detect_pool_xmrig(line, 3355, 3333);
+        assert!(matches!(pool, Some(Pool::XvBEurope(_))), "{pool:?}");
+    }
+
+    #[test]
     fn the_address_of_the_removed_xvb_pool_is_a_custom_pool() {
         let line = "net      use pool na.xmrvsbeast.com:4247 TLSv1.3 192.0.2.1";
         let pool = detect_pool_xmrig(line, 3355, 3333);
@@ -555,8 +589,32 @@ mod test {
     }
 
     #[test]
+    fn pool_given_as_an_ipv6_address_is_detected() {
+        let line = "net      use pool [2001:db8::1]:3333  2001:db8::1";
+        let pool = detect_pool_xmrig(line, 3355, 3333);
+        assert!(
+            matches!(&pool, Some(Pool::Custom(host, 3333)) if host == "[2001:db8::1]"),
+            "{pool:?}"
+        );
+    }
+
+    #[test]
+    fn local_pool_at_the_ipv6_loopback_address_is_detected() {
+        // XMRig writes an IPv6 host without brackets.
+        let line = "net      use pool ::1:3333  ::1";
+        let pool = detect_pool_xmrig(line, 3355, 3333);
+        assert!(matches!(pool, Some(Pool::P2pool(3333))), "{pool:?}");
+        let line = "net      use pool ::1:3355  ::1";
+        let pool = detect_pool_xmrig(line, 3355, 3333);
+        assert!(matches!(pool, Some(Pool::XmrigProxy(3355))), "{pool:?}");
+        let refused = REFUSED.replace("127.0.0.1:4301 127.0.0.1", "::1:4301 ::1");
+        let held = Pool::P2pool(4301);
+        assert!(XMRIG_REGEX.lost_pool(&refused, Some(&held), 3355, 4301));
+    }
+
+    #[test]
     fn local_pool_at_another_address_of_this_machine_is_detected() {
-        for host in ["LocalHost", "0.0.0.0"] {
+        for host in ["LocalHost", "0.0.0.0", "::", "::ffff:127.0.0.1"] {
             let line = format!("net      use pool {host}:3333  127.0.0.1");
             let pool = detect_pool_xmrig(&line, 3355, 3333);
             assert!(matches!(pool, Some(Pool::P2pool(3333))), "{host}: {pool:?}");
@@ -597,10 +655,20 @@ mod test {
 
     #[test]
     fn host_is_an_ip_address_or_a_domain() {
-        for host in ["127.0.0.1", "node.example.com"] {
+        for host in [
+            "127.0.0.1",
+            "node.example.com",
+            "2001:db8::5",
+            "[2001:db8::5]",
+        ] {
             assert!(Regexes::host_ok(host), "{host}");
         }
-        for host in ["node example", "[127.0.0.1]"] {
+        for host in [
+            "node example",
+            "[2001:db8::5",
+            "2001:db8::5]",
+            "[127.0.0.1]",
+        ] {
             assert!(!Regexes::host_ok(host), "{host}");
         }
     }
@@ -612,6 +680,34 @@ mod test {
         }
         for ip in ["mypc.lan", "localhost.lan", "192.168.1", "::1"] {
             assert!(!Regexes::bind_ip_ok(ip), "{ip}");
+        }
+    }
+
+    #[test]
+    fn api_ip_is_an_ip_address_or_localhost() {
+        for ip in ["192.168.1.5", "::1", "::", "LocalHost"] {
+            assert!(Regexes::api_ip_ok(ip), "{ip}");
+        }
+        for ip in ["mypc.lan", "[::1]"] {
+            assert!(!Regexes::api_ip_ok(ip), "{ip}");
+        }
+    }
+
+    #[test]
+    fn rpc_bind_ip_is_an_ipv4_address_a_loopback_address_or_localhost() {
+        let valid = [
+            "127.0.0.1",
+            "127.0.0.2",
+            "::1",
+            "LocalHost",
+            "0.0.0.0",
+            "192.168.1.5",
+        ];
+        for ip in valid {
+            assert!(Regexes::rpc_bind_ip_ok(ip), "{ip}");
+        }
+        for ip in ["::", "2001:db8::1", "[::1]", "mypc.lan"] {
+            assert!(!Regexes::rpc_bind_ip_ok(ip), "{ip}");
         }
     }
 }

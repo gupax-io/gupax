@@ -1146,7 +1146,7 @@ impl XmrigProxy {
     pub fn redirects_local_xmrig(&self) -> bool {
         self.redirect_local_xmrig && self.listens_on_localhost()
     }
-    // Gupax sends the local XMRig to 127.0.0.1.
+    // Gupax sends the local XMRig to 127.0.0.1. XMRig-Proxy binds an IPv6 address for IPv6 only.
     pub fn listens_on_localhost(&self) -> bool {
         use std::net::Ipv4Addr;
         let ipv4 = |host: &str| host.parse::<Ipv4Addr>().ok();

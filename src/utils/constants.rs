@@ -447,7 +447,7 @@ pub const P2POOL_CRAWLER: &str = r#"Set crawler P2Pool settings:
   - selection of found nodes
   - adjust crawler parameters"#;
 pub const P2POOL_NAME: &str = "Add a unique name to identify this node; It cannot start or end with a space; Max length = 30 characters";
-pub const P2POOL_NODE_IP: &str = "Specify the Monero Node IP to connect to with P2Pool; It must be a valid IPv4 address or a valid domain name; Max length = 255 characters";
+pub const P2POOL_NODE_IP: &str = "Specify the Monero Node IP to connect to with P2Pool; It must be a valid IPv4 or IPv6 address, or a valid domain name; Max length = 255 characters";
 pub const P2POOL_RPC_PORT: &str = "Specify the RPC port of the Monero node; [1-65535]";
 pub const P2POOL_ZMQ_PORT: &str = "Specify the ZMQ port of the Monero node; [1-65535]";
 pub const P2POOL_PATH_NOT_FILE: &str = "P2Pool binary not found at the given PATH in the Gupax tab! To fix: goto the [Gupax Advanced] tab, select [Open] and specify where P2Pool is located.";
@@ -532,7 +532,7 @@ pub const XMRIG_INPUT: &str = "Send a command to XMRig";
 
 pub const XMRIG_ADDRESS: &str = "Specify which Monero address to payout to. This does nothing if mining to P2Pool since the address being paid out to will be the one P2Pool started with. This doubles as a rig identifier for P2Pool and some pools.";
 pub const XMRIG_NAME: &str = "Add a unique name to identify this pool; It cannot start or end with a space; Max length = 30 characters";
-pub const XMRIG_IP: &str = "Specify the pool IP to connect to with XMRig; It must be a valid IPv4 address or a valid domain name; Max length = 255 characters";
+pub const XMRIG_IP: &str = "Specify the pool IP to connect to with XMRig; It must be a valid IPv4 or IPv6 address, or a valid domain name; Max length = 255 characters";
 pub const XMRIG_PORT: &str = "Specify the port of the pool; [1-65535]";
 pub const XMRIG_RIG: &str =
     "Add an optional rig ID. This will be the name shown on the pool; Max length = 30 characters";
@@ -596,6 +596,9 @@ pub const SOCKET_MONERO_LOCAL_OUTSIDE: SocketAddr =
 // Common help
 pub const HELP_STRATUM_PORT: &str = "Specify the stratum port to bind to";
 pub const HELP_STRATUM_IP: &str = "Specify the stratum ip to bind to";
+pub const PROXY_IPV6_CHECK: &str =
+    "A firewall in front of this machine can still block the port over IPv6";
+pub const PROXY_PUBLIC_IPV6: &str = "The address this machine uses to reach other servers. With IPv6 privacy addresses, it is replaced after about a day: give remote miners a stable IPv6 address of this machine";
 // Manual Mode
 pub const XVB_MODE_MANUAL_XVB_HELP: &str = "Manually set the amount to donate to XmrVsBeast, If value is more than xmrig hashrate it might be changed";
 pub const XVB_MODE_MANUAL_P2POOL_HELP: &str = "Manually set the amount to keep on P2pool, If value is more than xmrig hashrate it might be changed";

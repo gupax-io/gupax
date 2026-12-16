@@ -143,7 +143,9 @@ impl crate::app::App {
                         &self.proxy_img,
                         &self.ip_local,
                         &self.ip_public,
+                        &self.ip_public_v6,
                         &self.proxy_port_reachable,
+                        &self.proxy_port_reachable_v6,
                         &self.helper,
                     );
                 }
@@ -216,7 +218,7 @@ fn rpc_bind_field(field: &mut String, ui: &mut Ui) -> (bool, Response) {
         .description("RPC BIND IP ")
         .max_ch(255)
         .help_msg(NODE_API_BIND)
-        .validations(&[Regexes::bind_ip_ok])
+        .validations(&[Regexes::rpc_bind_ip_ok])
         .build_response(ui, field)
 }
 
@@ -358,7 +360,7 @@ mod tests {
             (
                 Tab::Node,
                 "RPC BIND IP",
-                ["LocalHost", "0.0.0.0"],
+                ["::1", "0.0.0.0"],
                 ["::", "mypc.lan"],
             ),
             (
@@ -370,20 +372,20 @@ mod tests {
             (
                 Tab::Xmrig,
                 " API IP",
-                ["192.168.1.5", "LocalHost"],
+                ["192.168.1.5", "::1"],
                 ["[::1]", "mypc.lan"],
             ),
             (
                 Tab::XmrigProxy,
                 " API IP",
-                ["192.168.1.5", "LocalHost"],
+                ["192.168.1.5", "::1"],
                 ["[::1]", "mypc.lan"],
             ),
             (
                 Tab::XmrigProxy,
                 " BIND IP",
-                ["192.168.1.5", "LocalHost"],
-                ["::1", "mypc.lan"],
+                ["::", "LocalHost"],
+                ["[::1]", "mypc.lan"],
             ),
         ];
         for (tab, description, valid, invalid) in fields {
@@ -654,6 +656,7 @@ mod tests {
         app.proxy_img.lock().unwrap().port = port(&running);
         app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
         *app.ip_public.lock().unwrap() = Some(Ipv4Addr::LOCALHOST);
+        *app.ip_public_v6.lock().unwrap() = Some(std::net::Ipv6Addr::LOCALHOST);
         click(
             &mut app,
             "check if XMRig-Proxy is accessible outside of the local network",
@@ -666,6 +669,65 @@ mod tests {
         }
         set.set_nonblocking(true).unwrap();
         assert!(set.accept().is_err());
+    }
+
+    #[test]
+    fn xmrig_proxy_tab_checks_the_port_on_the_public_ipv6_address() {
+        use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
+
+        let running = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        app.proxy_img.lock().unwrap().port = running.local_addr().unwrap().port();
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
+        *app.ip_public.lock().unwrap() = Some(Ipv4Addr::LOCALHOST);
+        *app.ip_public_v6.lock().unwrap() = Some(Ipv6Addr::LOCALHOST);
+        click(
+            &mut app,
+            "check if XMRig-Proxy is accessible outside of the local network",
+        );
+        running.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        while running.accept().is_err() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn xmrig_proxy_tab_shows_the_public_ipv6_address_in_brackets_as_possibly_temporary() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        *app.ip_public_v6.lock().unwrap() = Some(std::net::Ipv6Addr::LOCALHOST);
+        let tree = frame(&Context::default(), &mut app, Vec::new());
+        assert_eq!(text(&tree, "[::"), "[::1]");
+        let note = "Public IPv6 (can be temporary): ";
+        assert_eq!(text(&tree, "Public IPv6"), note);
+    }
+
+    #[test]
+    fn xmrig_proxy_tab_shows_whether_the_proxy_listens_on_a_known_public_ipv6_address() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::XmrigProxy;
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
+        *app.proxy_port_reachable_v6.lock().unwrap() = true;
+        let shown = |app: &mut App| {
+            let tree = frame(&Context::default(), app, Vec::new());
+            let mut texts = tree.nodes.iter().filter_map(|(_, node)| node.value());
+            let text = texts.find(|text| text.ends_with("the public IPv6 address"));
+            text.map(str::to_owned)
+        };
+        assert_eq!(shown(&mut app), None);
+        *app.ip_public_v6.lock().unwrap() = Some(std::net::Ipv6Addr::LOCALHOST);
+        assert_eq!(
+            shown(&mut app).as_deref(),
+            Some("Proxy listens on the public IPv6 address")
+        );
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Dead;
+        assert_eq!(
+            shown(&mut app).as_deref(),
+            Some("Proxy does not listen on the public IPv6 address")
+        );
     }
 
     #[test]

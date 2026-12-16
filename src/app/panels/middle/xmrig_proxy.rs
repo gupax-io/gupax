@@ -16,7 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use egui::{Checkbox, TextStyle, Ui, vec2};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 
 use log::debug;
@@ -29,7 +29,7 @@ use crate::helper::xrig::xmrig_proxy::{ImgProxy, PubXmrigProxyApi};
 use crate::helper::{Helper, Process, ProcessName};
 use crate::miscs::height_txt_before_button;
 use crate::regex::{REGEXES, Regexes};
-use crate::utils::constants::IP_NOT_FOUND;
+use crate::utils::constants::{IP_NOT_FOUND, PROXY_IPV6_CHECK, PROXY_PUBLIC_IPV6};
 use crate::{
     SPACE, START_OPTIONS_HOVER, XMRIG_API_IP, XMRIG_API_PORT, XMRIG_IP, XMRIG_KEEPALIVE,
     XMRIG_NAME, XMRIG_PORT, XMRIG_PROXY_INPUT, XMRIG_PROXY_REDIRECT, XMRIG_PROXY_URL, XMRIG_RIG,
@@ -55,7 +55,9 @@ impl XmrigProxy {
         proxy_img: &Mutex<ImgProxy>,
         local_ip: &Arc<Mutex<Option<IpAddr>>>,
         public_ip: &Arc<Mutex<Option<Ipv4Addr>>>,
+        public_ip_v6: &Arc<Mutex<Option<Ipv6Addr>>>,
         port_reachable: &Arc<Mutex<bool>>,
+        port_reachable_v6: &Arc<Mutex<bool>>,
         helper: &Arc<Mutex<Helper>>,
     ) {
         header_tab(
@@ -231,6 +233,14 @@ impl XmrigProxy {
         } else {
             ui.label(IP_NOT_FOUND);
         }
+        ui.label("Public IPv6 (can be temporary): ")
+            .on_hover_text(PROXY_PUBLIC_IPV6);
+        if let Some(ip) = *public_ip_v6.lock().unwrap() {
+            // The form that the option '-o' of XMRig takes.
+            ui.label(format!("[{ip}]")).on_hover_text(PROXY_PUBLIC_IPV6);
+        } else {
+            ui.label(IP_NOT_FOUND);
+        }
         let (proxy_port, _) = self.current_ports(alive, &proxy_img.lock().unwrap());
         ui.label(format!("PORT of xmrig-proxy: {proxy_port}"));
 
@@ -249,6 +259,14 @@ impl XmrigProxy {
             ui.label("Proxy port is reachable from outside the local network");
         } else {
             ui.label("Proxy port is not reachable from outside the local network");
+        }
+        if public_ip_v6.lock().unwrap().is_some() {
+            let listens = if alive && *port_reachable_v6.lock().unwrap() {
+                "Proxy listens on the public IPv6 address"
+            } else {
+                "Proxy does not listen on the public IPv6 address"
+            };
+            ui.label(listens).on_hover_text(PROXY_IPV6_CHECK);
         }
         });
     }
@@ -289,7 +307,7 @@ impl XmrigProxy {
             .description(" API IP    ")
             .max_ch(255)
             .help_msg(XMRIG_API_IP)
-            .validations(&[Regexes::bind_ip_ok])
+            .validations(&[Regexes::api_ip_ok])
             .build(ui, &mut self.api_ip)
     }
     fn api_port_field(&mut self, ui: &mut Ui) -> bool {
@@ -312,7 +330,7 @@ impl XmrigProxy {
             .description(" BIND IP   ")
             .max_ch(255)
             .help_msg(HELP_STRATUM_IP)
-            .validations(&[Regexes::bind_ip_ok])
+            .validations(&[Regexes::proxy_bind_ip_ok])
             .build(ui, &mut self.ip)
     }
     fn stratum_port_field(&mut self, ui: &mut Ui) -> bool {

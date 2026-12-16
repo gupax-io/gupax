@@ -433,6 +433,92 @@ mod test {
     }
 
     #[test]
+    fn node_given_to_p2pool_at_an_address_it_connects_to() {
+        use crate::app::panels::middle::common::list_poolnode::PoolNode;
+        use crate::components::node::RemoteNode;
+        use crate::disk::state::{P2pool, StartOptionsMode};
+
+        let path = std::path::Path::new("");
+        let unspecified_v6 = if cfg!(windows) { "::1" } else { "127.0.0.1" };
+        for (ip, given) in [
+            ("[2001:db8::5]", "2001:db8::5"),
+            ("::ffff:198.51.100.5", "198.51.100.5"),
+            ("[::FFFF:c633:6405]", "198.51.100.5"),
+            ("0.0.0.0", "127.0.0.1"),
+            ("::", unspecified_v6),
+            ("[::]", unspecified_v6),
+        ] {
+            let p2pool = P2pool {
+                ip: ip.to_string(),
+                backup_host: true,
+                ..P2pool::default()
+            };
+            let backup = PoolNode::Node(Node {
+                ip: ip.to_string(),
+                rpc: "18082".to_string(),
+                zmq: "18083".to_string(),
+            });
+            let backup_nodes = std::sync::Arc::new(std::sync::Mutex::new(vec![backup]));
+            let main = format!("--host {given} --rpc-port {} ", p2pool.rpc);
+            let backup = format!("--host {given} --rpc-port 18082 ");
+            let mode = StartOptionsMode::Simple;
+            let args = p2pool.start_options(path, &backup_nodes, mode, 18084, 18089);
+            assert!(args.contains(&backup), "{args}");
+            let mode = StartOptionsMode::Advanced;
+            let args = p2pool.start_options(path, &backup_nodes, mode, 18084, 18089);
+            assert!(args.contains(&main) && args.contains(&backup), "{args}");
+        }
+        let p2pool = P2pool {
+            selected_remote_node: Some(RemoteNode {
+                ip: "::ffff:198.51.100.7".parse().unwrap(),
+                rpc: 18081,
+                zmq: 18083,
+                ms: 0,
+            }),
+            ..P2pool::default()
+        };
+        let backup_nodes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mode = StartOptionsMode::Simple;
+        let args = p2pool.start_options(path, &backup_nodes, mode, 18084, 18089);
+        assert!(args.contains("--host 198.51.100.7 "), "{args}");
+    }
+
+    #[test]
+    fn node_written_in_two_forms_is_given_to_p2pool_once() {
+        use crate::app::panels::middle::common::list_poolnode::PoolNode;
+        use crate::disk::state::{P2pool, StartOptionsMode};
+
+        let path = std::path::Path::new("");
+        for (ip, backup_ips, given) in [
+            ("2001:db8::5", vec!["[2001:DB8::5]"], 1),
+            ("Node.Example.org", vec!["node.example.org"], 1),
+            ("198.51.100.7", vec!["::ffff:198.51.100.7"], 1),
+            ("localhost", vec!["LocalHost", "127.0.0.1"], 1),
+            ("127.0.0.1", vec!["0.0.0.0"], 1),
+            ("node.example.com", vec!["localhost", "127.0.0.1"], 2),
+        ] {
+            let p2pool = P2pool {
+                ip: ip.to_string(),
+                backup_host: true,
+                ..P2pool::default()
+            };
+            // A port can be written with a leading zero.
+            let backup = |ip: &str| {
+                PoolNode::Node(Node {
+                    ip: ip.to_string(),
+                    rpc: format!("0{}", p2pool.rpc),
+                    zmq: format!("0{}", p2pool.zmq),
+                })
+            };
+            let backups = backup_ips.into_iter().map(backup).collect();
+            let backup_nodes = std::sync::Arc::new(std::sync::Mutex::new(backups));
+            let mode = StartOptionsMode::Advanced;
+            let args = p2pool.start_options(path, &backup_nodes, mode, 18084, 18089);
+            assert_eq!(args.matches("--host ").count(), given, "{args}");
+        }
+    }
+
+    #[test]
     fn node_or_pool_file_without_an_entry_is_read_as_the_default_list() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("node.toml");

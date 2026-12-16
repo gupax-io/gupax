@@ -320,7 +320,7 @@ impl Helper {
             } else {
                 localhost_ip(&state.ip)
             };
-            let url = format!("{}:{}", ip, state.port); // Combine IP:Port into one string
+            let url = super::pool_url(ip, &state.port);
             *img.lock().unwrap() = ImgXmrig {
                 url: url.clone(),
                 threads: state.current_threads.to_string(),
@@ -391,7 +391,7 @@ impl Helper {
                 } else {
                     state.api_port.to_string()
                 };
-                let url = format!("{}:{}", ip, state.port); // Combine IP:Port into one string
+                let url = super::pool_url(ip, &state.port);
                 args.push("--user".to_string());
                 args.push(state.address.clone()); // Wallet
                 args.push(format!("--rig-id={}", state.rig)); // Rig ID
@@ -2983,6 +2983,11 @@ mod tests {
         assert!(start_pool_lost(with_scheme, xmrig_summary(60, "")));
     }
 
+    #[test]
+    fn a_start_pool_at_the_ipv6_loopback_address_is_the_local_p2pool() {
+        assert!(start_pool_lost("[::1]:3333", xmrig_summary(60, "")));
+    }
+
     // One watchdog pass of an XMRig whose first connection is overdue, with P2Pool on port
     // 3334 and a move that fails. Returns whether the move is tried.
     fn move_tried(start_pool: &mut Option<Pool>, p2pool_alive: bool) -> bool {
@@ -3101,7 +3106,7 @@ mod tests {
 
     #[test]
     fn xmrig_keeps_an_xmrig_proxy_it_reaches_at_another_local_address() {
-        let line = "net      use pool 127.0.0.2:3355  127.0.0.2";
+        let line = "net      use pool [::1]:3355  ::1";
         let shown = crate::regex::detect_pool_xmrig(line, PROXY_PORT, P2POOL_PORT);
         assert!(
             matches!(shown, Some(Pool::XmrigProxy(PROXY_PORT))),
@@ -3374,6 +3379,24 @@ mod tests {
         let options = custom_start_options("--http-host LocalHost --rig-id localhost");
         let args = Helper::build_xmrig_args(&options, StartOptionsMode::Custom, 3333);
         assert_eq!(args, ["--http-host", "127.0.0.1", "--rig-id", "localhost"]);
+    }
+
+    #[test]
+    fn ipv6_address_of_a_pool_given_to_xmrig_in_brackets() {
+        for ip in ["2001:db8::5", "[2001:db8::5]"] {
+            let options = crate::disk::state::Xmrig {
+                simple: false,
+                ip: ip.to_string(),
+                port: "3333".to_string(),
+                ..Default::default()
+            };
+            let args = Helper::build_xmrig_args(&options, StartOptionsMode::Advanced, 3333);
+            let url = args.iter().skip_while(|arg| *arg != "--url").nth(1);
+            assert_eq!(url.map(String::as_str), Some("[2001:db8::5]:3333"), "{ip}");
+            let img = Mutex::new(ImgXmrig::new());
+            Helper::mutate_img_xmrig(&img, &options, 3333);
+            assert_eq!(img.lock().unwrap().url, "[2001:db8::5]:3333", "{ip}");
+        }
     }
 
     #[test]
