@@ -187,7 +187,7 @@ impl Pool {
                 "XvB node ping, all offline or ping failed, switching back to local p2pool",
                 ProcessName::Xvb,
             );
-            process_xvb.lock().unwrap().state = ProcessState::OfflinePoolsAll;
+            process_xvb.lock().unwrap().state = ProcessState::Unresponsive;
         } else {
             info!("XvB pool ping, chosen pool is {}", chosen_pool.url());
             // set a different message if the user manually selected the pool

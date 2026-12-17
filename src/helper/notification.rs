@@ -192,7 +192,7 @@ impl Helper {
                                 notif("The XMRig is now in a failed state");
                                 xmrig_alive = false;
                             }
-                            if xvb_alive && process_xvb_status == ProcessState::OfflinePoolsAll {
+                            if xvb_alive && process_xvb_status == ProcessState::Unresponsive {
                                 notif(
                                     "XvB process is disconnected from all XvB Pool.It might be an issue with XvB server and not from Gupax",
                                 );
