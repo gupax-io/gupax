@@ -189,7 +189,7 @@ impl crate::app::App {
                     ProcessName::Xvb => XVB_FAILED,
                 }
             }
-            Syncing | NotMining | OfflinePoolsAll => {
+            Syncing | NotMining | Unresponsive => {
                 color = ORANGE;
                 match process.name {
                     ProcessName::Node => NODE_SYNCING,

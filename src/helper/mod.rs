@@ -203,7 +203,7 @@ impl Process {
             || self.state == ProcessState::Middle
             || self.state == ProcessState::Syncing
             || self.state == ProcessState::NotMining
-            || self.state == ProcessState::OfflinePoolsAll
+            || self.state == ProcessState::Unresponsive
     }
 
     #[inline]
@@ -294,7 +294,7 @@ pub enum ProcessState {
     // XvB: token or address are invalid even if syntax correct
     NotMining,
     // XvB: if pool of XvB become unusable (ex: offline).
-    OfflinePoolsAll,
+    Unresponsive,
 }
 
 impl ProcessState {

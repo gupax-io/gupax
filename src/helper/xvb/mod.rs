@@ -848,11 +848,11 @@ fn signal_interrupt(
                         Pool::XvBNorthAmerica(_)|Pool::XvBEurope(_) if was_alive => {
                             // a pool is failing. We need to first verify if a pool is available
                         Pool::update_fastest_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool, &state_xvb).await;
-                            if process.lock().unwrap().state == ProcessState::OfflinePoolsAll {
+                            if process.lock().unwrap().state == ProcessState::Unresponsive {
                                 // No available pools, so launch a process to verify periodically.
                     sleep(Duration::from_secs(10)).await;
                     warn!("pool fail, set spawn that will retry pools and update state.");
-                    while process.lock().unwrap().state == ProcessState::OfflinePoolsAll {
+                    while process.lock().unwrap().state == ProcessState::Unresponsive {
                         // this spawn will stay alive until pools are joignable or XvB process is stopped or failed.
                         Pool::update_fastest_pool( &pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool, &state_xvb).await;
                         sleep(Duration::from_secs(10)).await;
