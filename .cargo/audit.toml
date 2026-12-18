@@ -1,3 +1,7 @@
 [advisories]
-# crypto-bigint 0.5 comes with the node crawler, which handles public data only.
-ignore = ["RUSTSEC-2026-0387"]
+ignore = [
+    # crypto-bigint 0.5 comes with the node crawler, which handles public data only.
+    "RUSTSEC-2026-0387",
+    # curve25519-dalek 4 comes with the node crawler and is built with the serial backend.
+    "RUSTSEC-2026-0620",
+]

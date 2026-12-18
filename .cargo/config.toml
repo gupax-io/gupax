@@ -1,0 +1,3 @@
+# RUSTSEC-2026-0620: nightly builds of curve25519-dalek 4 select a faulty AVX-512 backend.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["--cfg", "curve25519_dalek_backend=\"serial\""]

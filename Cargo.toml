@@ -59,7 +59,7 @@ rand = "0.10.0"
 regex = { version = "1.12.3", default-features = false, features = ["perf"] }
 rfd = "0.17.2"
 serde = { version = "1.0.228", features = ["rc", "derive"] }
-serde_json = "1.0.149"
+serde_json = "1.0.157"
 sysinfo = { version = "0.38", default-features = false, features=["system"] }
 # tls-api = "0.9.0"
 tokio = { version = "1.50.0", features = ["rt", "time", "macros", "process", "rt-multi-thread"] }
@@ -98,7 +98,7 @@ ctrlc = {version="3.5", features=["termination"]}
 
 tokio-stream = {version = "0.1", default-features=false}
 thiserror = "2.0"
-monero = "0.22.0"
+monero = "0.22.1"
 hex = "0.4.3"
 ## digest authentication of the Monero node RPC
 http-auth = {version = "0.1.10", default-features = false, features = ["digest-scheme", "http10"]}
