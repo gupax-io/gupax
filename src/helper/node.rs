@@ -16,12 +16,14 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use enclose::enc;
+use flate2::read::GzDecoder;
 use log::{debug, error, info, warn};
 use monero_crawler_lib::capability_checkers::{is_rpc_capable, is_zmq_capable};
 use readable::byte::Byte;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::{
+    fs,
     net::{SocketAddr, ToSocketAddrs},
     path::Path,
     process::Command,
@@ -39,9 +41,13 @@ use crate::{
         signal_end, sleep_end_loop,
     },
     macros::sleep,
-    utils::constants::{NODE_RPC_PORT_DEFAULT, NODE_ZMQ_PORT_DEFAULT, SOCKET_MONERO_LOCAL_OUTSIDE},
+    utils::constants::{
+        BAN_LIST_FILE, BAN_LIST_GZ, NODE_RPC_PORT_DEFAULT, NODE_ZMQ_PORT_DEFAULT,
+        SOCKET_MONERO_LOCAL_OUTSIDE,
+    },
 };
 use std::fmt::Write;
+use std::io::Read;
 use std::io::Write as IoWrite;
 
 use super::{Helper, HumanNumber, HumanTime, Process};
@@ -91,6 +97,8 @@ impl Helper {
                 args.push("--enable-dns-blocklist".to_string());
                 args.push("--sync-pruned-blocks".to_string());
                 args.push("--prune-blockchain".to_string());
+                args.push("--ban-list".to_string());
+                args.push(BAN_LIST_FILE.to_string());
             }
             StartOptionsMode::Advanced => {
                 if !state.path_db.is_empty() {
@@ -119,6 +127,10 @@ impl Helper {
                 if state.pruned {
                     args.push("--prune-blockchain".to_string());
                 }
+                if state.ban_list {
+                    args.push("--ban-list".to_string());
+                    args.push(BAN_LIST_FILE.to_string());
+                }
             }
             StartOptionsMode::Custom => {
                 // This parses the input
@@ -129,6 +141,39 @@ impl Helper {
             }
         }
         args
+    }
+    // The start options with their ban list option naming a written file, or else with what
+    // kept the ban list out of them. [build_node_args] writes the name of the file: its options
+    // also fill the custom options field, which splits at each space, and the data directory of
+    // macOS has one.
+    fn launch_args(
+        state: &Node,
+        mode: StartOptionsMode,
+        binary: &Path,
+        data_dir: &Path,
+    ) -> (Vec<String>, Option<String>) {
+        let mut args = Self::build_node_args(state, mode);
+        // Custom options may hold the option and its file in one word.
+        let joined = format!("--ban-list={BAN_LIST_FILE}");
+        if let Some(word) = args.iter().position(|arg| *arg == joined) {
+            args.splice(word..=word, ["--ban-list", BAN_LIST_FILE].map(String::from));
+        }
+        let ban_list = |pair: &[String]| pair[0] == "--ban-list" && pair[1] == BAN_LIST_FILE;
+        let Some(option) = args.windows(2).position(ban_list) else {
+            return (args, None);
+        };
+        match ban_list_option(binary, data_dir) {
+            Ok(file) => {
+                args[option + 1] = file;
+                (args, None)
+            }
+            // monerod refuses to start with a ban list file that it cannot open.
+            Err(e) => {
+                error!("Node | Ban list ... FAIL ... {e}");
+                args.drain(option..option + 2);
+                (args, Some(e))
+            }
+        }
     }
     #[cold]
     #[inline(never)]
@@ -145,7 +190,7 @@ impl Helper {
     #[inline(never)]
     // The "restart frontend" to a "frontend" function.
     // Basically calls to kill the current p2pool, waits a little, then starts the below function in a a new thread, then exit.
-    pub fn restart_node(helper: &Arc<Mutex<Self>>, state: &Node, path: &Path) {
+    pub fn restart_node(helper: &Arc<Mutex<Self>>, state: &Node, path: &Path, data_dir: &Path) {
         info!("Node | Attempting to restart...");
         if !Process::raise(&helper.lock().unwrap().node, ProcessSignal::Restart) {
             return;
@@ -154,6 +199,7 @@ impl Helper {
         let helper = Arc::clone(helper);
         let state = state.clone();
         let path = path.to_path_buf();
+        let data_dir = data_dir.to_path_buf();
         // This thread lives to wait, start p2pool then die.
         thread::spawn(move || {
             while helper.lock().unwrap().node.lock().unwrap().state != ProcessState::Waiting {
@@ -162,15 +208,16 @@ impl Helper {
             }
             // Ok, process is not alive, start the new one!
             info!("Node | Old process seems dead, starting new one!");
-            Self::start_node(&helper, &state, &path);
+            Self::start_node(&helper, &state, &path, &data_dir);
         });
         info!("Node | Restart ... OK");
     }
     #[cold]
     #[inline(never)]
     // The "frontend" function that parses the arguments, and spawns either the [Simple] or [Advanced] Node watchdog thread.
-    pub fn start_node(helper: &Arc<Mutex<Self>>, state: &Node, path: &Path) {
+    pub fn start_node(helper: &Arc<Mutex<Self>>, state: &Node, path: &Path, data_dir: &Path) {
         let mut args = vec![];
+        let mut ban_list_off = None;
 
         let ports_detected_local_node = *helper
             .lock()
@@ -202,7 +249,7 @@ impl Helper {
             };
             // Set the ImgNode with ports that the Node started with
             *helper.lock().unwrap().img_node.lock().unwrap() = ImgNode::new(state, &mode);
-            args = Self::build_node_args(state, mode);
+            (args, ban_list_off) = Self::launch_args(state, mode, path, data_dir);
 
             // Print arguments & user settings to console
             crate::disk::print_dash(&format!("Node | Launch arguments: {args:#?}"));
@@ -227,6 +274,7 @@ impl Helper {
                 ports_detected_local_node,
                 &sys,
                 img_node,
+                ban_list_off,
             );
         });
     }
@@ -243,6 +291,7 @@ impl Helper {
         ports_detected_local_node: Option<(u16, u16)>,
         sys: &Arc<Mutex<System>>,
         img: ImgNode,
+        ban_list_off: Option<String>,
     ) {
         process.lock().unwrap().start = Instant::now();
         process.lock().unwrap().clear_output();
@@ -302,6 +351,13 @@ impl Helper {
         // reset stats
         *pub_api.lock().unwrap() = PubNodeApi::new();
         *gui_api.lock().unwrap() = PubNodeApi::new();
+        if let Some(reason) = ban_list_off {
+            crate::miscs::output_console(
+                &mut gui_api.lock().unwrap().output,
+                &format!("Node started without the ban list: {reason}"),
+                ProcessName::Node,
+            );
+        }
         // loop
         let start = process.lock().unwrap().start;
         info!("Node | Entering watchdog mode... woof!");
@@ -590,6 +646,56 @@ impl ImgNode {
     }
 }
 
+// The folder of a system-wide Node binary is closed to writes.
+fn ban_list_option(binary: &Path, data_dir: &Path) -> Result<String, String> {
+    ban_list_beside(binary).or_else(|beside| {
+        ban_list_in(data_dir).map_err(|in_data_dir| format!("{beside}; {in_data_dir}"))
+    })
+}
+
+// monerod runs in the folder of its binary and finds the file there by its name.
+fn ban_list_beside(binary: &Path) -> Result<String, String> {
+    let folder = binary
+        .parent()
+        .ok_or_else(|| format!("[{}] has no folder", binary.display()))?;
+    written(&folder.join(BAN_LIST_FILE))?;
+    Ok(BAN_LIST_FILE.to_string())
+}
+
+fn ban_list_in(data_dir: &Path) -> Result<String, String> {
+    let file = data_dir.join(BAN_LIST_FILE);
+    let path = monerod_path(&file, cfg!(windows))
+        .ok_or_else(|| format!("the path [{}] cannot be given to monerod", file.display()))?;
+    written(&file)?;
+    Ok(path.to_string())
+}
+
+fn written(file: &Path) -> Result<(), String> {
+    write_ban_list(file).map_err(|e| format!("write of [{}] failed: {e}", file.display()))
+}
+
+// monerod of Windows opens only the files of an ASCII path.
+fn monerod_path(file: &Path, windows: bool) -> Option<&str> {
+    file.to_str().filter(|path| !windows || path.is_ascii())
+}
+
+fn write_ban_list(file: &Path) -> std::io::Result<()> {
+    if fs::read(file).is_ok_and(|written| holds_ban_list(&written)) {
+        return Ok(());
+    }
+    let mut list = Vec::new();
+    GzDecoder::new(BAN_LIST_GZ).read_to_end(&mut list)?;
+    fs::write(file, list)
+}
+
+// gzip ends with the CRC32 and the length of the list, both little-endian.
+fn holds_ban_list(written: &[u8]) -> bool {
+    let mut crc = flate2::Crc::new();
+    crc.update(written);
+    let sums = [crc.sum().to_le_bytes(), crc.amount().to_le_bytes()];
+    BAN_LIST_GZ.ends_with(sums.as_flattened())
+}
+
 pub fn spawn_local_outside_checker(tx: Arc<OnceLock<CheckLocalOutsideNode>>) {
     thread::spawn(move || check_local_node_outside(tx));
 }
@@ -655,6 +761,7 @@ mod tests {
             None,
             &arc_mut!(System::new()),
             ImgNode::new(&state, &StartOptionsMode::Simple),
+            None,
         );
     }
 
@@ -687,5 +794,341 @@ mod tests {
         let process = process.lock().unwrap();
         assert!(process.output_pub.lock().unwrap().is_empty());
         assert!(process.output_parse.lock().unwrap().is_empty());
+    }
+
+    const LIST: &[u8] = include_bytes!("../../assets/ban_list.txt");
+
+    fn ban_list_of(args: &[String]) -> Option<&str> {
+        let option = args.iter().position(|arg| arg == "--ban-list")?;
+        args.get(option + 1).map(String::as_str)
+    }
+
+    fn advanced() -> Node {
+        Node {
+            simple: false,
+            ..Node::default()
+        }
+    }
+
+    fn folders() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, data) = (dir.path().join("node"), dir.path().join("data"));
+        std::fs::create_dir(&node).unwrap();
+        std::fs::create_dir(&data).unwrap();
+        (dir, node, data)
+    }
+
+    fn simple(node: &Path, data: &Path) -> (Vec<String>, Option<String>) {
+        let binary = node.join("monerod");
+        Helper::launch_args(&Node::default(), StartOptionsMode::Simple, &binary, data)
+    }
+
+    fn ban_list_files(folders: [&Path; 2]) -> Vec<PathBuf> {
+        let files = folders.map(|folder| folder.join(BAN_LIST_FILE));
+        files.into_iter().filter(|file| file.exists()).collect()
+    }
+
+    #[test]
+    fn node_in_simple_mode_starts_with_the_embedded_ban_list_of_its_folder() {
+        let (_dir, node, data) = folders();
+        let (args, off) = simple(&node, &data);
+        assert_eq!(ban_list_of(&args), Some(BAN_LIST_FILE));
+        assert_eq!(std::fs::read(node.join(BAN_LIST_FILE)).unwrap(), LIST);
+        assert!(!data.join(BAN_LIST_FILE).exists());
+        assert!(args.contains(&"--prune-blockchain".to_string()), "{args:?}");
+        assert_eq!(off, None);
+    }
+
+    #[test]
+    fn node_in_advanced_mode_starts_with_the_ban_list_unless_turned_off() {
+        let (_dir, node, data) = folders();
+        let binary = node.join("monerod");
+        let mut state = advanced();
+        let (args, _) = Helper::launch_args(&state, StartOptionsMode::Advanced, &binary, &data);
+        assert_eq!(ban_list_of(&args), Some(BAN_LIST_FILE));
+        assert_eq!(std::fs::read(node.join(BAN_LIST_FILE)).unwrap(), LIST);
+        state.ban_list = false;
+        let (_dir, node, data) = folders();
+        let binary = node.join("monerod");
+        let (args, off) = Helper::launch_args(&state, StartOptionsMode::Advanced, &binary, &data);
+        assert_eq!(ban_list_of(&args), None);
+        assert_eq!(ban_list_files([&node, &data]), [] as [PathBuf; 0]);
+        assert_eq!(off, None);
+    }
+
+    #[test]
+    fn node_with_custom_options_starts_with_these_options_only() {
+        let (_dir, node, data) = folders();
+        let state = Node {
+            arguments: "--offline".to_string(),
+            ..advanced()
+        };
+        let binary = node.join("monerod");
+        let (args, off) = Helper::launch_args(&state, StartOptionsMode::Custom, &binary, &data);
+        assert_eq!(args, ["--offline"]);
+        assert_eq!(ban_list_files([&node, &data]), [] as [PathBuf; 0]);
+        assert_eq!(off, None);
+    }
+
+    fn custom(options: &str, node: &Path, data: &Path) -> (Vec<String>, Option<String>) {
+        let state = Node {
+            arguments: options.to_string(),
+            ..advanced()
+        };
+        let binary = node.join("monerod");
+        Helper::launch_args(&state, StartOptionsMode::Custom, &binary, data)
+    }
+
+    fn custom_options_with_the_ban_list() -> [String; 2] {
+        ["--ban-list ", "--ban-list="].map(|option| format!("{option}{BAN_LIST_FILE} --offline"))
+    }
+
+    #[test]
+    fn custom_options_naming_the_ban_list_of_gupax_get_its_file() {
+        for options in custom_options_with_the_ban_list() {
+            let (_dir, node, data) = folders();
+            let (args, off) = custom(&options, &node, &data);
+            assert_eq!(args, ["--ban-list", BAN_LIST_FILE, "--offline"]);
+            assert_eq!(std::fs::read(node.join(BAN_LIST_FILE)).unwrap(), LIST);
+            assert_eq!(off, None);
+        }
+    }
+
+    #[test]
+    fn custom_options_naming_another_ban_list_stay_as_written() {
+        let (_dir, node, data) = folders();
+        let (args, off) = custom("--ban-list own.txt", &node, &data);
+        assert_eq!(args, ["--ban-list", "own.txt"]);
+        assert_eq!(ban_list_files([&node, &data]), [] as [PathBuf; 0]);
+        assert_eq!(off, None);
+    }
+
+    #[test]
+    fn ban_list_option_of_a_node_folder_closed_to_writes_names_the_file_of_the_data_directory() {
+        for options in custom_options_with_the_ban_list() {
+            let (_dir, node, data) = folders();
+            let (args, off) = custom(&options, &node.join("missing"), &data);
+            let file = data.join(BAN_LIST_FILE).display().to_string();
+            assert_eq!(args, ["--ban-list", &file, "--offline"]);
+            assert_eq!(off, None);
+        }
+    }
+
+    #[test]
+    fn ban_list_option_leaves_the_options_when_its_file_cannot_be_written() {
+        for options in custom_options_with_the_ban_list() {
+            let (_dir, node, data) = folders();
+            let (args, off) = custom(&options, &node.join("missing"), &data.join("missing"));
+            assert_eq!(args, ["--offline"]);
+            assert!(off.is_some());
+        }
+    }
+
+    #[test]
+    fn ban_list_file_changed_on_disk_holds_the_embedded_list_at_the_next_start() {
+        let (_dir, node, data) = folders();
+        let file = node.join(BAN_LIST_FILE);
+        let mut same_length = LIST.to_vec();
+        *same_length.last_mut().unwrap() = b' ';
+        for changed in [b"192.0.2.1\n".to_vec(), same_length] {
+            std::fs::write(&file, changed).unwrap();
+            simple(&node, &data);
+            assert_eq!(std::fs::read(&file).unwrap(), LIST);
+        }
+    }
+
+    #[test]
+    fn ban_list_file_holding_the_embedded_list_is_left_untouched() {
+        let (_dir, node, data) = folders();
+        let file = node.join(BAN_LIST_FILE);
+        simple(&node, &data);
+        let written = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let opened = std::fs::File::options().write(true).open(&file).unwrap();
+        opened.set_modified(written).unwrap();
+        drop(opened);
+        let (args, _) = simple(&node, &data);
+        assert!(ban_list_of(&args).is_some());
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            written
+        );
+    }
+
+    #[test]
+    fn ban_list_that_the_user_keeps_beside_the_node_is_left_as_is() {
+        let (_dir, node, data) = folders();
+        // The name of the list in its repository.
+        let own = node.join("ban_list.txt");
+        std::fs::write(&own, "192.0.2.1\n").unwrap();
+        simple(&node, &data);
+        assert_eq!(std::fs::read_to_string(own).unwrap(), "192.0.2.1\n");
+    }
+
+    #[test]
+    fn node_in_a_folder_closed_to_writes_starts_with_the_ban_list_of_the_data_directory() {
+        let (_dir, node, data) = folders();
+        let (args, off) = simple(&node.join("missing"), &data);
+        let file = data.join(BAN_LIST_FILE);
+        assert_eq!(ban_list_of(&args).map(Path::new), Some(file.as_path()));
+        assert_eq!(std::fs::read(file).unwrap(), LIST);
+        assert_eq!(off, None);
+    }
+
+    #[test]
+    fn node_starts_without_the_ban_list_when_its_file_cannot_be_written() {
+        let (_dir, node, data) = folders();
+        let (node, data) = (node.join("missing"), data.join("missing"));
+        let (args, off) = simple(&node, &data);
+        assert_eq!(ban_list_of(&args), None);
+        assert!(args.contains(&"--prune-blockchain".to_string()), "{args:?}");
+        let off = off.expect("no reason");
+        for folder in [node, data] {
+            let file = folder.join(BAN_LIST_FILE).display().to_string();
+            assert!(off.contains(&file), "{off}");
+        }
+    }
+
+    #[test]
+    fn monerod_of_windows_gets_an_ascii_path_only() {
+        let accented = Path::new(r"C:\Users\Jürgen\AppData\Roaming\Gupax\ban_list.txt");
+        assert_eq!(monerod_path(accented, true), None);
+        assert_eq!(monerod_path(accented, false), accented.to_str());
+        let spaced = Path::new(r"C:\Users\John Doe\AppData\Roaming\Gupax\ban_list.txt");
+        assert_eq!(monerod_path(spaced, true), spaced.to_str());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn monerod_gets_no_path_that_is_not_unicode() {
+        use std::os::unix::ffi::OsStrExt;
+        let file = std::ffi::OsStr::from_bytes(b"/home/\xff/gupax/ban_list.txt");
+        assert_eq!(monerod_path(Path::new(file), false), None);
+    }
+
+    #[test]
+    fn node_in_an_accented_folder_starts_with_the_ban_list() {
+        let (_dir, node, data) = folders();
+        let node = node.join("données");
+        std::fs::create_dir(&node).unwrap();
+        let (args, off) = simple(&node, &data);
+        assert_eq!(ban_list_of(&args), Some(BAN_LIST_FILE));
+        assert_eq!(off, None);
+    }
+
+    #[test]
+    fn ban_list_of_an_accented_data_directory_is_used_except_on_windows() {
+        let (_dir, node, data) = folders();
+        let data = data.join("données");
+        std::fs::create_dir(&data).unwrap();
+        let (args, off) = simple(&node.join("missing"), &data);
+        assert_eq!(ban_list_of(&args).is_none(), cfg!(windows), "{args:?}");
+        assert_eq!(off.is_some(), cfg!(windows), "{off:?}");
+        assert_eq!(data.join(BAN_LIST_FILE).exists(), !cfg!(windows));
+    }
+
+    #[cfg(unix)]
+    fn helper() -> Arc<Mutex<Helper>> {
+        use crate::disk::gupax_p2pool_api::GupaxP2poolApi;
+        use crate::helper::p2pool::{ImgP2pool, PubP2poolApi};
+        use crate::helper::xrig::xmrig::{ImgXmrig, PubXmrigApi};
+        use crate::helper::xrig::xmrig_proxy::{ImgProxy, PubXmrigProxyApi};
+        Arc::new(Mutex::new(Helper::new(
+            Instant::now(),
+            Arc::new(Mutex::new(crate::helper::sys_info::Sys::new())),
+            not_alive(ProcessName::P2pool),
+            not_alive(ProcessName::Xmrig),
+            not_alive(ProcessName::XmrigProxy),
+            not_alive(ProcessName::Xvb),
+            not_alive(ProcessName::Node),
+            Arc::new(Mutex::new(PubP2poolApi::new())),
+            Arc::new(Mutex::new(PubXmrigApi::new())),
+            Arc::new(Mutex::new(crate::helper::xvb::PubXvbApi::new())),
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            Arc::new(Mutex::new(PubNodeApi::new())),
+            Arc::new(Mutex::new(ImgNode::default())),
+            Arc::new(Mutex::new(ImgP2pool::new())),
+            Arc::new(Mutex::new(ImgXmrig::new())),
+            Arc::new(Mutex::new(ImgProxy::new())),
+            Arc::new(Mutex::new(GupaxP2poolApi::new())),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(false)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(System::new())),
+            Arc::new(Mutex::new(crate::helper::notification::NotificationApi {
+                notifications: vec![],
+            })),
+        )))
+    }
+
+    #[cfg(unix)]
+    fn console_of_started_node(node: &Path, data: &Path) -> String {
+        let binary = node.join("monerod");
+        // The script prints its start options, then the file of its ban list option. One written
+        // here may still be open in a forked test process, which fails its start.
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/node/monerod");
+        std::os::unix::fs::symlink(script, &binary).unwrap();
+        let helper = helper();
+        Helper::start_node(&helper, &Node::default(), &binary, data);
+        let gui_api = Arc::clone(&helper.lock().unwrap().gui_api_node);
+        let started = Instant::now();
+        loop {
+            let console = gui_api.lock().unwrap().output.clone();
+            if console.contains("Node stopped") {
+                return console;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "{console}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn started_node_reads_the_ban_list_of_its_folder_by_its_name() {
+        let (_dir, node, data) = folders();
+        let console = console_of_started_node(&node, &data);
+        let option = format!("--ban-list {BAN_LIST_FILE}\n");
+        assert!(console.contains(&option), "{console}");
+        let list = std::str::from_utf8(LIST).unwrap();
+        assert!(console.contains(list), "{console}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn console_of_a_node_started_without_its_ban_list_tells_why() {
+        let (_dir, node, data) = folders();
+        // A folder under the name of the file refuses the write, whoever runs the test.
+        std::fs::create_dir(node.join(BAN_LIST_FILE)).unwrap();
+        let data = data.join("missing");
+        let console = console_of_started_node(&node, &data);
+        assert!(!console.contains("--ban-list"), "{console}");
+        let told = console.find("without the ban list").expect(&console);
+        for folder in [node, data] {
+            let file = folder.join(BAN_LIST_FILE).display().to_string();
+            assert!(console[told..].contains(&file), "{console}");
+        }
+    }
+
+    #[test]
+    fn ban_list_is_embedded_compressed() {
+        assert!(BAN_LIST_GZ.len() < LIST.len());
+    }
+
+    #[test]
+    fn ban_list_holds_only_lines_that_monerod_reads() {
+        let list = std::str::from_utf8(LIST).unwrap();
+        let mut banned = 0;
+        for line in list.lines() {
+            let line = line.split('#').next().unwrap_or_default().trim();
+            if line.is_empty() {
+                continue;
+            }
+            let subnet = line.split_once('/').is_some_and(|(ip, bits)| {
+                ip.parse::<std::net::Ipv4Addr>().is_ok() && bits.parse().is_ok_and(|b: u8| b <= 32)
+            });
+            assert!(subnet || line.parse::<std::net::IpAddr>().is_ok(), "{line}");
+            banned += 1;
+        }
+        assert_ne!(banned, 0);
     }
 }

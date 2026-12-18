@@ -84,6 +84,19 @@ mod test {
         Pool::to_string(&pool).unwrap();
     }
 
+    #[test]
+    fn state_saved_before_the_ban_list_setting_loads_with_the_ban_list_on() {
+        let saved = toml::to_string(&State::new()).unwrap();
+        let setting = "ban_list = true\n";
+        assert_eq!(saved.matches(setting).count(), 1, "{saved}");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        std::fs::write(&path, saved.replace(setting, "")).unwrap();
+        let state = State::get(&path).unwrap();
+        assert!(state.node.ban_list);
+        assert!(std::fs::read_to_string(&path).unwrap().contains(setting));
+    }
+
     // Make sure we keep the user's old values that are still
     // valid but discard the ones that don't exist anymore.
     #[test]

@@ -6,6 +6,7 @@
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
     set_commit_env();
+    compress_ban_list()?;
 
     static_vcruntime::metabuild();
     let mut res = winres::WindowsResource::new();
@@ -14,8 +15,21 @@ fn main() -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn main() {
+fn main() -> std::io::Result<()> {
     set_commit_env();
+    compress_ban_list()
+}
+
+fn compress_ban_list() -> std::io::Result<()> {
+    use std::io::Write;
+
+    println!("cargo:rerun-if-changed=assets/ban_list.txt");
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("ban_list.txt.gz");
+    let mut gz =
+        flate2::write::GzEncoder::new(std::fs::File::create(out)?, flate2::Compression::best());
+    gz.write_all(&std::fs::read("assets/ban_list.txt")?)?;
+    gz.finish()?;
+    Ok(())
 }
 
 // Set the current git commit to the env var [COMMIT].

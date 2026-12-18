@@ -1,0 +1,6 @@
+#!/bin/sh
+echo "$@"
+while [ $# -gt 1 ]; do
+    [ "$1" = --ban-list ] && cat "$2"
+    shift
+done
