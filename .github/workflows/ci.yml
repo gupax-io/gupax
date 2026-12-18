@@ -42,6 +42,16 @@ jobs:
         fi
       shell: bash
 
+    - name: Check the Node ban list
+      if: ${{ runner.os == 'Linux' }}
+      run: |
+        url=https://raw.githubusercontent.com/Boog900/monero-ban-list/refs/heads/main/ban_list.txt
+        if ! curl --fail --silent --show-error --location --max-time 60 --output "$RUNNER_TEMP/ban_list.txt" "$url"; then
+          echo "::warning::Node ban list: download of the upstream list failed"
+        elif ! cmp --silent "$RUNNER_TEMP/ban_list.txt" assets/ban_list.txt; then
+          echo "::warning file=assets/ban_list.txt::Node ban list: the upstream list changed"
+        fi
+      shell: bash
 
     - name: Build
       run: |
