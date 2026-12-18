@@ -165,7 +165,7 @@ pub const XVB_P2POOL_BUFFER: &str = "Set the % amount of additional HR to send t
 pub const XVB_TIMEFRAME: &str = "Set the duration between each decision of the algorithm.\n\nIncreasing it will allow you to drop the minimum hashrate you will be able to send in an hour but the algorithm will be less reactive to hashrate fluctuation and vice versa.\n\nThe minimum time being sent to the target will always be at least 5 seconds.\n\nExample: If the hasrate you produce is 100KH/s, setting the duration to 5 minutes will allow you to send at minimum 833H/s since 100_000 / 600 * 5 = 833.33.\n\nAdvise: If you use your computer often with Gupax, prefer a short duration. Otherwise, or if you have a lot of hashrate produced on this machine, choose a longer duration.\n\nDefault is 5 minutes.";
 
 pub const START_OPTIONS_HOVER: &str = "Start the process with theses options.\nThe \"Reset to simple/advanced options\" are arguments constructed from the settings.\nYou can replace them with your own";
-pub const NODE_START_OPTIONS_HINT: &str = "--zmq-pub tcp://<ip>:port --out-peers 32 --in-peers 64 --add-priority-node <ip>:<port> --disable-dns-checkpoints --enable-dns-blocklist --sync-pruned-blocks --prune-blockchain";
+pub const NODE_START_OPTIONS_HINT: &str = "--zmq-pub tcp://<ip>:port --out-peers 32 --in-peers 64 --add-priority-node <ip>:<port> --disable-dns-checkpoints --enable-dns-blocklist --sync-pruned-blocks --prune-blockchain --ban-list gupax_ban_list.txt";
 pub const P2POOL_START_OPTIONS_HINT: &str = "--wallet <primary address> --host <IP> --rpc-port <PORT> --zmq-port <PORT> --data-api <PATH> --local-api --no-color --mini --light-mode";
 // also valid for xmrig-proxy
 pub const XMRIG_START_OPTIONS_HINT: &str =
@@ -498,6 +498,9 @@ pub const NODE_PATH_EMPTY: &str = "Node PATH is empty! To fix: goto the [Gupax A
 pub const NODE_URL: &str = "https://github.com/monero-project/monero";
 pub const NODE_DNS_BLOCKLIST: &str =
     "Apply realtime blocklist from DNS to ban known malicious nodes. (recommended)";
+pub const NODE_BAN_LIST: &str = "Ban the spy nodes listed by the Monero Research Lab (recommended)";
+pub const BAN_LIST_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ban_list.txt.gz"));
+pub const BAN_LIST_FILE: &str = "gupax_ban_list.txt";
 pub const NODE_DNS_CHECKPOINT: &str =
     "Do not retrieve checkpoints from DNS to prevent periodic lags (recommended)";
 pub const NODE_API_BIND: &str = "bind address of RPC API";

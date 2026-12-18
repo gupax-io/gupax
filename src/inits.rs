@@ -206,6 +206,7 @@ pub fn init_auto(app: &mut App) {
                 &app.helper,
                 &app.state.node,
                 &app.state.gupax.absolute_node_path,
+                &app.os_data_path,
             );
         }
     } else {

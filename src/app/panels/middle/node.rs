@@ -21,8 +21,8 @@ use crate::app::panels::middle::common::state_edit_field::{path_db_field, slider
 use crate::app::panels::middle::{rpc_bind_field, rpc_port_field, zmq_bind_field, zmq_port_field};
 use crate::utils::constants::BYTES_MONERO;
 use crate::{
-    NODE_DNS_BLOCKLIST, NODE_DNS_CHECKPOINT, NODE_FULL_MEM, NODE_INPUT, NODE_PRUNNING, NODE_URL,
-    START_OPTIONS_HOVER,
+    NODE_BAN_LIST, NODE_DNS_BLOCKLIST, NODE_DNS_CHECKPOINT, NODE_FULL_MEM, NODE_INPUT,
+    NODE_PRUNNING, NODE_URL, START_OPTIONS_HOVER,
 };
 use egui::{Image, TextStyle};
 use std::sync::{Arc, Mutex};
@@ -105,6 +105,9 @@ impl Node {
                                 ui.separator();
                                 ui.checkbox(&mut self.dns_blocklist, "DNS blocklist")
                                     .on_hover_text(NODE_DNS_BLOCKLIST);
+                                ui.separator();
+                                ui.checkbox(&mut self.ban_list, "Ban list")
+                                    .on_hover_text(NODE_BAN_LIST);
                                 ui.separator();
                                 ui.checkbox(&mut self.disable_dns_checkpoint, "DNS checkpoint")
                                     .on_hover_text(NODE_DNS_CHECKPOINT);
@@ -345,5 +348,40 @@ mod tests {
         let slider = tab.top_slider();
         tab.scroll_right(tab.checkbox("Prunned"));
         assert_eq!(tab.top_slider(), slider);
+    }
+
+    #[test]
+    fn ban_list_checkbox_turns_the_ban_list_off() {
+        let mut tab = NodeTab::shown(1280.0);
+        tab.click(tab.checkbox("Ban list"));
+        assert!(!tab.node.ban_list);
+    }
+
+    const BAN_LIST_OPTION: &str = "--ban-list gupax_ban_list.txt";
+
+    #[test]
+    fn reset_to_advanced_options_writes_the_ban_list_option_while_its_checkbox_is_ticked() {
+        let mut tab = NodeTab::shown(1280.0);
+        tab.click(tab.button("Reset to Advanced options"));
+        let options = &tab.node.arguments;
+        assert!(options.contains(BAN_LIST_OPTION), "{options}");
+    }
+
+    #[test]
+    fn reset_to_advanced_options_leaves_the_ban_list_option_out_once_its_checkbox_is_unticked() {
+        let mut tab = NodeTab::shown(1280.0);
+        tab.click(tab.checkbox("Ban list"));
+        tab.click(tab.button("Reset to Advanced options"));
+        let options = &tab.node.arguments;
+        assert!(options.contains("--zmq-pub"), "{options}");
+        assert!(!options.contains("--ban-list"), "{options}");
+    }
+
+    #[test]
+    fn reset_to_simple_options_writes_the_ban_list_option() {
+        let mut tab = NodeTab::shown(1280.0);
+        tab.click(tab.button(" Reset to Simple options "));
+        let options = &tab.node.arguments;
+        assert!(options.contains(BAN_LIST_OPTION), "{options}");
     }
 }

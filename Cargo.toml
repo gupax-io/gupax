@@ -24,6 +24,7 @@ distro = []
 log=[]
 
 [dependencies]
+flate2 = "1.1"
 clap = {version="4.6", features=["cargo", "derive"]}
 anyhow = "1.0.102"
 benri = "0.1.12"
@@ -114,7 +115,6 @@ ksni = {version="0.3", default-features=false, features=["blocking", "async-io"]
 [target.'cfg(unix)'.dependencies]
 bzip2-rs = "0.1"
 tar = "0.4.44"
-flate2 = "1.1"
 sudo = "0.6.0"
 # https://github.com/emilk/egui/releases/tag/0.30.0 see breaking change
 eframe = {version="0.36.2", features=["x11", "wayland", "glow", "wgpu"]}
@@ -168,6 +168,9 @@ win32job = "2.1.0"
 # Frees the pseudo console of a program that did not start.
 [patch.crates-io]
 conpty = { git = "https://github.com/Cyrix126/conpty" }
+
+[build-dependencies]
+flate2 = "1.1"
 
 # For Windows build (icon)
 [target.'cfg(windows)'.build-dependencies]

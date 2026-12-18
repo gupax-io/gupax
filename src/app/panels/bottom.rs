@@ -269,6 +269,7 @@ impl crate::app::App {
                                 &self.helper,
                                 &self.state.node,
                                 &self.state.gupax.absolute_node_path,
+                                &self.os_data_path,
                             );
                         }
                         ProcessName::P2pool => {
@@ -372,7 +373,8 @@ impl crate::app::App {
                                         Helper::start_node(
                                         &self.helper,
                                         &self.state.node,
-                                        &self.state.gupax.absolute_node_path);                                    }
+                                        &self.state.gupax.absolute_node_path,
+                                        &self.os_data_path);                                    }
                                     }
                                 } else {
                                     // if for some reason we were stuck for 3s, we go back to process_running check
@@ -387,7 +389,8 @@ impl crate::app::App {
                                         Helper::start_node(
                                         &self.helper,
                                         &self.state.node,
-                                        &self.state.gupax.absolute_node_path);                                    }
+                                        &self.state.gupax.absolute_node_path,
+                                        &self.os_data_path);                                    }
                                 }
                                 },
                             ProcessName::P2pool => {
