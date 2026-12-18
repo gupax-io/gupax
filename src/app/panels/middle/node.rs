@@ -177,3 +177,129 @@ impl Node {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::helper::not_alive;
+    use egui::accesskit::Role;
+    use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, pos2, vec2};
+
+    struct NodeTab {
+        ctx: Context,
+        width: f32,
+        node: Node,
+        // The middle of each widget of the last frame.
+        widgets: Vec<(Role, Option<String>, Pos2)>,
+    }
+
+    impl NodeTab {
+        fn shown(width: f32) -> Self {
+            let ctx = Context::default();
+            ctx.enable_accesskit();
+            crate::inits::init_text_styles(&ctx, 1.0);
+            let node = Node {
+                simple: false,
+                ..Node::default()
+            };
+            let mut tab = Self {
+                ctx,
+                width,
+                node,
+                widgets: Vec::new(),
+            };
+            // A scroll bar takes its place over several frames.
+            for _ in 0..20 {
+                tab.frame(vec![]);
+            }
+            tab
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let (process, api) = (
+                not_alive(ProcessName::Node),
+                Arc::new(Mutex::new(PubNodeApi::new())),
+            );
+            let (mut buffer, file_window) = (String::new(), FileWindow::new());
+            let input = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    vec2(self.width, 960.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                self.node
+                    .show(&process, &api, &mut buffer, &file_window, ui)
+            });
+            let update = output.platform_output.accesskit_update.take().unwrap();
+            output.drop_without_applying_deltas();
+            self.widgets = update
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| {
+                    let bounds = node.bounds()?;
+                    let middle = pos2(
+                        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+                    );
+                    Some((node.role(), node.label().map(str::to_string), middle))
+                })
+                .collect();
+        }
+
+        fn widget(&self, role: Role, label: &str) -> Pos2 {
+            self.widgets
+                .iter()
+                .find(|(found, name, _)| *found == role && name.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("no {role:?} {label}"))
+                .2
+        }
+
+        fn checkbox(&self, label: &str) -> Pos2 {
+            self.widget(Role::CheckBox, label)
+        }
+
+        fn button(&self, label: &str) -> Pos2 {
+            self.widget(Role::Button, label)
+        }
+
+        fn click(&mut self, at: Pos2) {
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(at), button(true)]);
+            self.frame(vec![button(false)]);
+        }
+    }
+
+    #[test]
+    fn click_on_a_checkbox_changes_its_setting() {
+        let mut tab = NodeTab::shown(1280.0);
+        tab.click(tab.checkbox("Prunned"));
+        assert!(!tab.node.pruned);
+    }
+
+    #[test]
+    fn reset_to_advanced_options_writes_the_options_of_the_checkboxes() {
+        let mut tab = NodeTab::shown(1280.0);
+        tab.click(tab.checkbox("Prunned"));
+        tab.click(tab.button("Reset to Advanced options"));
+        let options = &tab.node.arguments;
+        assert!(options.contains("--rpc-bind-port"), "{options}");
+        assert!(!options.contains("--prune-blockchain"), "{options}");
+    }
+
+    #[test]
+    fn reset_to_simple_options_writes_the_options_of_the_simple_mode() {
+        let mut tab = NodeTab::shown(1280.0);
+        tab.click(tab.checkbox("Prunned"));
+        tab.click(tab.button(" Reset to Simple options "));
+        let options = &tab.node.arguments;
+        assert!(options.contains("--prune-blockchain"), "{options}");
+    }
+}
