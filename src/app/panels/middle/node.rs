@@ -96,19 +96,23 @@ impl Node {
                 ui.add_space(SPACE);
                 debug!("Node Tab | Rendering DNS  and Prunning buttons");
                 ui.horizontal(|ui| {
-                    ui.group(|ui| {
-                        ui.checkbox(&mut self.pruned, "Prunned")
-                            .on_hover_text(NODE_PRUNNING);
-                        ui.separator();
-                        ui.checkbox(&mut self.dns_blocklist, "DNS blocklist")
-                            .on_hover_text(NODE_DNS_BLOCKLIST);
-                        ui.separator();
-                        ui.checkbox(&mut self.disable_dns_checkpoint, "DNS checkpoint")
-                            .on_hover_text(NODE_DNS_CHECKPOINT);
-                        ui.separator();
-                        ui.checkbox(&mut self.full_memory, "Full memory")
-                            .on_hover_text(NODE_FULL_MEM);
-                    });
+                    egui::ScrollArea::horizontal()
+                        .id_salt("checkboxes")
+                        .show(ui, |ui| {
+                            ui.group(|ui| {
+                                ui.checkbox(&mut self.pruned, "Prunned")
+                                    .on_hover_text(NODE_PRUNNING);
+                                ui.separator();
+                                ui.checkbox(&mut self.dns_blocklist, "DNS blocklist")
+                                    .on_hover_text(NODE_DNS_BLOCKLIST);
+                                ui.separator();
+                                ui.checkbox(&mut self.disable_dns_checkpoint, "DNS checkpoint")
+                                    .on_hover_text(NODE_DNS_CHECKPOINT);
+                                ui.separator();
+                                ui.checkbox(&mut self.full_memory, "Full memory")
+                                    .on_hover_text(NODE_FULL_MEM);
+                            });
+                        });
                 });
 
                 ui.add_space(SPACE);
@@ -184,6 +188,7 @@ mod tests {
     use crate::helper::not_alive;
     use egui::accesskit::Role;
     use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, pos2, vec2};
+    use egui::{MouseWheelUnit, TouchPhase};
 
     struct NodeTab {
         ctx: Context,
@@ -265,6 +270,14 @@ mod tests {
             self.widget(Role::Button, label)
         }
 
+        fn top_slider(&self) -> Pos2 {
+            let slider = |(role, _, at): &(Role, _, Pos2)| (*role == Role::Slider).then_some(*at);
+            let sliders = self.widgets.iter().filter_map(slider);
+            sliders
+                .min_by(|a, b| a.y.total_cmp(&b.y))
+                .expect("no slider")
+        }
+
         fn click(&mut self, at: Pos2) {
             let button = |pressed| Event::PointerButton {
                 pos: at,
@@ -274,6 +287,20 @@ mod tests {
             };
             self.frame(vec![Event::PointerMoved(at), button(true)]);
             self.frame(vec![button(false)]);
+        }
+
+        fn scroll_right(&mut self, at: Pos2) {
+            let wheel = Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(-self.width, 0.0),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(at), wheel]);
+            // The scroll eases over several frames.
+            for _ in 0..60 {
+                self.frame(vec![]);
+            }
         }
     }
 
@@ -301,5 +328,22 @@ mod tests {
         tab.click(tab.button(" Reset to Simple options "));
         let options = &tab.node.arguments;
         assert!(options.contains("--prune-blockchain"), "{options}");
+    }
+
+    #[test]
+    fn checkbox_past_the_edge_of_a_narrow_window_is_reached_by_scrolling() {
+        let last = "Full memory";
+        let mut tab = NodeTab::shown(NodeTab::shown(4000.0).checkbox(last).x - 50.0);
+        tab.scroll_right(tab.checkbox("Prunned"));
+        tab.click(tab.checkbox(last));
+        assert!(tab.node.full_memory);
+    }
+
+    #[test]
+    fn scrolling_the_checkboxes_leaves_the_row_below_in_place() {
+        let mut tab = NodeTab::shown(640.0);
+        let slider = tab.top_slider();
+        tab.scroll_right(tab.checkbox("Prunned"));
+        assert_eq!(tab.top_slider(), slider);
     }
 }
