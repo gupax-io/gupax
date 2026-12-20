@@ -26,9 +26,9 @@ use crate::disk::state::State;
 use crate::helper::Helper;
 use crate::utils::constants::*;
 use crate::utils::ferris::*;
-use crate::utils::macros::arc_mut;
 use crate::utils::resets::{reset_nodes, reset_state};
 use egui::*;
+use std::sync::{Arc, Mutex};
 
 impl crate::app::App {
     pub(in crate::app) fn quit_error_panel(
@@ -280,7 +280,7 @@ impl crate::app::App {
                                 Ok(_) => match State::get(&self.state_path) {
                                     Ok(s) => {
                                         self.state = s;
-                                        self.og = arc_mut!(self.state.clone());
+                                        self.og = Arc::new(Mutex::new(self.state.clone()));
                                         self.gupax_p2pool_api
                                             .lock()
                                             .unwrap()

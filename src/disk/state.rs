@@ -38,7 +38,7 @@ impl State {
             xvb: Xvb::default(),
             xmrig_proxy: XmrigProxy::default(),
             node: Node::default(),
-            version: arc_mut!(Version::default()),
+            version: Arc::new(Mutex::new(Version::default())),
         }
     }
 

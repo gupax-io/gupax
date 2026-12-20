@@ -15,7 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-use crate::{disk::state::*, helper::payout_sync, utils::macros::arc_mut};
+use crate::{disk::state::*, helper::payout_sync};
 use log::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,7 +44,7 @@ pub struct FileWindow {
 
 impl FileWindow {
     pub fn new() -> Arc<Mutex<Self>> {
-        arc_mut!(Self {
+        Arc::new(Mutex::new(Self {
             thread: false,
             picked_p2pool: false,
             picked_xmrig: false,
@@ -57,7 +57,7 @@ impl FileWindow {
             xmrig_path: String::new(),
             xmrig_proxy_path: String::new(),
             view_key: None,
-        })
+        }))
     }
 }
 

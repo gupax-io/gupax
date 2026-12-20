@@ -1647,7 +1647,6 @@ fn reset_data_p2pool(pub_api: &Arc<Mutex<PubP2poolApi>>, gui_api: &Arc<Mutex<Pub
 mod tests {
     use super::*;
     use crate::helper::{ends_with_gupax, not_alive, play_gupax, shell};
-    use crate::utils::macros::arc_mut;
 
     // Runs the watchdog of `process` until P2Pool ends.
     fn watch(
@@ -1660,14 +1659,14 @@ mod tests {
         Helper::spawn_p2pool_watchdog(
             process,
             Arc::clone(gui_api),
-            arc_mut!(PubP2poolApi::new()),
+            Arc::new(Mutex::new(PubP2poolApi::new())),
             args,
             path,
             dir.path().join("local"),
             dir.path().join("network"),
             dir.path().join("pool"),
             dir.path().join("p2p"),
-            arc_mut!(GupaxP2poolApi::new()),
+            Arc::new(Mutex::new(GupaxP2poolApi::new())),
             NodeString {
                 ip: String::new(),
                 rpc: String::new(),
@@ -1678,7 +1677,7 @@ mod tests {
 
     #[test]
     fn last_lines_of_p2pool_come_before_its_exit_status() {
-        let gui_api = arc_mut!(PubP2poolApi::new());
+        let gui_api = Arc::new(Mutex::new(PubP2poolApi::new()));
         watch(
             not_alive(ProcessName::P2pool),
             &gui_api,
@@ -1697,7 +1696,7 @@ mod tests {
         let process = not_alive(ProcessName::P2pool);
         play_gupax(&process, {
             let process = Arc::clone(&process);
-            move |p2pool| watch(process, &arc_mut!(PubP2poolApi::new()), p2pool)
+            move |p2pool| watch(process, &Arc::new(Mutex::new(PubP2poolApi::new())), p2pool)
         });
         assert!(
             ends_with_gupax("helper::p2pool::tests::p2pool_ends_once_gupax_is_gone"),

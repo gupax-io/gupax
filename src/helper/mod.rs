@@ -189,8 +189,8 @@ impl Process {
             start: Instant::now(),
             //			stdin: Option::None,
             //			child: Option::None,
-            output_parse: arc_mut!(String::with_capacity(500)),
-            output_pub: arc_mut!(String::with_capacity(500)),
+            output_parse: Arc::new(Mutex::new(String::with_capacity(500))),
+            output_pub: Arc::new(Mutex::new(String::with_capacity(500))),
             input: vec![String::new()],
             pid: None,
         }
@@ -511,11 +511,11 @@ impl Helper {
             instant,
             pub_sys,
             uptime: HumanTime::into_human(instant.elapsed()),
-            pub_api_p2pool: arc_mut!(PubP2poolApi::new()),
-            pub_api_xmrig: arc_mut!(PubXmrigApi::new()),
-            pub_api_xp: arc_mut!(PubXmrigProxyApi::new()),
-            pub_api_xvb: arc_mut!(PubXvbApi::new()),
-            pub_api_node: arc_mut!(PubNodeApi::new()),
+            pub_api_p2pool: Arc::new(Mutex::new(PubP2poolApi::new())),
+            pub_api_xmrig: Arc::new(Mutex::new(PubXmrigApi::new())),
+            pub_api_xp: Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            pub_api_xvb: Arc::new(Mutex::new(PubXvbApi::new())),
+            pub_api_node: Arc::new(Mutex::new(PubNodeApi::new())),
             // These are created when initializing [App], since it needs a handle to it as well
             p2pool,
             xmrig,
@@ -1324,7 +1324,11 @@ fn sleeping() -> Child {
 
 #[cfg(test)]
 pub(crate) fn not_alive(name: ProcessName) -> Arc<Mutex<Process>> {
-    arc_mut!(Process::new(name, String::new(), PathBuf::new()))
+    Arc::new(Mutex::new(Process::new(
+        name,
+        String::new(),
+        PathBuf::new(),
+    )))
 }
 
 // Fails a test that would wait forever on the call.

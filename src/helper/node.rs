@@ -741,7 +741,6 @@ pub enum CheckLocalOutsideNode {
 mod tests {
     use super::*;
     use crate::helper::{not_alive, shell};
-    use crate::utils::macros::arc_mut;
     use std::path::PathBuf;
 
     // Runs the watchdog of `process` until the node ends.
@@ -754,12 +753,12 @@ mod tests {
         Helper::spawn_node_watchdog(
             process,
             gui_api,
-            &arc_mut!(PubNodeApi::new()),
+            &Arc::new(Mutex::new(PubNodeApi::new())),
             args,
             path,
             state.clone(),
             None,
-            &arc_mut!(System::new()),
+            &Arc::new(Mutex::new(System::new())),
             ImgNode::new(&state, &StartOptionsMode::Simple),
             None,
         );
@@ -767,7 +766,7 @@ mod tests {
 
     #[test]
     fn last_lines_of_the_node_come_before_its_exit_status() {
-        let gui_api = arc_mut!(PubNodeApi::new());
+        let gui_api = Arc::new(Mutex::new(PubNodeApi::new()));
         watch(
             &not_alive(ProcessName::Node),
             &gui_api,
@@ -788,7 +787,7 @@ mod tests {
         *process.lock().unwrap().output_parse.lock().unwrap() = "previous\n".to_string();
         watch(
             &process,
-            &arc_mut!(PubNodeApi::new()),
+            &Arc::new(Mutex::new(PubNodeApi::new())),
             (PathBuf::from("/"), Vec::new()),
         );
         let process = process.lock().unwrap();

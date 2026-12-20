@@ -31,7 +31,7 @@
 //      ├─ ...
 
 use crate::disk::consts::*;
-use crate::{app::Tab, components::gupax::Ratio, constants::*, human::*, macros::*, xmr::*};
+use crate::{app::Tab, components::gupax::Ratio, constants::*, human::*, xmr::*};
 use figment::Figment;
 use figment::providers::{Format, Toml};
 use log::*;

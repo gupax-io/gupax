@@ -19,18 +19,9 @@
 //
 // | MACRO   | PURPOSE                                       | EQUIVALENT CODE                                            |
 // |---------|-----------------------------------------------|------------------------------------------------------------|
-// | arc_mut | Create a new [Arc<Mutex>]                     | std::sync::Arc::new(std::sync::Mutex::new(my_value))       |
 // | sleep   | Sleep the current thread for x milliseconds   | std::thread::sleep(std::time::Duration::from_millis(1000)) |
 // | flip    | Flip a bool in place                          | my_bool = !my_bool                                         |
 //
-
-// Creates a new [Arc<Mutex<T>]
-macro_rules! arc_mut {
-    ($arc_mutex:expr) => {
-        std::sync::Arc::new(std::sync::Mutex::new($arc_mutex))
-    };
-}
-pub(crate) use arc_mut;
 
 // Sleeps a [std::thread] using milliseconds
 macro_rules! sleep {
@@ -54,11 +45,6 @@ pub(crate) use flip;
 #[cfg(test)]
 mod test {
 
-    #[test]
-    fn arc_mut() {
-        let a = arc_mut!(false);
-        assert!(!(*a.lock().unwrap()));
-    }
     #[test]
     fn flip() {
         let mut b = true;

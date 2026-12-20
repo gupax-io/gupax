@@ -55,7 +55,6 @@ use crate::miscs::get_exe;
 use crate::miscs::get_exe_dir;
 use crate::utils::constants::VISUALS_GUPAX_DARK;
 use crate::utils::constants::VISUALS_GUPAX_LIGHT;
-use crate::utils::macros::arc_mut;
 use copy_dir::copy_dir;
 use derive_more::derive::Display;
 use eframe::CreationContext;
@@ -312,44 +311,44 @@ impl App {
     #[inline(never)]
     fn in_memory(now: Instant, sysinfo: sysinfo::System, benchmarks: Vec<Benchmark>) -> Self {
         info!("App Init | P2Pool & XMRig processes...");
-        let p2pool = arc_mut!(Process::new(
+        let p2pool = Arc::new(Mutex::new(Process::new(
             ProcessName::P2pool,
             String::new(),
-            PathBuf::new()
-        ));
-        let xmrig = arc_mut!(Process::new(
+            PathBuf::new(),
+        )));
+        let xmrig = Arc::new(Mutex::new(Process::new(
             ProcessName::Xmrig,
             String::new(),
-            PathBuf::new()
-        ));
-        let xmrig_proxy = arc_mut!(Process::new(
+            PathBuf::new(),
+        )));
+        let xmrig_proxy = Arc::new(Mutex::new(Process::new(
             ProcessName::XmrigProxy,
             String::new(),
-            PathBuf::new()
-        ));
-        let xvb = arc_mut!(Process::new(
+            PathBuf::new(),
+        )));
+        let xvb = Arc::new(Mutex::new(Process::new(
             ProcessName::Xvb,
             String::new(),
-            PathBuf::new()
-        ));
-        let node = arc_mut!(Process::new(
+            PathBuf::new(),
+        )));
+        let node = Arc::new(Mutex::new(Process::new(
             ProcessName::Node,
             String::new(),
-            PathBuf::new()
-        ));
-        let p2pool_api = arc_mut!(PubP2poolApi::new());
-        let xmrig_api = arc_mut!(PubXmrigApi::new());
-        let xmrig_proxy_api = arc_mut!(PubXmrigProxyApi::new());
-        let xvb_api = arc_mut!(PubXvbApi::new());
-        let node_api = arc_mut!(PubNodeApi::new());
-        let node_img = arc_mut!(ImgNode::default());
-        let p2pool_img = arc_mut!(ImgP2pool::new());
-        let xmrig_img = arc_mut!(ImgXmrig::new());
-        let proxy_img = arc_mut!(ImgProxy::new());
-        let ip_local = arc_mut!(None);
-        let ip_public = arc_mut!(None);
-        let proxy_port_reachable = arc_mut!(false);
-        let ports_detected_local_node = arc_mut!(None);
+            PathBuf::new(),
+        )));
+        let p2pool_api = Arc::new(Mutex::new(PubP2poolApi::new()));
+        let xmrig_api = Arc::new(Mutex::new(PubXmrigApi::new()));
+        let xmrig_proxy_api = Arc::new(Mutex::new(PubXmrigProxyApi::new()));
+        let xvb_api = Arc::new(Mutex::new(PubXvbApi::new()));
+        let node_api = Arc::new(Mutex::new(PubNodeApi::new()));
+        let node_img = Arc::new(Mutex::new(ImgNode::default()));
+        let p2pool_img = Arc::new(Mutex::new(ImgP2pool::new()));
+        let xmrig_img = Arc::new(Mutex::new(ImgXmrig::new()));
+        let proxy_img = Arc::new(Mutex::new(ImgProxy::new()));
+        let ip_local = Arc::new(Mutex::new(None));
+        let ip_public = Arc::new(Mutex::new(None));
+        let proxy_port_reachable = Arc::new(Mutex::new(false));
+        let ports_detected_local_node = Arc::new(Mutex::new(None));
         let notifications_api = Arc::new(Mutex::new(NotificationApi {
             notifications: vec![],
         }));
@@ -361,16 +360,16 @@ impl App {
                 exit(1)
             }
         };
-        let pub_sys = arc_mut!(Sys::new());
+        let pub_sys = Arc::new(Mutex::new(Sys::new()));
 
         info!("App Init | The rest of the [App]...");
-        let sysinfo = arc_mut!(sysinfo);
+        let sysinfo = Arc::new(Mutex::new(sysinfo));
         Self {
             tab: Tab::default(),
-            ping: arc_mut!(Ping::new(RemoteNodes::default())),
+            ping: Arc::new(Mutex::new(Ping::new(RemoteNodes::default()))),
             size: vec2(APP_DEFAULT_WIDTH, APP_DEFAULT_HEIGHT),
             must_resize: true,
-            og: arc_mut!(State::new()),
+            og: Arc::new(Mutex::new(State::new())),
             state: State::new(),
             update: Update::new(),
             file_window: FileWindow::new(),
@@ -378,10 +377,10 @@ impl App {
             node_vec: Node::new_vec(),
             og_pool_vec: Pool::new_vec(),
             pool_vec: Pool::new_vec(),
-            restart: arc_mut!(false),
+            restart: Arc::new(Mutex::new(false)),
             diff: false,
             error_state: ErrorState::new(),
-            helper: arc_mut!(Helper::new(
+            helper: Arc::new(Mutex::new(Helper::new(
                 now,
                 pub_sys.clone(),
                 p2pool.clone(),
@@ -398,14 +397,14 @@ impl App {
                 p2pool_img.clone(),
                 xmrig_img.clone(),
                 proxy_img.clone(),
-                arc_mut!(GupaxP2poolApi::new()),
+                Arc::new(Mutex::new(GupaxP2poolApi::new())),
                 ip_local.clone(),
                 ip_public.clone(),
                 proxy_port_reachable.clone(),
                 ports_detected_local_node.clone(),
                 sysinfo.clone(),
-                notifications_api.clone()
-            )),
+                notifications_api.clone(),
+            ))),
             node,
             p2pool,
             xmrig,
@@ -432,7 +431,7 @@ impl App {
             last_window_size: None,
             quit_phase: QuitPhase::default(),
             window_parked: false,
-            gupax_p2pool_api: arc_mut!(GupaxP2poolApi::new()),
+            gupax_p2pool_api: Arc::new(Mutex::new(GupaxP2poolApi::new())),
             pub_sys,
             benchmarks,
             pid,
@@ -592,7 +591,7 @@ impl App {
         // Clamp window resolution scaling values.
         app.state.gupax.selected_scale = crate::miscs::clamp_scale(app.state.gupax.selected_scale);
 
-        app.og = arc_mut!(app.state.clone());
+        app.og = Arc::new(Mutex::new(app.state.clone()));
         // Read node list
         info!("App Init | Reading node list...");
         app.node_vec = match Node::get(&app.node_path) {

@@ -752,7 +752,6 @@ impl crate::helper::Kill for Option<conpty::Process> {
 mod tests {
     use super::*;
     use crate::helper::{not_alive, shell, within};
-    use crate::utils::macros::arc_mut;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -791,12 +790,12 @@ mod tests {
             state,
             not_alive(ProcessName::Xvb),
             not_alive(ProcessName::Xmrig),
-            &arc_mut!(PubXvbApi::new()),
-            &arc_mut!(PubXmrigApi::new()),
-            &arc_mut!(ImgXmrig::new()),
+            &Arc::new(Mutex::new(PubXvbApi::new())),
+            &Arc::new(Mutex::new(PubXmrigApi::new())),
+            &Arc::new(Mutex::new(ImgXmrig::new())),
             Arc::clone(p2pool),
             &P2pool::default(),
-            &arc_mut!(ImgP2pool::new()),
+            &Arc::new(Mutex::new(ImgP2pool::new())),
         );
     }
 
@@ -821,11 +820,11 @@ mod tests {
 
     #[test]
     fn last_lines_of_xmrig_proxy_come_before_its_exit_status() {
-        let gui_api = arc_mut!(PubXmrigProxyApi::new());
+        let gui_api = Arc::new(Mutex::new(PubXmrigProxyApi::new()));
         watch(
             &not_alive(ProcessName::XmrigProxy),
             &gui_api,
-            &arc_mut!(PubXmrigProxyApi::new()),
+            &Arc::new(Mutex::new(PubXmrigProxyApi::new())),
             shell(
                 "echo first& <nul set /p =last& exit 1",
                 "echo first; printf last; exit 1",
@@ -844,11 +843,11 @@ mod tests {
         crate::helper::play_gupax(&process, {
             let process = Arc::clone(&process);
             move |xmrig_proxy| {
-                let gui_api = arc_mut!(PubXmrigProxyApi::new());
+                let gui_api = Arc::new(Mutex::new(PubXmrigProxyApi::new()));
                 watch(
                     &process,
                     &gui_api,
-                    &arc_mut!(PubXmrigProxyApi::new()),
+                    &Arc::new(Mutex::new(PubXmrigProxyApi::new())),
                     xmrig_proxy,
                 )
             }
@@ -885,8 +884,8 @@ mod tests {
         // Its start clears it with the signal of the previous run.
         process.lock().unwrap().signal = ProcessSignal::UpdatePools(Pool::P2pool(0));
         let (gui_api, pub_api) = (
-            arc_mut!(PubXmrigProxyApi::new()),
-            arc_mut!(PubXmrigProxyApi::new()),
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
         );
         // Holds the watchdog before its loop.
         let pub_api_lock = pub_api.lock().unwrap();
@@ -918,7 +917,7 @@ mod tests {
             Duration::ZERO,
             &mut process.lock().unwrap(),
             &not_alive(ProcessName::P2pool).lock().unwrap(),
-            &arc_mut!(ImgP2pool::new()),
+            &Arc::new(Mutex::new(ImgP2pool::new())),
             &P2pool::default(),
             &XmrigProxy::default(),
         );

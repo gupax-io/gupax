@@ -1209,7 +1209,6 @@ mod tests {
     use super::*;
     use crate::app::panels::middle::ThreadsGiven;
     use crate::helper::{block_on, not_alive, shell_command, within};
-    use crate::utils::macros::arc_mut;
     use serde_json::Value;
     use std::io::Read;
     use std::process::{Command, Stdio};
@@ -1257,19 +1256,19 @@ mod tests {
         xmrig_img: ImgXmrig,
         p2pool: Arc<Mutex<Process>>,
     ) -> String {
-        let gui_api = arc_mut!(PubXmrigApi::new());
+        let gui_api = Arc::new(Mutex::new(PubXmrigApi::new()));
         let watch = XmrigWatch {
             process: Arc::clone(process),
             gui_api: Arc::clone(&gui_api),
-            pub_api: arc_mut!(PubXmrigApi::new()),
+            pub_api: Arc::new(Mutex::new(PubXmrigApi::new())),
             process_xvb: not_alive(ProcessName::Xvb),
             process_xp: not_alive(ProcessName::XmrigProxy),
             process_p2pool: p2pool,
-            pub_api_xvb: arc_mut!(PubXvbApi::new()),
+            pub_api_xvb: Arc::new(Mutex::new(PubXvbApi::new())),
             p2pool_state: P2pool::default(),
-            p2pool_img: arc_mut!(ImgP2pool::new()),
+            p2pool_img: Arc::new(Mutex::new(ImgP2pool::new())),
             proxy_state: XmrigProxy::default(),
-            proxy_img: arc_mut!(ImgProxy::new()),
+            proxy_img: Arc::new(Mutex::new(ImgProxy::new())),
             xmrig_img: Arc::new(Mutex::new(xmrig_img)),
         };
         within(move || block_on(Helper::watch_xmrig(child, stdin, stdout, watch)));
@@ -1819,8 +1818,8 @@ mod tests {
             &mut process.lock().unwrap(),
             &not_alive(ProcessName::P2pool).lock().unwrap(),
             &not_alive(ProcessName::XmrigProxy).lock().unwrap(),
-            &arc_mut!(ImgProxy::new()),
-            &arc_mut!(ImgP2pool::new()),
+            &Arc::new(Mutex::new(ImgProxy::new())),
+            &Arc::new(Mutex::new(ImgP2pool::new())),
             &XmrigProxy::default(),
             &P2pool::default(),
         );
@@ -1829,9 +1828,9 @@ mod tests {
 
     #[test]
     fn xmrig_lines_before_its_banner_are_shown() {
-        let output_pub = arc_mut!(String::new());
+        let output_pub = Arc::new(Mutex::new(String::new()));
         Helper::read_pty_xmrig(
-            arc_mut!(String::new()),
+            Arc::new(Mutex::new(String::new())),
             Arc::clone(&output_pub),
             Box::new(std::io::Cursor::new(
                 "Error: C:\\XMRig\\xmrig.exe: not found\r\n * ABOUT XMRig/6.22\r\n",
@@ -1839,10 +1838,10 @@ mod tests {
             not_alive(ProcessName::Xvb),
             not_alive(ProcessName::XmrigProxy),
             not_alive(ProcessName::P2pool),
-            &arc_mut!(PubXvbApi::new()),
+            &Arc::new(Mutex::new(PubXvbApi::new())),
             &P2pool::default(),
-            &arc_mut!(ImgP2pool::new()),
-            &arc_mut!(ImgProxy::new()),
+            &Arc::new(Mutex::new(ImgP2pool::new())),
+            &Arc::new(Mutex::new(ImgProxy::new())),
             &XmrigProxy::default(),
         );
         assert_eq!(
