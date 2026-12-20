@@ -327,6 +327,7 @@ impl Helper {
                     p2pool_img,
                     &hashrate_provider,
                     &handle_pool_check,
+                    leaving,
                 ) {
                     info!("XvB Watchdog | Signal has stopped the loop");
                     cancel(&[&leave_tasks[0], &leave_tasks[1]]).await;
@@ -802,6 +803,16 @@ fn retry_leave(
         }
     })));
 }
+// The next run cancels the task in [leaving]. One that runs there already sends the miner back
+// to P2Pool.
+fn hold_leave(leaving: &Mutex<Option<JoinHandle<()>>>, task: JoinHandle<()>) {
+    let mut leaving = leaving.lock().unwrap();
+    if leaving.as_ref().is_some_and(|leave| !leave.is_finished()) {
+        task.abort();
+    } else {
+        *leaving = Some(task);
+    }
+}
 // The helper loop holds [gui_api] while it waits for [pub_api].
 fn show_private_stats(gui_api: &Mutex<PubXvbApi>, pub_api: &Mutex<PubXvbApi>) {
     let stats_priv = pub_api.lock().unwrap().stats_priv.clone();
@@ -922,6 +933,7 @@ async fn check_state_outcauses_xvb(
     let msg_xmrig_or_proxy = if xp_is_alive { "Xmrig-Proxy" } else { "Xmrig" };
     // if state is not alive, the algo should stop if it was running and p2pool should be used by xmrig.
 
+    let mut fallback = None;
     if let Some(handle) = handle_algo.lock().unwrap().as_ref() {
         // XvB should stop the algo if the state of xp is different from the start.
         if xp_is_alive != xp_start_alive && !handle.is_finished() {
@@ -947,7 +959,7 @@ async fn check_state_outcauses_xvb(
             ))) && runs(miner)
                 && !stopping
             {
-                spawn(
+                fallback = Some(spawn(
                     enc!((client,  gui_api, xmrig_img, proxy_img, process_p2pool, p2pool_img, state_p2pool, hashrate_provider) async move {
 
                                     let pool = Pool::P2pool(state_p2pool.current_port(
@@ -978,9 +990,12 @@ async fn check_state_outcauses_xvb(
                                             }
 
                                     }),
-                );
+                ));
             }
         }
+    }
+    if let Some(task) = fallback {
+        hold_leave(leaving, task);
     }
     // if state of Xmrig-Proxy changed, go back to first loop
     if xp_start_alive != xp_is_alive {
@@ -1087,6 +1102,7 @@ fn signal_interrupt(
     p2pool_img: &Arc<Mutex<ImgP2pool>>,
     hashrate_provider: &HashrateProvider,
     pool_check: &Mutex<Option<JoinHandle<()>>>,
+    leaving: &Arc<Mutex<Option<JoinHandle<()>>>>,
 ) -> bool {
     // Check SIGNAL
     // check if STOP or RESTART Signal is given.
@@ -1132,6 +1148,7 @@ fn signal_interrupt(
             let Some(was_alive) = take_pool_check(process) else {
                 return false;
             };
+            let leaving = Arc::clone(leaving);
             let check = spawn(
                 enc!((pool, process, client, gui_api, pub_api, was_alive, address, token_xmrig, process_xrig, xmrig_img, proxy_img, process_p2pool, state_p2pool, p2pool_img, hashrate_provider) async move {
                     match pool {
@@ -1158,7 +1175,7 @@ fn signal_interrupt(
                                         &p2pool_img.lock().unwrap(),
                                     ));
                 if process_xrig.lock().unwrap().state == ProcessState::Alive && !hashrate_provider.is_on(&p2pool_pool) {
-                            spawn(enc!((client, token_xmrig, address,  xmrig_img, proxy_img, gui_api, hashrate_provider) async move{
+                            hold_leave(&leaving, spawn(enc!((client, token_xmrig, address,  xmrig_img, proxy_img, gui_api, hashrate_provider) async move{
                 if let Err(err) = hashrate_provider.update_config(&p2pool_pool)
                 .await {
                                 let msg_xmrig_or_proxy = if xp_alive {
@@ -1174,7 +1191,7 @@ fn signal_interrupt(
                     );
                         }
                         }
-                            ));}
+                            )));}
                         retry_pool(&process, POOL_RETRY, || Pool::check_xvb_pool(&pub_api, &gui_api, &process, &process_p2pool, &p2pool_img, &state_p2pool)).await;
             },
                         _ => {}
@@ -2161,6 +2178,7 @@ mod tests {
                 &Arc::new(Mutex::new(ImgP2pool::new())),
                 &provider,
                 &Mutex::new(None),
+                &Arc::new(Mutex::new(None)),
             );
             assert!(interrupted);
             let miners = [(&*miner, &provider)];
@@ -2589,5 +2607,61 @@ mod tests {
         let answer = xmrig.provider.update_config(&Pool::P2pool(3333)).await;
         assert!(answer.is_err());
         change.assert_async().await;
+    }
+
+    // One check of an XvB that left the alive state during its run on XMRig-Proxy.
+    async fn check_of_an_aborted_run(leaving: &Mutex<Option<JoinHandle<()>>>) {
+        let process = |name, state| {
+            let mut process = Process::new(name, String::new(), PathBuf::new());
+            process.state = state;
+            Arc::new(Mutex::new(process))
+        };
+        let client = client();
+        let proxy_img = Arc::new(Mutex::new(ImgProxy::new()));
+        let provider = HashrateProvider::Proxy(
+            Arc::new(Mutex::new(PubXmrigProxyApi::new())),
+            proxy_img.clone(),
+            client.clone(),
+        );
+        let run = Arc::new(Mutex::new(Some(tokio::spawn(std::future::pending()))));
+        check_state_outcauses_xvb(
+            &client,
+            &Arc::new(Mutex::new(PubXvbApi::new())),
+            &Arc::new(Mutex::new(PubXvbApi::new())),
+            &process(ProcessName::Xvb, ProcessState::Unresponsive),
+            &process(ProcessName::Xmrig, ProcessState::Dead),
+            &process(ProcessName::XmrigProxy, ProcessState::Alive),
+            &process(ProcessName::P2pool, ProcessState::Dead),
+            &mut false,
+            &run,
+            &Arc::new(Mutex::new(None)),
+            &crate::disk::state::P2pool::default(),
+            true,
+            &Arc::new(Mutex::new(ImgXmrig::new())),
+            &proxy_img,
+            &Arc::new(Mutex::new(ImgP2pool::default())),
+            &provider,
+            leaving,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_fallback_to_p2pool_of_an_aborted_run_is_a_task_that_the_next_run_cancels() {
+        let leaving = Mutex::new(None);
+        check_of_an_aborted_run(&leaving).await;
+        assert!(leaving.lock().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_fallback_to_p2pool_leaves_the_slot_to_a_running_leave_task() {
+        let leave = tokio::spawn(std::future::pending::<()>());
+        let id = leave.id();
+        let leaving = Mutex::new(Some(leave));
+        hold_leave(&leaving, tokio::spawn(std::future::pending::<()>()));
+        assert_eq!(
+            leaving.lock().unwrap().as_ref().map(JoinHandle::id),
+            Some(id)
+        );
     }
 }
