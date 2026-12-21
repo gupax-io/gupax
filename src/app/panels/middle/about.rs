@@ -50,6 +50,7 @@ Gupax PATH: {}\n
 P2Pool PATH: {}\n
 XMRig PATH: {}\n
 XMRig-Proxy PATH: {}\n
+Node console byte length: {}\n
 P2Pool console byte length: {}\n
 XMRig console byte length: {}\n
 XMRig-Proxy console byte length: {}\n
@@ -67,6 +68,7 @@ path_log: {:#?}\n
 ------------------------------------------ ORIGINAL STATE ------------------------------------------
 {:#?}",
 							GUPAX_VERSION,
+							Update::get_version_binary(&self.state.gupax.absolute_node_path).unwrap_or(String::from("No Node binary found")),
 							Update::get_version_binary(&self.state.gupax.absolute_p2pool_path).unwrap_or(String::from("No P2Pool binary found")),
 							Update::get_version_binary(&self.state.gupax.absolute_xmrig_path).unwrap_or(String::from("No XMRig binary found")),
 							Update::get_version_binary(&self.state.gupax.absolute_xp_path).unwrap_or(String::from("No Xmrig-Proxy binary found")),
@@ -157,8 +159,52 @@ fn title(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    use crate::OS_NAME;
+    use crate::app::App;
+    use crate::app::eframe_impl::ProcessStatesGui;
+    use crate::app::keys::KeyPressed;
     use egui::accesskit::Role;
-    use egui::{Context, RawInput};
+    use egui::{Context, RawInput, Rect, pos2};
+    use std::time::Instant;
+
+    // The debug info the D key shows on the About tab, in a window of 800x600.
+    fn debug_info() -> String {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let output = Context::default().run_ui(input, |ui| {
+            let states = ProcessStatesGui::new(&app);
+            app.middle_panel(ui, KeyPressed::D, &states);
+        });
+        output.drop_without_applying_deltas();
+        app.error_state.msg
+    }
+
+    #[test]
+    fn debug_info_gives_the_node_version_under_its_label() {
+        let version = "Bundled Node version: No Node binary found\n";
+        assert!(debug_info().contains(version), "{}", debug_info());
+    }
+
+    #[test]
+    fn debug_info_gives_the_size_of_the_page_under_its_label() {
+        let size = "Internal resolution: 784x584\n";
+        assert!(debug_info().contains(size), "{}", debug_info());
+    }
+
+    #[test]
+    fn debug_info_gives_the_system_under_its_label() {
+        let system = format!("Operating system: {OS_NAME}\n");
+        assert!(debug_info().contains(&system), "{}", debug_info());
+    }
+
+    #[test]
+    fn debug_info_gives_the_length_of_the_node_console_under_its_label() {
+        let length = "Node console byte length: 0\n";
+        assert!(debug_info().contains(length), "{}", debug_info());
+    }
 
     #[test]
     fn the_name_follows_the_logo() {
