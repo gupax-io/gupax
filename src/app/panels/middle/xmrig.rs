@@ -16,24 +16,29 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
+use crate::app::panels::middle::common::fields::{
+    API_IP, API_PORT, API_TOKEN, Field, MONERO_ADDRESS, POOL_IP, POOL_NAME, POOL_PORT, RIG_ID,
+    text_row,
+};
 use crate::app::panels::middle::common::header_tab::header_tab;
 use crate::app::panels::middle::common::list_poolnode::list_poolnode;
-use crate::app::panels::middle::common::state_edit_field::tls_options;
-use crate::app::panels::middle::common::state_edit_field::{
-    monero_address_field, slider_state_field,
-};
+use crate::app::panels::middle::common::state_edit_field::tls_row;
+use crate::app::panels::sections::{Columns, Section, slider_row};
 use crate::constants::*;
 use crate::disk::state::{StartOptionsMode, Xmrig};
 use crate::helper::xrig::xmrig::PubXmrigApi;
 use crate::helper::{Process, ProcessName};
-use crate::regex::{REGEXES, Regexes};
-use egui::{Image, Ui};
+use egui::{Image, Slider, Ui};
 use log::*;
 
 use std::sync::{Arc, Mutex};
 
 use super::common::list_poolnode::PoolNode;
-use super::common::state_edit_field::StateTextEdit;
+
+const POOL_ADDRESS: Field = Field {
+    help: XMRIG_ADDRESS,
+    ..MONERO_ADDRESS
+};
 
 impl Xmrig {
     #[inline(always)] // called once
@@ -77,88 +82,102 @@ impl Xmrig {
                     );
                 }
             });
-            if !self.simple {
-                debug!("XMRig Tab | Rendering [Arguments]");
-                let default_args_simple =
-                    self.start_options(StartOptionsMode::Simple, p2pool_stratum_port);
-                let default_args_advanced =
-                    self.start_options(StartOptionsMode::Advanced, p2pool_stratum_port);
-                start_options_field(
-                    ui,
-                    &mut self.arguments,
-                    &default_args_simple,
-                    &default_args_advanced,
-                    Self::process_name().start_options_hint(),
-                    START_OPTIONS_HOVER,
-                );
-                ui.add_enabled_ui(self.arguments.is_empty(), |ui| {
-                    debug!("XMRig Tab | Rendering [Address]");
-                    monero_address_field(&mut self.address, ui, XMRIG_ADDRESS);
-                });
-            }
-            if self.simple {
-                ui.add_space(SPACE);
-            }
-            debug!("XMRig Tab | Rendering [Threads]");
-            ui.vertical_centered(|ui| {
-                ui.set_max_width(ui.available_width() * 0.75);
-                self.threads_field(ui, process, threads_given, escape);
-                #[cfg(not(target_os = "linux"))] // Pause on active isn't supported on Linux
-                slider_state_field(
-                    ui,
-                    "Pause on active [0-255]:",
-                    &format!("{} [{}] seconds.", XMRIG_PAUSE, self.pause),
-                    &mut self.pause,
-                    0..=255,
-                );
-            });
-            if !self.simple {
-                if !self.arguments.is_empty() {
-                    ui.disable();
-                }
-                debug!("XMRig Tab | Rendering [Pool List] elements");
-                let mut incorrect_input = false; // This will disable [Add/Save] on bad input
-                ui.horizontal_wrapped(|ui| {
-                    ui.group(|ui| {
-                        ui.vertical(|ui| {
-                            if !self.name_field(ui) {
-                                incorrect_input = true;
-                            }
-                            if !self.ip_field(ui) {
-                                incorrect_input = true;
-                            }
-                            if !self.rpc_port_field(ui) {
-                                incorrect_input = true;
-                            }
-                            // The rig ID is optional.
-                            self.rig_field(ui);
-                        });
-                        list_poolnode(
-                            ui,
-                            &mut (&mut self.name, &mut self.ip, &mut self.port, &mut self.rig),
-                            &mut self.selected_pool,
-                            pool_vec,
-                            incorrect_input,
-                        );
-                    });
-                });
-                ui.add_space(5.0);
-                debug!("XMRig Tab | Rendering [API] TextEdits");
-                // [HTTP API IP/Port]
-                ui.group(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.vertical(|ui| {
-                            self.api_ip_field(ui);
-                            self.api_port_field(ui);
-                            self.api_token_field(ui);
-                        });
-                        debug!("XMRig Tab | Rendering [TLS/Keepalive] buttons");
-                        tls_options(ui, &mut self.tls, &mut self.keepalive);
-                    });
-                });
-            }
+            self.settings(
+                ui,
+                pool_vec,
+                process,
+                p2pool_stratum_port,
+                threads_given,
+                escape,
+            );
         });
     }
+
+    fn settings(
+        &mut self,
+        ui: &mut Ui,
+        pool_vec: &mut Vec<(String, PoolNode)>,
+        process: &Mutex<Process>,
+        p2pool_stratum_port: u16,
+        threads_given: &mut ThreadsGiven,
+        escape: bool,
+    ) {
+        if self.simple {
+            Section::new("Mining").show(ui, |ui| {
+                self.mining(ui, process, threads_given, escape);
+            });
+            return;
+        }
+        debug!("XMRig Tab | Rendering [Arguments]");
+        let default_args_simple = self.start_options(StartOptionsMode::Simple, p2pool_stratum_port);
+        let default_args_advanced =
+            self.start_options(StartOptionsMode::Advanced, p2pool_stratum_port);
+        start_options_field(
+            ui,
+            &mut self.arguments,
+            &default_args_simple,
+            &default_args_advanced,
+            Self::process_name().start_options_hint(),
+            START_OPTIONS_HOVER,
+        );
+        let settings_used = self.arguments.is_empty();
+        let subject = |title| Section::new(title).enabled(settings_used);
+        let mut columns = Columns::new(ui);
+        columns.section(0, Section::new("Mining"), |ui| {
+            self.mining(ui, process, threads_given, escape);
+        });
+        debug!("XMRig Tab | Rendering [Pool List] elements");
+        columns.section(1, subject("Pool"), |ui| self.pool(ui, pool_vec));
+        debug!("XMRig Tab | Rendering [API] TextEdits");
+        columns.section(0, subject("HTTP API"), |ui| {
+            text_row(ui, "IP", API_IP, &mut self.api_ip);
+            text_row(ui, "Port", API_PORT, &mut self.api_port);
+            text_row(ui, "Token", API_TOKEN, &mut self.token);
+        });
+        columns.end(ui);
+    }
+
+    fn mining(
+        &mut self,
+        ui: &mut Ui,
+        process: &Mutex<Process>,
+        given: &mut ThreadsGiven,
+        escape: bool,
+    ) {
+        debug!("XMRig Tab | Rendering [Threads]");
+        self.threads_field(ui, process, given, escape);
+        #[cfg(not(target_os = "linux"))] // Pause on active isn't supported on Linux
+        slider_row(
+            ui,
+            "Pause on active [0-255]",
+            &format!("{} [{}] seconds.", XMRIG_PAUSE, self.pause),
+            Slider::new(&mut self.pause, 0..=255).suffix("s"),
+        );
+    }
+
+    fn pool(&mut self, ui: &mut Ui, pool_vec: &mut Vec<(String, PoolNode)>) {
+        // The rig ID is optional.
+        let valid = POOL_NAME.is_valid(&self.name)
+            && POOL_IP.is_valid(&self.ip)
+            && POOL_PORT.is_valid(&self.port);
+        list_poolnode(
+            ui,
+            "Saved pools",
+            &mut (&mut self.name, &mut self.ip, &mut self.port, &mut self.rig),
+            &mut self.selected_pool,
+            pool_vec,
+            !valid,
+        );
+        text_row(ui, "Name", POOL_NAME, &mut self.name);
+        text_row(ui, "IP", POOL_IP, &mut self.ip);
+        text_row(ui, "Port", POOL_PORT, &mut self.port);
+        text_row(ui, "Rig ID", RIG_ID, &mut self.rig);
+        debug!("XMRig Tab | Rendering [Address]");
+        text_row(ui, "Monero address", POOL_ADDRESS, &mut self.address);
+        debug!("XMRig Tab | Rendering [TLS/Keepalive] buttons");
+        tls_row(ui, &mut self.tls, &mut self.keepalive);
+    }
+
     fn threads_field(
         &mut self,
         ui: &mut Ui,
@@ -166,12 +185,11 @@ impl Xmrig {
         given: &mut ThreadsGiven,
         escape: bool,
     ) {
-        let slider = slider_state_field(
+        let slider = slider_row(
             ui,
-            &format!("Threads [1-{}]:", self.max_threads),
+            &format!("Threads [1-{}]", self.max_threads),
             XMRIG_THREADS,
-            &mut self.current_threads,
-            1..=self.max_threads,
+            Slider::new(&mut self.current_threads, 1..=self.max_threads),
         );
         let lost_focus = slider.lost_focus();
         given.changed |= slider.changed();
@@ -196,60 +214,6 @@ impl Xmrig {
                 memory.has_focus(slider.id)
                     || (lost_focus || !window_focused) && memory.focused().is_some()
             });
-    }
-    fn name_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" Name      ")
-            .max_ch(30)
-            .help_msg(XMRIG_NAME)
-            .validations(&[|x| x.trim() == x])
-            .build(ui, &mut self.name)
-    }
-    fn rpc_port_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" RPC PORT  ")
-            .max_ch(5)
-            .help_msg(XMRIG_PORT)
-            .validations(&[|x| REGEXES.port.is_match(x)])
-            .build(ui, &mut self.port)
-    }
-    fn ip_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" IP        ")
-            .max_ch(255)
-            .help_msg(XMRIG_IP)
-            .validations(&[Regexes::host_ok])
-            .build(ui, &mut self.ip)
-    }
-    fn rig_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" RIG ID    ")
-            .max_ch(30)
-            .help_msg(XMRIG_RIG)
-            .build(ui, &mut self.rig)
-    }
-    fn api_ip_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" API IP    ")
-            .max_ch(255)
-            .help_msg(XMRIG_API_IP)
-            .validations(&[Regexes::api_ip_ok])
-            .build(ui, &mut self.api_ip)
-    }
-    fn api_port_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" API PORT  ")
-            .max_ch(5)
-            .help_msg(XMRIG_API_PORT)
-            .validations(&[|x| REGEXES.port.is_match(x)])
-            .build(ui, &mut self.api_port)
-    }
-    fn api_token_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" API TOKEN ")
-            .max_ch(255)
-            .help_msg(XMRIG_API_TOKEN)
-            .build(ui, &mut self.token)
     }
 }
 

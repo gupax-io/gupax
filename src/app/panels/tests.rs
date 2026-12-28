@@ -21,6 +21,7 @@ use crate::app::click_node;
 use crate::app::click_on;
 use crate::app::eframe_impl::ProcessStatesGui;
 use crate::app::keys::KeyPressed;
+use crate::app::node_event;
 use crate::app::panels::middle::common::list_poolnode::PoolNode;
 use crate::app::submenu_enum::{SubmenuGupax, SubmenuP2pool, SubmenuStatus};
 use crate::components::gupax::Ratio;
@@ -36,7 +37,7 @@ use crate::inits::{init_passes, init_text_styles};
 use crate::utils::errors::{ErrorButtons, ErrorFerris};
 use crate::{APP_MAX_HEIGHT, APP_MAX_SCALE, APP_MAX_WIDTH};
 use egui::Pos2;
-use egui::accesskit::{Role, TreeUpdate};
+use egui::accesskit::{Action, Role, TreeUpdate};
 use egui::{Context, RawInput, Rect, Shape, Ui, Vec2, pos2, vec2};
 use std::time::Instant;
 
@@ -299,7 +300,7 @@ impl Screen {
                         screen.separators.push(points)
                     }
                     Shape::Rect(rect) => {
-                        let bordered = rect.stroke.width > 0.0;
+                        let bordered = !rect.stroke.is_empty();
                         screen.frames.extend(bordered.then_some(rect.rect));
                         let filled = rect.fill.a() > 0;
                         screen.fills.extend(filled.then_some(rect.rect));
@@ -492,6 +493,10 @@ impl Screen {
     fn named(&self, names: &[&str]) -> Vec<&Widget> {
         let named = |w: &&Widget| names.contains(&w.1.as_str());
         self.widgets.iter().filter(named).collect()
+    }
+
+    fn greyed_out<const N: usize>(&self, names: [&str; N]) -> [bool; N] {
+        names.map(|name| self.disabled.contains(&self.named(&[name])[0].1))
     }
 
     // Texts of the `widgets` that go past an edge of the window.
@@ -1453,6 +1458,19 @@ fn app_on_simple(tab: Tab, simple: bool) -> App {
     app
 }
 
+// How far the end of the page of `app` is below a window `size`, once the user scrolled as far as
+// the page goes.
+fn left_below_after_scrolling(mut app: App, size: Vec2) -> f64 {
+    // A long table of benchmarks scrolls on its own.
+    app.benchmarks.truncate(1);
+    let ctx = context();
+    let mut draw = |ui: &mut Ui| draw_page(&mut app, ui);
+    // The pointer is on the margin of the page: a console would take the wheel.
+    let wheel = || wheel_at(pos2(3.0, size.y / 2.0), -1000.0);
+    (0..12).for_each(|_| drop(draw_frame(&ctx, size, wheel(), &mut draw)));
+    end_of(&draw_later(&ctx, size, draw)) - f64::from(size.y)
+}
+
 // The tests of every page, from its name and an app that shows it.
 macro_rules! pages {
     ($($page:ident: $app:expr;)*) => {$(
@@ -1468,6 +1486,14 @@ macro_rules! pages {
             fn shows_a_scroll_bar_for_what_is_below_the_smallest_window() {
                 let screen = Screen::drawn(&mut $app, SMALLEST, draw_page);
                 assert!(!screen.hides_what_is_below());
+            }
+
+            #[test]
+            fn scrolls_to_its_end_in_a_low_window() {
+                // One column of settings, then two, then the console beside them.
+                let sizes = [SMALLEST.x, DEFAULT.x, 2500.0].map(|width| vec2(width, 240.0));
+                let left = sizes.map(|size| left_below_after_scrolling($app, size));
+                assert!(left.iter().all(|left| *left < 1.0), "{left:?}");
             }
 
             #[test]
@@ -1652,7 +1678,7 @@ fn benchmarks_show_every_column_in_the_default_window() {
 // Texts of the checkboxes and buttons of `app` that go past the edge of the page. The window has
 // this `width`, and is high enough to show them all.
 fn cut_controls(mut app: App, width: f32) -> Vec<String> {
-    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+    let screen = Screen::drawn(&mut app, vec2(width, 3000.0), draw_page);
     let mut controls = screen.of_role(Role::CheckBox);
     controls.extend(screen.of_role(Role::Button));
     assert_ne!(controls.len(), 0);
@@ -1815,17 +1841,272 @@ fn xvb_statistics_stand_level_in_the_default_window() {
     assert_eq!(tops, [tops[0]; 5]);
 }
 
-fn sliders_beside_the_chains(width: f32) -> bool {
-    let mut app = app_on_p2pool(SubmenuP2pool::Advanced);
-    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
-    let [chain, slider] = ["P2Pool Nano", "Out peers [2-450]:"].map(|t| screen.named(&[t])[0].2);
-    chain.right() < slider.left() && chain.y_range().intersects(slider.y_range())
+fn pages_of_settings() -> [App; 4] {
+    [
+        app_on_simple(Tab::Node, false),
+        app_on_p2pool(SubmenuP2pool::Advanced),
+        app_on_simple(Tab::Xmrig, false),
+        app_on_simple(Tab::XmrigProxy, false),
+    ]
+}
+
+fn columns_of_settings(width: f32) -> [usize; 4] {
+    let sections = [
+        "Database",
+        "Listening addresses",
+        "Peers and log",
+        "Monero node",
+        "Mining",
+        "Miners",
+        "Pool",
+        "HTTP API",
+        "Custom start options",
+    ];
+    pages_of_settings().map(|mut app| {
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        let labels = screen.of_role(Role::Label).into_iter();
+        let titles = labels.filter(|label| sections.contains(&label.1.as_str()));
+        places(titles.map(|title| title.2.left()))
+    })
 }
 
 #[test]
-fn p2pool_sliders_stand_beside_the_chains_at_any_width_near_the_default() {
-    let beside = [DEFAULT.x, 1200.0, 1201.0, 1202.0].map(sliders_beside_the_chains);
-    assert_eq!(beside, [true; 4]);
+fn settings_of_a_process_stand_side_by_side_while_there_is_room() {
+    let columns = [900.0, DEFAULT.x, 1900.0].map(columns_of_settings);
+    assert_eq!(columns, [[1; 4], [2; 4], [2; 4]]);
+}
+
+// For each page, whether all its settings start below the custom start options.
+fn settings_below_the_start_options(width: f32) -> [bool; 4] {
+    let settings = [
+        "Payout",
+        "Database",
+        "Listening addresses",
+        "Peers and log",
+        "Monero node",
+        "Mining",
+        "Miners",
+        "Pool",
+        "HTTP API",
+    ];
+    pages_of_settings().map(|mut app| {
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        let options = screen.named(&["Reset to Advanced options"])[0].2;
+        let settings = screen.named(&settings).into_iter();
+        let mut tops = settings.map(|title| title.2.top());
+        tops.all(|top| top > options.bottom())
+    })
+}
+
+#[test]
+fn custom_start_options_come_above_the_settings_they_replace() {
+    let below = [700.0, DEFAULT.x, 1900.0].map(settings_below_the_start_options);
+    assert_eq!(below, [[true; 4]; 3]);
+}
+
+fn pages_with_custom_start_options() -> [Screen; 4] {
+    pages_of_settings().map(|mut app| {
+        let state = &mut app.state;
+        state.xmrig.max_threads = 8;
+        for options in [
+            &mut state.node.arguments,
+            &mut state.p2pool.arguments,
+            &mut state.xmrig.arguments,
+            &mut state.xmrig_proxy.arguments,
+        ] {
+            options.push_str("--help");
+        }
+        Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page)
+    })
+}
+
+#[test]
+fn custom_start_options_grey_out_the_settings_they_replace() {
+    let [node, p2pool, xmrig, proxy] = pages_with_custom_start_options();
+    // One setting of each frame.
+    let node = node.greyed_out(["Prunned", "RPC IP", "Directory", "Out peers [2-450]"]);
+    assert_eq!(node, [true; 4]);
+    let p2pool = p2pool.greyed_out(["Chain", "Saved nodes", "Out peers [2-450]"]);
+    assert_eq!(p2pool, [true; 3]);
+    assert_eq!(xmrig.greyed_out(["Saved pools", "Token"]), [true; 2]);
+    let proxy = proxy.greyed_out(["Bind IP", "Saved pools", "Token"]);
+    assert_eq!(proxy, [true; 3]);
+}
+
+#[test]
+fn payout_address_threads_and_redirection_stay_usable_with_custom_start_options() {
+    let [_, p2pool, xmrig, proxy] = pages_with_custom_start_options();
+    assert_eq!(p2pool.greyed_out(["Monero address"]), [false]);
+    assert_eq!(xmrig.greyed_out(["Threads [1-8]"]), [false]);
+    let redirection = "Auto Redirect local Xmrig to Xmrig-Proxy";
+    assert_eq!(proxy.greyed_out([redirection]), [false]);
+}
+
+#[test]
+fn every_section_has_one_border() {
+    let mut app = app_on_simple(Tab::Xmrig, false);
+    let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+    let titles = ["Custom start options", "Mining", "Pool", "HTTP API"];
+    let borders = titles.map(|title| {
+        let title = screen.named(&[title])[0].2;
+        let around = |frame: &&Rect| frame.contains_rect(title);
+        screen.frames.iter().filter(around).count()
+    });
+    assert_eq!(borders, [1; 4]);
+}
+
+#[test]
+fn border_of_a_greyed_out_section_fades_with_it() {
+    let mut app = app_on_simple(Tab::Xmrig, false);
+    app.state.xmrig.arguments = "--help".to_owned();
+    let window = vec2(DEFAULT.x, LARGEST.y);
+    let screen = Screen::drawn(&mut app, window, draw_page);
+    let (shapes, _) = painted(&mut app, window, draw_page);
+    let [used, replaced] = ["Mining", "Pool"].map(|title| {
+        let title = screen.named(&[title])[0].2;
+        let borders = shapes.iter().filter_map(|shape| match shape {
+            Shape::Rect(rect) if !rect.stroke.is_empty() => Some((rect.rect, rect.stroke.color)),
+            _ => None,
+        });
+        let mut around = borders.filter(|border| border.0.contains_rect(title));
+        around.next().unwrap().1
+    });
+    assert_ne!(used, replaced);
+}
+
+// How many different left and right edges the settings have on each page: the fields, the lists and
+// the rails of the sliders.
+fn edges_of_settings(width: f32) -> [[usize; 2]; 4] {
+    pages_of_settings().map(|mut app| {
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        // The settings above these ones take the width of the page.
+        let start = screen.named(&["Prunned", "Chain", "Mining", "Miners"])[0]
+            .2
+            .top();
+        let roles = [Role::TextInput, Role::ComboBox, Role::Slider];
+        let settings = roles.into_iter().flat_map(|role| screen.of_role(role));
+        let settings = settings.map(|setting| setting.2);
+        let settings = settings.filter(|place| place.top() > start);
+        let settings: Vec<Rect> = settings.collect();
+        [
+            places(settings.iter().map(|place| place.left())),
+            places(settings.iter().map(|place| place.right())),
+        ]
+    })
+}
+
+#[test]
+fn settings_of_a_column_have_the_same_edges() {
+    // One column, then two.
+    let edges = [700.0, DEFAULT.x].map(edges_of_settings);
+    assert_eq!(edges, [[[1, 1]; 4], [[2, 2]; 4]]);
+}
+
+// The difference between the right edge of the first list and the one of the nearest `button` below
+// it.
+fn end_of_buttons(mut app: App, width: f32, button: &str) -> f32 {
+    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+    let list = screen.of_role(Role::ComboBox)[0].2;
+    let below = |place: &Rect| place.top() > list.bottom() && place.left() >= list.left();
+    let buttons = screen.named(&[button]).into_iter().map(|button| button.2);
+    let button = buttons
+        .filter(below)
+        .min_by(|a, b| a.top().total_cmp(&b.top()));
+    (button.unwrap().right() - list.right()).abs()
+}
+
+#[test]
+fn buttons_of_a_setting_end_where_the_other_settings_end() {
+    let differences = [500.0, 611.0, 976.0, 1213.0, DEFAULT.x, 1700.0].map(|width| {
+        let mut xvb = app_on_simple(Tab::Xvb, false);
+        xvb.state.xvb.mode = XvbModeChoice::ManualDonationLevel;
+        let pool = end_of_buttons(app_on_simple(Tab::Xmrig, false), width, "Clear");
+        pool.max(end_of_buttons(xvb, width, "Donor Mega"))
+    });
+    assert!(differences.iter().all(|end| *end < 1.0), "{differences:?}");
+}
+
+#[test]
+fn names_of_the_settings_start_together() {
+    let mut app = app_on_simple(Tab::Xmrig, false);
+    let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+    let names = [
+        "Saved pools",
+        "Name",
+        "Monero address",
+        "Rig ID",
+        "Connection",
+    ];
+    let names = names.map(|name| screen.named(&[name])[0].2.left());
+    assert_eq!(places(names.into_iter()), 1);
+}
+
+#[test]
+fn pool_address_stands_below_the_fields_that_a_saved_pool_holds() {
+    let mut app = app_on_simple(Tab::Xmrig, false);
+    let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+    let [rig, address] = ["Rig ID", "Monero address"].map(|name| screen.named(&[name])[0].2);
+    assert!(address.top() > rig.bottom(), "{address:?} {rig:?}");
+}
+
+// The space between `name` and the setting on its line, in a window of the default width.
+fn space_after(mut app: App, name: &str) -> f32 {
+    let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+    let mut labels = screen.of_role(Role::Label).into_iter();
+    let name = labels.rfind(|label| label.1 == name).unwrap().2;
+    let roles = [Role::TextInput, Role::ComboBox, Role::Slider];
+    let settings = roles.into_iter().flat_map(|role| screen.of_role(role));
+    let settings = settings.map(|setting| setting.2);
+    let line = settings.filter(|place| place.y_range().contains(name.center().y));
+    let spaces = line.map(|place| place.left() - name.right());
+    spaces
+        .filter(|space| *space > 0.0)
+        .fold(f32::INFINITY, f32::min)
+}
+
+#[test]
+fn longest_name_of_each_column_ends_one_space_before_its_setting() {
+    let settings = || app_on_settings(SubmenuGupax::Advanced);
+    let node = || app_on_simple(Tab::Node, false);
+    let spaces = [
+        space_after(settings(), "P2pool"),
+        space_after(settings(), "Height [480-2160]"),
+        space_after(node(), "Directory"),
+        space_after(node(), "Out peers [2-450]"),
+    ];
+    // The width kept for a name is rounded up.
+    assert!(
+        spaces.iter().all(|space| (8.0..9.1).contains(space)),
+        "{spaces:?}"
+    );
+}
+
+#[test]
+fn ip_of_a_process_is_whole_at_every_width() {
+    let widths = [320.0, 480.0, 500.0, 640.0, 976.0, 1100.0, 1212.0, 1280.0].map(|width| {
+        let mut app = app_on_simple(Tab::Xmrig, false);
+        app.state.xmrig.api_ip = "192.168.100.100".to_owned();
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        let fields = screen.of_role(Role::TextInput).into_iter();
+        let mut fields = fields.filter(|field| field.1 == "192.168.100.100");
+        fields.next().unwrap().2.width()
+    });
+    // Its 15 characters take 145 points, and the margins of the field 8.
+    assert!(widths.iter().all(|width| *width >= 153.0), "{widths:?}");
+}
+
+#[test]
+fn frames_of_the_columns_end_together() {
+    let ends = pages_of_settings().map(|mut app| {
+        let screen = Screen::drawn(&mut app, vec2(1900.0, LARGEST.y), draw_page);
+        // The other frames are as wide as the page.
+        let frames = screen.frames.iter().filter(|frame| frame.width() < 1000.0);
+        let last = frames.clone().map(|frame| frame.bottom());
+        let last = last.fold(0.0, f32::max);
+        let ending = frames.filter(|frame| (frame.bottom() - last).abs() < 0.1);
+        places(ending.map(|frame| frame.left()))
+    });
+    assert_eq!(ends, [2; 4]);
 }
 
 #[test]
@@ -1869,6 +2150,85 @@ fn dragged_amount_of_a_manual_donation_applies_at_once() {
     assert!(amount > 0.0, "{slider:?}");
     let mode = XvbMode::ManualXvb(amount);
     assert_eq!(app.xvb_api.lock().unwrap().runtime_mode, mode);
+}
+
+// The API IP of XMRig after the user went to its empty field in a window 700 wide, and typed "1" in
+// a window of each of `widths`.
+fn ip_typed_in_windows(widths: &[f32]) -> String {
+    let mut app = app_on_simple(Tab::Xmrig, false);
+    app.state.xmrig.api_ip = String::new();
+    app.state.xmrig.token = "token".to_owned();
+    let ctx = context();
+    let mut draw = |width: f32, events| {
+        draw_frame(&ctx, vec2(width, 3000.0), events, |ui| {
+            draw_page(&mut app, ui)
+        })
+    };
+    let tree = draw(700.0, vec![]);
+    let nodes = tree.nodes.iter();
+    let fields = nodes.filter(|(_, node)| node.role() == Role::TextInput);
+    let mut fields = fields.map(|(id, node)| (*id, node.value(), node.bounds().unwrap().y0));
+    let token = fields
+        .clone()
+        .find(|field| field.1 == Some("token"))
+        .unwrap();
+    // The IP is two lines above the token.
+    let ip = fields.find(|field| (80.0..90.0).contains(&(token.2 - field.2)));
+    draw(700.0, vec![node_event(Action::Focus, ip.unwrap().0)]);
+    let one = || vec![egui::Event::Text("1".to_owned())];
+    widths.iter().for_each(|width| drop(draw(*width, one())));
+    app.state.xmrig.api_ip
+}
+
+#[test]
+fn field_keeps_the_focus_when_the_layout_of_its_page_changes() {
+    let widths = [700.0, 500.0, 700.0, DEFAULT.x, 1900.0, 2500.0, 700.0];
+    assert_eq!(ip_typed_in_windows(&widths), "1".repeat(widths.len()));
+}
+
+fn hover_text_of_the_pool_address(address: &str, start_options: &str) -> Vec<String> {
+    let mut app = app_on_simple(Tab::Xmrig, false);
+    app.state.xmrig.address = address.to_owned();
+    app.state.xmrig.arguments = start_options.to_owned();
+    let window = vec2(DEFAULT.x, LARGEST.y);
+    let screen = Screen::drawn(&mut app, window, draw_page);
+    let mut fields = screen.of_role(Role::TextInput).into_iter();
+    let field = fields.find(|field| field.1 == address).unwrap().2;
+    texts_with_pointer_at(&mut app, window, field.center(), draw_page)
+}
+
+#[test]
+fn value_too_long_for_its_field_is_whole_in_its_hover_text() {
+    let address = "4".repeat(95);
+    // Start options grey the field out.
+    let whole = ["", "--help"]
+        .map(|options| hover_text_of_the_pool_address(&address, options).contains(&address));
+    assert_eq!(whole, [true; 2]);
+    let short = "4".repeat(5);
+    assert!(!hover_text_of_the_pool_address(&short, "").contains(&short));
+}
+
+// Whether the hover text of the closed list of pools repeats the name of the selected pool, which is
+// as long as a name can be.
+fn list_repeats_its_name(width: f32, start_options: &str) -> bool {
+    let name = "a".repeat(30);
+    let mut app = app_on_simple(Tab::Xmrig, false);
+    app.state.xmrig.arguments = start_options.to_owned();
+    app.pool_vec[0].0 = name.clone();
+    app.state.xmrig.selected_pool.name = name.clone();
+    let window = vec2(width, LARGEST.y);
+    let screen = Screen::drawn(&mut app, window, draw_page);
+    let list = screen.of_role(Role::ComboBox)[0].2.center();
+    let texts = texts_with_pointer_at(&mut app, window, list, draw_page);
+    texts.contains(&format!("1. {name}"))
+}
+
+#[test]
+fn name_too_long_for_its_list_is_whole_in_its_hover_text() {
+    // In a window 1220 wide, the list has room for about 30 characters.
+    let repeated = ["", "--help"].map(|options| list_repeats_its_name(1220.0, options));
+    assert_eq!(repeated, [true; 2]);
+    assert!(!list_repeats_its_name(DEFAULT.x, ""));
 }
 
 #[test]
@@ -2043,7 +2403,7 @@ fn options_of_the_crawler_change_their_own_setting() {
 
 #[test]
 fn tls_options_change_their_own_setting() {
-    let names = ["TLS Connection", "Keepalive"];
+    let names = ["TLS", "Keepalive"];
     let xmrig = || app_on_simple(Tab::Xmrig, false);
     let proxy = || app_on_simple(Tab::XmrigProxy, false);
     let settings = [xmrig, proxy].map(|app| settings_of(app, names));
@@ -2064,14 +2424,16 @@ fn checkboxes_react_to_a_click_on_the_free_space_around_them() {
 }
 
 #[test]
-fn tls_options_stand_beside_the_api_fields_in_the_default_window() {
-    let options = ["TLS Connection", "Keepalive"];
+fn tls_options_share_one_line_in_the_default_window() {
+    let options = ["TLS", "Keepalive"];
     let shown = [Tab::Xmrig, Tab::XmrigProxy].map(|tab| {
         let window = vec2(DEFAULT.x, LARGEST.y);
         let screen = Screen::drawn(&mut app_on_simple(tab, false), window, draw_page);
-        (screen.lines_of(&options), screen.cut_among(&options).len())
+        let found = screen.named(&options).len();
+        let cut = screen.cut_among(&options).len();
+        (found, screen.lines_of(&options), cut)
     });
-    assert_eq!(shown, [(1, 0); 2]);
+    assert_eq!(shown, [(2, 1, 0); 2]);
 }
 
 // The numbers of the sliders of `app`, from the top of its page.
@@ -2103,13 +2465,13 @@ fn peers_sliders_show_their_own_setting() {
 #[test]
 fn crawler_sliders_show_their_own_setting() {
     let app = app_on_p2pool(SubmenuP2pool::Crawler);
-    assert_eq!(slider_numbers(app), ["11", "2", "3", "44"]);
+    assert_eq!(slider_numbers(app), ["11ms", "2", "3", "44s"]);
 }
 
 #[test]
 fn chain_button_changes_the_chain_of_p2pool() {
     let app = || app_on_p2pool(SubmenuP2pool::Advanced);
-    let chains = ["P2Pool Main", "P2Pool Mini"].map(|name| settings_changed_by(app(), name));
+    let chains = ["Main", "Mini"].map(|name| settings_changed_by(app(), name));
     assert_eq!(chains, [["chain = \"Main\""], ["chain = \"Mini\""]]);
 }
 
@@ -2228,6 +2590,49 @@ fn field_of_a_path_that_cannot_be_used_says_why() {
 }
 
 #[test]
+fn frames_of_a_page_have_the_same_edges() {
+    let edges = [901.0, 1281.0, 1901.0].map(|width| {
+        let mut app = app_on_p2pool(SubmenuP2pool::Advanced);
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        let console = screen.console();
+        let frames = screen
+            .frames
+            .iter()
+            .filter(|frame| frame.top() > console.bottom());
+        let left = frames.clone().map(|frame| frame.left());
+        let right = frames.map(|frame| frame.right());
+        [
+            left.fold(width, f32::min),
+            width - right.fold(0.0, f32::max),
+        ]
+    });
+    assert_eq!(edges, [[8.0; 2]; 3]);
+}
+
+#[test]
+fn frames_of_a_row_begin_on_the_same_line() {
+    let rows = [
+        (
+            app_on_simple(Tab::Node, false),
+            ["Database", "Peers and log"],
+        ),
+        (
+            app_on_settings(SubmenuGupax::Advanced),
+            ["Notifications", "[WGPU]/[GLOW] Renderer"],
+        ),
+    ];
+    let tops = rows.map(|(mut app, titles)| {
+        let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+        places(
+            titles
+                .map(|title| screen.named(&[title])[0].2.top())
+                .into_iter(),
+        )
+    });
+    assert_eq!(tops, [1, 1]);
+}
+
+#[test]
 fn default_tab_button_changes_the_settings() {
     let mut app = app_on_settings(SubmenuGupax::Advanced);
     app.state.gupax.tab = Tab::About;
@@ -2278,8 +2683,59 @@ fn p2pool_crawler_options_are_whole_in_a_window_of_the_smallest_width() {
 
 #[test]
 fn p2pool_crawler_options_share_one_line_as_soon_as_they_fit_it() {
-    let screen = crawler_options(700.0);
-    assert_eq!(screen.lines_of(&CRAWLER_OPTIONS), 1);
+    let lines = [630.0, 640.0].map(|width| crawler_options(width).lines_of(&CRAWLER_OPTIONS));
+    assert_eq!(lines, [2, 1]);
+}
+
+// The number of lines that the button of the proxy check and its result take: for a port that is
+// not reachable, then for a reachable one.
+fn lines_of_the_proxy_check(width: f32) -> [usize; 2] {
+    let results = [
+        "Proxy port is not reachable from outside the local network",
+        "Proxy port is reachable from outside the local network",
+    ];
+    [false, true].map(|reachable| {
+        let mut app = app_on_simple(Tab::XmrigProxy, false);
+        app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
+        *app.proxy_port_reachable.lock().unwrap() = reachable;
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        assert!(!screen.page_scrolls_sideways());
+        let button = "check if XMRig-Proxy is accessible outside of the local network";
+        screen.lines_of(&[button, results[usize::from(reachable)]])
+    })
+}
+
+#[test]
+fn result_of_the_proxy_check_stands_beside_its_button_while_there_is_room() {
+    let lines = [DEFAULT.x, SMALLEST.x].map(lines_of_the_proxy_check);
+    assert_eq!(lines, [[1; 2], [2; 2]]);
+}
+
+#[test]
+fn result_of_the_proxy_check_stays_on_its_line_when_it_changes() {
+    // Only the shorter result has room beside the button.
+    assert_eq!(lines_of_the_proxy_check(1200.0), [2; 2]);
+}
+
+// The number of lines that the local node option and the button of the crawler take in the Simple
+// settings of P2Pool: before a search, then during one.
+fn lines_of_the_node_choice(width: f32) -> [usize; 2] {
+    let buttons = [
+        "Find P2Pool compatible Nodes",
+        "Stop finding P2Pool compatible Nodes",
+    ];
+    [false, true].map(|crawling| {
+        let mut app = app_on_p2pool(SubmenuP2pool::Simple);
+        app.crawler.lock().unwrap().crawling = crawling;
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        screen.lines_of(&["Start with a local node", buttons[usize::from(crawling)]])
+    })
+}
+
+#[test]
+fn button_that_finds_nodes_stands_beside_the_local_node_option_while_there_is_room() {
+    let lines = [DEFAULT.x, SMALLEST.x].map(lines_of_the_node_choice);
+    assert_eq!(lines, [[1; 2], [2; 2]]);
 }
 
 // The P2Pool crawler once the nodes 10.0.0.1, 10.0.0.2 and 10.0.0.3 answered a ping, with the
@@ -2349,6 +2805,17 @@ fn last_button_selects_the_node_before() {
 #[test]
 fn next_button_selects_the_node_after() {
     assert_eq!(node_after_click("Next ➡"), "10.0.0.3");
+}
+
+#[test]
+fn ping_leaves_what_is_below_it_in_its_place() {
+    let tops = [false, true].map(|pinging| {
+        let mut app = app_with_found_nodes();
+        app.ping.lock().unwrap().pinging = pinging;
+        let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+        screen.named(&["Auto-ping"])[0].2.top()
+    });
+    assert!((tops[0] - tops[1]).abs() < 1.0, "{tops:?}");
 }
 
 #[test]
@@ -2516,6 +2983,28 @@ fn open_list(mut app: App, size: Vec2) -> [Rect; 2] {
     [open, button]
 }
 
+// The first entry of the first list of the page of `app`, once the user opened it.
+fn first_entry(mut app: App) -> String {
+    let ctx = context();
+    let window = vec2(DEFAULT.x, LARGEST.y);
+    let mut draw = |events| draw_frame(&ctx, window, events, |ui| draw_page(&mut app, ui));
+    let page = draw(vec![]);
+    let mut nodes = page.nodes.iter();
+    let list = nodes.find(|(_, node)| node.role() == Role::ComboBox);
+    draw(vec![click_node(list.unwrap().0)]);
+    let open = draw(vec![]);
+    let mut entries = open.nodes.iter().filter_map(|(_, node)| node.label());
+    entries.find(|text| text.contains('\n')).unwrap().to_owned()
+}
+
+#[test]
+fn list_calls_the_port_as_the_field_below_it() {
+    let pool = first_entry(app_on_simple(Tab::Xmrig, false));
+    assert!(pool.contains("Port: 3333"), "{pool}");
+    let node = first_entry(app_on_p2pool(SubmenuP2pool::Advanced));
+    assert!(node.contains("RPC: 18081"), "{node}");
+}
+
 // The crawler with ten found nodes: their list has a scroll bar.
 fn app_with_ten_long_addresses() -> App {
     let app = app_with_a_long_address();
@@ -2529,6 +3018,19 @@ fn app_with_ten_long_addresses() -> App {
     };
     app.ping.lock().unwrap().nodes.extend((0..10).map(node));
     app
+}
+
+#[test]
+fn lists_of_nodes_have_the_same_height() {
+    let lists = [
+        app_with_found_nodes(),
+        app_on_p2pool(SubmenuP2pool::Advanced),
+    ];
+    let heights = lists.map(|mut app| {
+        let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+        screen.of_role(Role::ComboBox)[0].2.height()
+    });
+    assert_eq!(heights[0], heights[1]);
 }
 
 #[test]
@@ -2603,13 +3105,12 @@ fn p2pool_crawler_fits_the_width_of_a_window_of_1000_pixels_at_scale_2() {
 }
 
 #[test]
-fn crawler_sliders_are_short_and_line_up_in_the_default_window() {
+fn crawler_sliders_line_up_in_the_default_window() {
     let screen = Screen::drawn(&mut app_with_found_nodes(), DEFAULT, draw_page);
     let sliders = screen.of_role(Role::Slider).into_iter();
     let sliders: Vec<Rect> = sliders.map(|slider| slider.2).collect();
     let lefts: Vec<f32> = sliders.iter().map(|slider| slider.left()).collect();
     assert_eq!(lefts, [lefts[0]; 4]);
-    assert!(sliders.iter().all(|slider| slider.width() < 250.0));
 }
 
 #[test]
@@ -2632,8 +3133,8 @@ fn crawler_sliders_take_the_line_below_their_description() {
     let shortest = sliders
         .map(|slider| slider.2.width())
         .fold(f32::INFINITY, f32::min);
-    // Beside the longest description, 80 points are left.
-    assert!(shortest > 160.0, "{shortest}");
+    // Beside the longest description, 205 points are left.
+    assert!(shortest > 300.0, "{shortest}");
 }
 
 // The first title of each statistics block of the P2Pool status.
@@ -3042,10 +3543,12 @@ fn update_progress_lines_hold_70_characters_at_most() {
 
 #[test]
 fn crawl_and_ping_progress_lines_hold_70_characters_at_most() {
-    let app = app_on_p2pool(SubmenuP2pool::Crawler);
+    let mut app = app_on_p2pool(SubmenuP2pool::Crawler);
     app.crawler.lock().unwrap().msg = LONG_MESSAGE.to_owned();
     app.ping.lock().unwrap().msg = LONG_MESSAGE.to_owned();
-    assert_eq!(tab_long_lines(app), [] as [String; 0]);
+    // In a larger window, the frame of the crawl has room for 70 characters only.
+    let screen = Screen::tab(&mut app, vec2(1900.0, LARGEST.y));
+    assert_eq!(long_lines(screen), [] as [String; 0]);
 }
 
 #[test]

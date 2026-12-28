@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 pub mod console;
+pub mod fields;
 pub mod header_tab;
 pub mod list_poolnode;
 pub mod state_edit_field;

@@ -15,21 +15,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-use crate::app::panels::lines::{checkbox_lines, next_block};
+use crate::app::panels::lines::checkbox_lines;
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
+use crate::app::panels::middle::common::fields::{RPC_IP, RPC_PORT, ZMQ_IP, ZMQ_PORT, text_row};
 use crate::app::panels::middle::common::header_tab::header_tab;
-use crate::app::panels::middle::common::state_edit_field::path_db_field;
-use crate::app::panels::middle::common::state_edit_field::{
-    least_peers_and_log_width, peers_and_log_sliders,
-};
-use crate::app::panels::middle::{rpc_bind_field, rpc_port_field, zmq_bind_field, zmq_port_field};
+use crate::app::panels::middle::common::state_edit_field::{path_db_row, peers_and_log_rows};
+use crate::app::panels::sections::{Columns, Section};
 use crate::miscs::DisabledHover;
 use crate::utils::constants::BYTES_MONERO;
 use crate::{
     NODE_BAN_LIST, NODE_DNS_BLOCKLIST, NODE_DNS_CHECKPOINT, NODE_FULL_MEM, NODE_INPUT,
     NODE_INPUT_DETECTED, NODE_PRUNNING, NODE_URL, START_OPTIONS_HOVER,
 };
-use egui::{Image, TextStyle};
+use egui::{Image, TextStyle, Ui};
 use std::sync::{Arc, Mutex};
 
 use log::debug;
@@ -38,7 +36,7 @@ use crate::components::gupax::FileWindow;
 use crate::disk::state::{Node, StartOptionsMode};
 use crate::helper::node::PubNodeApi;
 use crate::helper::{Process, ProcessName};
-use crate::{NODE_LOG, NODE_LOG_LEVEL_MAX, SPACE};
+use crate::{NODE_LOG, NODE_LOG_LEVEL_MAX};
 
 impl Node {
     #[inline(always)] // called once
@@ -90,89 +88,78 @@ impl Node {
                     .on_disabled_hover_text_in_view(NODE_INPUT_DETECTED);
                 }
             });
-            //---------------------------------------------------------------------------------------------------- [Advanced] Console
             if !self.simple {
-                //---------------------------------------------------------------------------------------------------- Arguments
-                debug!("Node Tab | Rendering [Arguments]");
-                let default_args_simple = self.start_options(StartOptionsMode::Simple);
-                let default_args_advanced = self.start_options(StartOptionsMode::Advanced);
-                start_options_field(
-                    ui,
-                    &mut self.arguments,
-                    &default_args_simple,
-                    &default_args_advanced,
-                    Self::process_name().start_options_hint(),
-                    START_OPTIONS_HOVER,
-                );
-                //---------------------------------------------------------------------------------------------------- Prunned checkbox
-                if !self.arguments.is_empty() {
-                    ui.disable();
-                }
-                ui.add_space(SPACE);
-                debug!("Node Tab | Rendering DNS  and Prunning buttons");
-                ui.group(|ui| {
-                    let options = [
-                        (&mut self.pruned, "Prunned", NODE_PRUNNING),
-                        (&mut self.dns_blocklist, "DNS blocklist", NODE_DNS_BLOCKLIST),
-                        (&mut self.ban_list, "Ban list", NODE_BAN_LIST),
-                        (
-                            &mut self.disable_dns_checkpoint,
-                            "DNS checkpoint",
-                            NODE_DNS_CHECKPOINT,
-                        ),
-                        (&mut self.full_memory, "Full memory", NODE_FULL_MEM),
-                    ];
-                    let options = options.map(|(on, text, help)| (on, text.into(), Some(help)));
-                    checkbox_lines(ui, options.into());
-                });
-
-                ui.add_space(SPACE);
-                //         // idea
-                //         // need to warn the user if local firewall is blocking port
-                //         // need to warn the user if NAT is blocking port
-                //         // need to show local ip address
-                //         // need to show public ip
-                ui.horizontal_wrapped(|ui| {
-                    ui.group(|ui| {
-                        ui.vertical(|ui| {
-                            left_rpc_bind = rpc_bind_field(&mut self.api_ip, ui).1.lost_focus();
-                            rpc_port_field(&mut self.api_port, ui);
-                            ui.add_space(SPACE);
-                            zmq_bind_field(&mut self.zmq_ip, ui);
-                            zmq_port_field(&mut self.zmq_port, ui);
-                        });
-                    });
-
-                    //---------------------------------------------------------------------------------------------------- In/Out peers
-                    debug!("Node Tab | Rendering sliders elements");
-                    next_block(ui, least_peers_and_log_width(ui));
-                    ui.vertical(|ui| {
-                        ui.group(|ui| {
-                            peers_and_log_sliders(
-                                ui,
-                                &mut self.out_peers,
-                                &mut self.in_peers,
-                                &mut self.log_level,
-                                NODE_LOG_LEVEL_MAX,
-                                NODE_LOG,
-                            );
-                            ui.add_space(SPACE);
-                        });
-                    });
-                });
-                //---------------------------------------------------------------------------------------------------- DB path
-                ui.add_space(SPACE);
-                ui.group(|ui| {
-                    path_db_field(ui, &mut self.path_db, file_window);
-                    let mut guard = file_window.lock().unwrap();
-                    if guard.picked_nodedb {
-                        self.path_db.clone_from(&guard.nodedb_path);
-                        guard.picked_nodedb = false;
-                    }
-                });
-                ui.add_space(SPACE);
+                left_rpc_bind = self.settings(ui, file_window);
             }
         });
+        left_rpc_bind
+    }
+
+    // Returns whether the RPC IP was just left.
+    fn settings(&mut self, ui: &mut Ui, file_window: &Arc<Mutex<FileWindow>>) -> bool {
+        debug!("Node Tab | Rendering [Arguments]");
+        let default_args_simple = self.start_options(StartOptionsMode::Simple);
+        let default_args_advanced = self.start_options(StartOptionsMode::Advanced);
+        start_options_field(
+            ui,
+            &mut self.arguments,
+            &default_args_simple,
+            &default_args_advanced,
+            Self::process_name().start_options_hint(),
+            START_OPTIONS_HOVER,
+        );
+        let settings_used = self.arguments.is_empty();
+        let subject = |title| Section::new(title).enabled(settings_used);
+        let mut columns = Columns::new(ui);
+        debug!("Node Tab | Rendering DNS  and Prunning buttons");
+        columns.section(0, subject("Options"), |ui| {
+            let options = [
+                (&mut self.pruned, "Prunned", NODE_PRUNNING),
+                (&mut self.dns_blocklist, "DNS blocklist", NODE_DNS_BLOCKLIST),
+                (&mut self.ban_list, "Ban list", NODE_BAN_LIST),
+                (
+                    &mut self.disable_dns_checkpoint,
+                    "DNS checkpoint",
+                    NODE_DNS_CHECKPOINT,
+                ),
+                (&mut self.full_memory, "Full memory", NODE_FULL_MEM),
+            ];
+            let options = options.map(|(on, text, help)| (on, text.into(), Some(help)));
+            checkbox_lines(ui, options.into());
+        });
+        // idea
+        // need to warn the user if local firewall is blocking port
+        // need to warn the user if NAT is blocking port
+        // need to show local ip address
+        // need to show public ip
+        let left_rpc_bind = columns.section(1, subject("Listening addresses"), |ui| {
+            let rpc_ip = text_row(ui, "RPC IP", RPC_IP, &mut self.api_ip);
+            text_row(ui, "RPC port", RPC_PORT, &mut self.api_port);
+            text_row(ui, "ZMQ IP", ZMQ_IP, &mut self.zmq_ip);
+            text_row(ui, "ZMQ port", ZMQ_PORT, &mut self.zmq_port);
+            rpc_ip.lost_focus()
+        });
+        columns.next_row();
+        columns.section(0, subject("Database"), |ui| {
+            path_db_row(ui, &mut self.path_db, file_window);
+            let mut guard = file_window.lock().unwrap();
+            if guard.picked_nodedb {
+                self.path_db.clone_from(&guard.nodedb_path);
+                guard.picked_nodedb = false;
+            }
+        });
+        debug!("Node Tab | Rendering sliders elements");
+        columns.section(1, subject("Peers and log"), |ui| {
+            peers_and_log_rows(
+                ui,
+                &mut self.out_peers,
+                &mut self.in_peers,
+                &mut self.log_level,
+                NODE_LOG_LEVEL_MAX,
+                NODE_LOG,
+            );
+        });
+        columns.end(ui);
         left_rpc_bind
     }
 }
@@ -216,7 +203,7 @@ mod tests {
             );
             let (mut buffer, file_window) = (String::new(), FileWindow::new());
             let input = RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 960.0))),
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 1300.0))),
                 events,
                 ..Default::default()
             };

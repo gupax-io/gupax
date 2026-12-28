@@ -1166,10 +1166,17 @@ pub(crate) fn click_on(tree: &egui::accesskit::TreeUpdate, label: &str) -> egui:
 }
 #[cfg(test)]
 pub(crate) fn click_node(target_node: egui::accesskit::NodeId) -> egui::Event {
-    use egui::accesskit::{Action, ActionRequest, TreeId};
+    node_event(egui::accesskit::Action::Click, target_node)
+}
+#[cfg(test)]
+pub(crate) fn node_event(
+    action: egui::accesskit::Action,
+    target_node: egui::accesskit::NodeId,
+) -> egui::Event {
+    use egui::accesskit::{ActionRequest, TreeId};
 
     egui::Event::AccessKitActionRequest(ActionRequest {
-        action: Action::Click,
+        action,
         target_tree: TreeId::ROOT,
         target_node,
         data: None,

@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use egui::Button;
 use egui::{
     Align, Color32, Frame, Id, Layout, Rect, Response, RichText, Slider, TextEdit, TextStyle, Ui,
     UiBuilder, WidgetText, vec2,
@@ -133,6 +134,7 @@ impl Columns {
 pub struct Section<'a> {
     title: &'a str,
     help: &'a str,
+    disabled: bool,
 }
 
 impl<'a> Section<'a> {
@@ -146,6 +148,11 @@ impl<'a> Section<'a> {
     /// The hover text of the title.
     pub fn help(self, help: &'a str) -> Self {
         Self { help, ..self }
+    }
+
+    pub fn enabled(self, enabled: bool) -> Self {
+        let disabled = !enabled;
+        Self { disabled, ..self }
     }
 
     pub fn show<R>(self, ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
@@ -170,6 +177,10 @@ impl<'a> Section<'a> {
         frame.stroke.color = Color32::TRANSPARENT;
         let mut opacity = ui.opacity();
         let section = frame.show(ui, |ui| {
+            if self.disabled {
+                ui.disable();
+                opacity = ui.opacity();
+            }
             ui.set_width(ui.available_width());
             // Everything on a line is as tall as a field.
             let height = height_txt_before_button(ui, &TextStyle::Body);
@@ -302,6 +313,64 @@ pub fn row_end(ui: &Ui) -> f32 {
 /// Width of the setting of a row, the same on every row of a column.
 pub fn setting_width(ui: &Ui) -> f32 {
     (ui.available_width() - row_end(ui)).floor()
+}
+
+/// The area of a list, as wide as a setting and as tall as a field. `list` gets its width, and shows
+/// `text` once closed.
+pub fn list_area(ui: &mut Ui, text: &str, list: impl FnOnce(&mut Ui, f32) -> Response) {
+    let size = vec2(setting_width(ui), ui.spacing().interact_size.y);
+    // A list cuts a long text at the edge of its area.
+    ui.allocate_ui(size, |ui| {
+        fit_list_arrow(ui);
+        let list = list(ui, size.x);
+        let list = named(ui, list);
+        let spacing = ui.spacing();
+        let arrow = spacing.icon_width + spacing.icon_spacing + spacing.button_padding.x * 2.0;
+        if width_txt(ui, text, &TextStyle::Body) > size.x - arrow {
+            list.on_disabled_hover_text_in_view(text)
+                .on_hover_text(text);
+        }
+    });
+}
+
+/// Makes the lists of `ui` as tall as a field.
+pub fn fit_list_arrow(ui: &mut Ui) {
+    ui.spacing_mut().icon_width = ui.text_style_height(&TextStyle::Body);
+}
+
+/// Width of each of `count` buttons that share the width of a setting.
+pub fn button_share(ui: &Ui, count: usize) -> f32 {
+    let gaps = ui.spacing().item_spacing.x * (count - 1) as f32;
+    (setting_width(ui) - gaps) / count as f32
+}
+
+/// Buttons that select a value, with their text and hover text. The buttons of each line share the
+/// width of a setting. Returns whether the user clicked one.
+pub fn value_buttons<T: Clone + PartialEq>(
+    ui: &mut Ui,
+    selected: &mut T,
+    lines: &[&[(T, &str, &str)]],
+) -> bool {
+    let mut clicked = false;
+    ui.vertical(|ui| {
+        for line in lines {
+            let size = vec2(button_share(ui, line.len()), ui.spacing().interact_size.y);
+            ui.horizontal(|ui| {
+                for (value, text, help) in *line {
+                    let button = Button::selectable(selected == value, *text).min_size(size);
+                    let mut button = ui.add(button);
+                    if !help.is_empty() {
+                        button = button.on_hover_text(*help);
+                    }
+                    if button.clicked() {
+                        *selected = value.clone();
+                        clicked = true;
+                    }
+                }
+            });
+        }
+    });
+    clicked
 }
 
 /// A text field with the size of a setting.

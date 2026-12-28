@@ -17,10 +17,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Button, TextEdit, TextStyle, TextWrapMode, Ui};
+use egui::{Button, Margin, TextEdit, TextStyle, TextWrapMode, Ui};
 
 use crate::{
     DARK_GRAY,
+    app::panels::sections::{Section, named, setting_width, wide_row},
     helper::{Process, ProcessName},
     regex::num_lines,
 };
@@ -122,7 +123,7 @@ pub fn input_args_field(
     }
 }
 
-// Command arguments
+/// The start options written by the user, which replace the ones that the settings give.
 pub fn start_options_field(
     ui: &mut Ui,
     arguments: &mut String,
@@ -131,48 +132,56 @@ pub fn start_options_field(
     hint: &str,
     hover: &str,
 ) {
-    ui.group(|ui| {
-        ui.label("Start options:");
-        ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-        ui.style_mut().spacing.text_edit_width = ui.available_width();
-        ui.add(
-            TextEdit::multiline(arguments)
-                .hint_text(hint)
-                .desired_rows(1)
-                .desired_width(ui.available_width()),
-        )
-        .on_hover_text(hover);
-        ui.horizontal_wrapped(|ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    Section::new("Custom start options").show(ui, |ui| {
+        wide_row(ui, "Options", |ui| {
+            ui.vertical(|ui| {
+                let width = setting_width(ui);
+                ui.set_max_width(width);
+                // One line of text makes it as tall as the other fields.
+                let margin = Margin::symmetric(4, ui.spacing().button_padding.y as i8);
+                let field = ui.add(
+                    TextEdit::multiline(arguments)
+                        .hint_text(hint)
+                        .desired_rows(1)
+                        .desired_width(width)
+                        .margin(margin),
+                );
+                named(ui, field).on_hover_text(hover);
+                ui.horizontal_wrapped(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
 
-            if ui
-                .add_enabled(
-                    default_args_simple != arguments,
-                    Button::new(" Reset to Simple options "),
-                )
-                .on_hover_text("Reset the start options to arguments used for simple mode")
-                .clicked()
-            {
-                *arguments = default_args_simple.to_string();
-            }
+                    if ui
+                        .add_enabled(
+                            default_args_simple != arguments,
+                            Button::new(" Reset to Simple options "),
+                        )
+                        .on_hover_text("Reset the start options to arguments used for simple mode")
+                        .clicked()
+                    {
+                        *arguments = default_args_simple.to_string();
+                    }
 
-            if ui
-                .add_enabled(
-                    default_args_advanced != arguments,
-                    Button::new("Reset to Advanced options"),
-                )
-                .on_hover_text("Reset the start options to arguments used for advanced mode")
-                .clicked()
-            {
-                *arguments = default_args_advanced.to_string();
-            }
-            if ui
-                .add_enabled(!arguments.is_empty(), Button::new("Clear"))
-                .on_hover_text("Clear custom start options to use the advanced settings")
-                .clicked()
-            {
-                *arguments = String::new();
-            }
+                    if ui
+                        .add_enabled(
+                            default_args_advanced != arguments,
+                            Button::new("Reset to Advanced options"),
+                        )
+                        .on_hover_text(
+                            "Reset the start options to arguments used for advanced mode",
+                        )
+                        .clicked()
+                    {
+                        *arguments = default_args_advanced.to_string();
+                    }
+                    if ui
+                        .add_enabled(!arguments.is_empty(), Button::new("Clear"))
+                        .on_hover_text("Clear custom start options to use the advanced settings")
+                        .clicked()
+                    {
+                        *arguments = String::new();
+                    }
+                });
+            });
         });
     });
 }

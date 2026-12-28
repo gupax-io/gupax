@@ -15,15 +15,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-use egui::{Button, ComboBox, RichText, TextStyle, Ui};
+use egui::{Button, ComboBox, Response, RichText, Ui};
 use log::{debug, info, warn};
 
-use crate::app::panels::lines::next_block;
+use crate::app::panels::sections::{button_share, list_area, row};
 
 use crate::{
     LIST_ADD, LIST_CLEAR, LIST_DELETE, LIST_SAVE,
     disk::{node::Node, pool::Pool, state::SelectedPoolNode},
 };
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PoolNode {
     Node(Node),
@@ -56,6 +57,12 @@ impl PoolNode {
             PoolNode::Pool(_) => "Pool",
         }
     }
+    fn port_name(&self) -> &str {
+        match &self {
+            PoolNode::Node(_) => "RPC",
+            PoolNode::Pool(_) => "Port",
+        }
+    }
     pub fn custom_name(&self) -> &str {
         match &self {
             PoolNode::Node(_) => "ZMQ",
@@ -81,47 +88,50 @@ impl PoolNode {
         }
     }
 }
-/// compatible for P2Pool and Xmrig/Proxy
+/// The row of the saved nodes of P2Pool, or of the saved pools of XMRig and XMRig-Proxy.
 /// current is (name, ip, port, zmq/rig)
 pub fn list_poolnode(
+    ui: &mut Ui,
+    label: &str,
+    current: &mut (&mut String, &mut String, &mut String, &mut String),
+    selected: &mut SelectedPoolNode,
+    node_vec: &mut Vec<(String, PoolNode)>,
+    incorrect_input: bool,
+) {
+    debug!("{} List | Rendering", node_vec[0].1.list_name());
+    row(ui, label, |ui| {
+        ui.vertical(|ui| {
+            let text = format!("{}. {}", selected.index + 1, selected.name);
+            list_area(ui, &text, |ui, width| {
+                menu_list_node(ui, node_vec, &text, width, selected, current)
+            });
+            let button = button_share(ui, 3);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().interact_size.x = button;
+                list_buttons(ui, current, selected, node_vec, incorrect_input);
+            });
+        });
+    });
+}
+
+// A button with the least size of the clickable widgets of `ui`.
+fn list_button(ui: &mut Ui, text: &str) -> Response {
+    let size = ui.spacing().interact_size;
+    ui.add(Button::new(text).min_size(size))
+}
+
+fn list_buttons(
     ui: &mut Ui,
     current: &mut (&mut String, &mut String, &mut String, &mut String),
     selected: &mut SelectedPoolNode,
     node_vec: &mut Vec<(String, PoolNode)>,
     incorrect_input: bool,
 ) {
-    next_block(ui, ui.text_style_height(&TextStyle::Button) * 28.0);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let width = ui.available_width();
-        // [Manual node selection]
-        // [Ping List]
-        debug!("{} List | Rendering", node_vec[0].1.list_name());
-        // [Menu]
-        menu_list_node(ui, node_vec, width, selected, current);
-        let node_vec_len = node_vec.len();
-        // [Add/Save]
-        ui.horizontal(|ui| {
-            add_save_node(
-                ui,
-                selected,
-                node_vec,
-                current,
-                node_vec_len,
-                incorrect_input,
-            );
-        });
-        // [Delete]
-        ui.horizontal(|ui| {
-            delete_node(ui, selected, node_vec, current, node_vec_len);
-        });
-        // [Clear]
-        ui.horizontal(|ui| {
-            clear_node(ui, current);
-        });
-    });
+    let len = node_vec.len();
+    add_save_node(ui, selected, node_vec, current, len, incorrect_input);
+    delete_node(ui, selected, node_vec, current, len);
+    clear_node(ui, current);
 }
-// slider H/s
 
 // The other tab sharing the list, a reset or a hand edit of the list can move or remove the
 // selected entry.
@@ -151,11 +161,7 @@ fn clear_node(ui: &mut Ui, current: &mut (&mut String, &mut String, &mut String,
             || !current.2.is_empty()
             || !current.3.is_empty(),
         |ui| {
-            if ui
-                .add_sized([ui.available_width(), 0.0], Button::new("Clear"))
-                .on_hover_text(LIST_CLEAR)
-                .clicked()
-            {
+            if list_button(ui, "Clear").on_hover_text(LIST_CLEAR).clicked() {
                 current.0.clear();
                 current.1.clear();
                 current.2.clear();
@@ -167,23 +173,25 @@ fn clear_node(ui: &mut Ui, current: &mut (&mut String, &mut String, &mut String,
 fn menu_list_node(
     ui: &mut Ui,
     node_vec: &mut [(String, PoolNode)],
+    text: &str,
     width: f32,
     selected: &mut SelectedPoolNode,
     current: &mut (&mut String, &mut String, &mut String, &mut String),
-) {
-    let text = RichText::new(format!("{}. {}", selected.index + 1, selected.name));
-    ComboBox::from_id_salt("manual_nodes")
+) -> Response {
+    let list = ComboBox::from_id_salt("manual_nodes")
         .selected_text(text)
         .width(width)
+        .truncate()
         .show_ui(ui, |ui| {
             // An entry can be wider than the window.
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             for (n, (name, node)) in node_vec.iter().enumerate() {
                 let text = RichText::new(format!(
-                    "{}. {}\n     IP: {}\n    RPC: {}\n    {}: {}",
+                    "{}. {}\n     IP: {}\n{:>7}: {}\n    {}: {}",
                     n + 1,
                     name,
                     node.ip(),
+                    node.port_name(),
                     node.port(),
                     node.custom_name(),
                     node.custom()
@@ -205,6 +213,7 @@ fn menu_list_node(
                 }
             }
         });
+    list.response
 }
 fn add_save_node(
     ui: &mut Ui,
@@ -242,11 +251,7 @@ fn add_save_node(
     // If the node already exists, show [Save] and mutate the already existing node
     if exists {
         ui.add_enabled_ui(!incorrect_input && save_diff, |ui| {
-            if ui
-                .add_sized([ui.available_width(), 0.0], Button::new("Save"))
-                .on_hover_text(text)
-                .clicked()
-            {
+            if list_button(ui, "Save").on_hover_text(text).clicked() {
                 let ip = current.1.clone();
                 let rpc = current.2.clone();
                 // zmq can be rig in case of Pool
@@ -275,11 +280,7 @@ fn add_save_node(
     // Else, add to the list
     } else {
         ui.add_enabled_ui(!incorrect_input && node_vec_len < 1000, |ui| {
-            if ui
-                .add_sized([ui.available_width(), 0.0], Button::new("Add"))
-                .on_hover_text(text)
-                .clicked()
-            {
+            if list_button(ui, "Add").on_hover_text(text).clicked() {
                 let ip = current.1.clone();
                 let rpc = current.2.clone();
                 // zmq can be rig in case of Pool
@@ -328,11 +329,7 @@ fn delete_node(
             selected.name,
             node_vec_len
         );
-        if ui
-            .add_sized([ui.available_width(), 0.0], Button::new("Delete"))
-            .on_hover_text(text)
-            .clicked()
-        {
+        if list_button(ui, "Delete").on_hover_text(text).clicked() {
             let new_name;
             let new_node;
             match selected.index {
@@ -410,7 +407,7 @@ mod tests {
             };
             let mut output = ctx.run_ui(input, |ui| {
                 let mut current = (&mut name, &mut ip, &mut port, &mut rig);
-                list_poolnode(ui, &mut current, &mut selected, &mut pools, false);
+                list_poolnode(ui, "Pools", &mut current, &mut selected, &mut pools, false);
             });
             let update = output.platform_output.accesskit_update.take().unwrap();
             output.drop_without_applying_deltas();
@@ -448,7 +445,7 @@ mod tests {
         let (mut name, mut ip, mut port, mut rig) = Default::default();
         let output = Context::default().run_ui(RawInput::default(), |ui| {
             let mut current = (&mut name, &mut ip, &mut port, &mut rig);
-            list_poolnode(ui, &mut current, &mut selected, &mut pools, false);
+            list_poolnode(ui, "Pools", &mut current, &mut selected, &mut pools, false);
         });
         output.drop_without_applying_deltas();
         testing_logger::validate(|logs| {

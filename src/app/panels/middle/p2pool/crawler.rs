@@ -2,20 +2,17 @@ use std::sync::{Arc, Mutex};
 
 use crate::miscs::DisabledHover;
 use egui::{
-    Align, Button, ComboBox, Label, ProgressBar, RichText, Slider, TextStyle, TextWrapMode, Ui,
+    Align, Button, ComboBox, ProgressBar, RichText, Slider, Spinner, TextStyle, TextWrapMode, Ui,
 };
 use log::debug;
 
 use crate::{
     app::BackupNodes,
-    app::panels::lines::{
-        checkbox_lines, group_margin, item_lines, width_beside_slider, width_button,
-    },
-    app::panels::middle::common::state_edit_field::LEAST_SLIDER,
+    app::panels::lines::{checkbox_lines, item_lines, width_button},
+    app::panels::sections::{Columns, Section, fit_list_arrow, slider_row},
     components::node::{Ping, RemoteNode, format_ms},
     disk::state::P2pool,
     helper::{crawler::Crawler, p2pool::PubP2poolApi},
-    miscs::width_txt,
     miscs::{height_txt_before_button, wrapped},
     utils::constants::{
         BUTTON_DISABLED_BY_EMPTY_LIST_NODES, CRAWLER_PARAMETERS_HELP, EXPECT_BUTTON_DISABLED,
@@ -34,70 +31,44 @@ impl P2pool {
         api: &Arc<Mutex<PubP2poolApi>>,
         backup_nodes: BackupNodes,
     ) {
-        self.crawl_button(crawler, backup_nodes, ui);
-        self.crawl_parameters(ui);
+        let mut columns = Columns::new(ui);
+        columns.section(0, Section::new("Search"), |ui| {
+            self.crawl_button(crawler, backup_nodes, ui);
+            crawl_progress(crawler, ui);
+        });
+        let parameters = Section::new("Crawl Parameters").help(CRAWLER_PARAMETERS_HELP);
+        columns.section(1, parameters, |ui| self.crawl_parameters(ui));
+        columns.end(ui);
         self.remote_nodes_menu(ui, api, crawler, ping);
     }
 
     fn crawl_parameters(&mut self, ui: &mut Ui) {
-        let text_height = height_txt_before_button(ui, &TextStyle::Button);
-        ui.horizontal(|ui| {
-            ui.add_space(ui.spacing().item_spacing.x);
-            ui.add_sized([0.0, text_height], Label::new("Crawl Parameters"))
-                .on_hover_text(CRAWLER_PARAMETERS_HELP);
-        });
         let settings = &mut self.crawl_settings;
-        let latency = Slider::new(&mut settings.max_ping_fast, 0..=100).text("ms");
-        let fast = Slider::new(&mut settings.nb_nodes_fast, 1..=10).text("Fast Nodes");
-        let medium = Slider::new(&mut settings.nb_nodes_medium, 1..=10).text(MEDIUM_NODES);
-        let timeout = Slider::new(&mut settings.timeout, 1..=600).text("seconds");
         let sliders = [
             (
-                MAX_LATENCY,
-                latency,
+                "Max fast latency",
+                Slider::new(&mut settings.max_ping_fast, 0..=100).suffix("ms"),
                 "Set the maximum latency in millisecond where a found capable node is considered fast.",
             ),
             (
-                "Number of",
-                fast,
+                "Fast nodes",
+                Slider::new(&mut settings.nb_nodes_fast, 1..=10),
                 "How many fast nodes the crawler must find before stopping",
             ),
             (
-                "Maximum number of",
-                medium,
+                "Max medium nodes",
+                Slider::new(&mut settings.nb_nodes_medium, 1..=10),
                 "How many mediumly fast nodes the crawler must find before replacing the slowest ones.\nUsefull in case no fast nodes are found or to be used as backup nodes",
             ),
             (
                 "Timeout",
-                timeout,
+                Slider::new(&mut settings.timeout, 1..=600).suffix("s"),
                 "Maximum duration for the crawler before terminationg even if it didn't reach the requirements.\nConsider raising this value if you don't find enough fast nodes",
             ),
         ];
-        let right = width_beside_slider(ui, "600", MEDIUM_NODES);
-        let page = ui.available_width() - group_margin(ui);
-        let description = width_txt(ui, MAX_LATENCY, &TextStyle::Body);
-        let beside = page - description - ui.spacing().item_spacing.x - right;
-        // On a narrow page, each slider goes under its description.
-        let under = beside < LEAST_SLIDER;
-        let slider_width = if under { page - right } else { beside };
-        let widest = ui.text_style_height(&TextStyle::Button) * 10.0;
-        ui.spacing_mut().slider_width = slider_width.clamp(LEAST_SLIDER, widest);
-        let length = MAX_LATENCY.len();
-        ui.group(|ui| {
-            for (description, slider, help) in sliders {
-                if under {
-                    ui.label(description);
-                }
-                ui.horizontal(|ui| {
-                    if !under {
-                        let description = Label::new(format!("{description:<length$}"));
-                        ui.add_sized([0.0, text_height], description);
-                    }
-                    ui.add_sized([0.0, text_height], slider).on_hover_text(help);
-                });
-            }
-            ui.add_space(ui.spacing().item_spacing.x);
-        });
+        for (label, slider, help) in sliders {
+            slider_row(ui, label, help, slider);
+        }
     }
 
     fn remote_nodes_menu(
@@ -107,18 +78,15 @@ impl P2pool {
         crawler: &Arc<Mutex<Crawler>>,
         ping: &Arc<Mutex<Ping>>,
     ) {
-        ui.vertical(|ui| {
+        Section::new("Remote nodes").show(ui, |ui| {
             let crawling = crawler.lock().unwrap().crawling;
             self.list_nodes(ping, crawling, ui);
             ui.add_space(SPACE);
             self.list_nodes_buttons(ping, ui);
-            ui.vertical_centered(|ui| {
-                ping_progress(ping, ui);
-            });
-            self.auto_buttons(api, ui);
-
-            warning_should_run_local_node(ui);
+            ping_progress(ping, ui);
         });
+        Section::new("Options").show(ui, |ui| self.auto_buttons(api, ui));
+        warning_should_run_local_node(ui);
     }
 
     fn list_nodes(&mut self, ping: &Arc<Mutex<Ping>>, crawling: bool, ui: &mut Ui) {
@@ -157,6 +125,7 @@ impl P2pool {
 
             // If some node are found, make the selectable list visible
             ui.horizontal(|ui| {
+                fit_list_arrow(ui);
                 debug!("P2Pool Tab | Rendering [Ping List]");
 
                 debug!("P2Pool Tab | Rendering [ComboBox] of Remote Nodes");
@@ -258,9 +227,7 @@ impl P2pool {
                 Some(P2POOL_AUTOSWITCH_LOCAL_NODE),
             ),
         ];
-        ui.group(|ui| {
-            checkbox_lines(ui, options);
-        });
+        checkbox_lines(ui, options);
         // set preferred local node immediately if we are on simple mode.
         if self.prefer_local_node != prefer_local_node {
             api.lock().unwrap().prefer_local_node = self.prefer_local_node;
@@ -272,11 +239,10 @@ impl P2pool {
         backup_hosts: BackupNodes,
         ui: &mut Ui,
     ) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(SPACE);
+        ui.vertical(|ui| {
             let crawling = crawler.lock().unwrap().crawling;
             let button_crawl_text = if crawling {
-                "Stop finding P2Pool compatible Nodes"
+                STOP_CRAWLING
             } else {
                 "Find P2Pool compatible Nodes"
             };
@@ -299,13 +265,11 @@ impl P2pool {
             })
             .response
             .on_disabled_hover_text_in_view("Stopping the crawling...");
-            crawl_progress(crawler, ui);
         });
     }
 }
 
-const MAX_LATENCY: &str = "Max latency (ms) of fast nodes";
-const MEDIUM_NODES: &str = "Medium Nodes";
+pub const STOP_CRAWLING: &str = "Stop finding P2Pool compatible Nodes";
 
 // Draws a button with this text and size. All but the ping button change the selected node.
 type NodeButton = fn(&Arc<Mutex<Ping>>, &mut RemoteNode, &str, [f32; 2], &mut Ui);
@@ -332,7 +296,12 @@ pub fn warning_should_run_local_node(ui: &mut Ui) {
         .on_hover_text(P2POOL_COMMUNITY_NODE_WARNING);
     });
 }
-fn crawl_progress(crawler: &Arc<Mutex<Crawler>>, ui: &mut Ui) {
+// As high as a line of text.
+fn spinner(ui: &mut Ui) {
+    let height = ui.text_style_height(&TextStyle::Body);
+    ui.add(Spinner::new().size(height));
+}
+pub fn crawl_progress(crawler: &Arc<Mutex<Crawler>>, ui: &mut Ui) {
     // let height = height / 2.0;
     let crawling = crawler.lock().unwrap().crawling;
     ui.add_enabled_ui(crawling, |ui| {
@@ -349,9 +318,10 @@ fn crawl_progress(crawler: &Arc<Mutex<Crawler>>, ui: &mut Ui) {
         ui.label(wrapped(ui, msg));
         ui.add_space(SPACE);
         if crawling {
-            ui.spinner();
+            spinner(ui);
         }
-        ui.add(ProgressBar::new(prog.round() / 100.0));
+        let height = ui.text_style_height(&TextStyle::Body);
+        ui.add(ProgressBar::new(prog.round() / 100.0).desired_height(height));
         ui.add_space(SPACE);
     });
 }
@@ -364,11 +334,12 @@ fn ping_progress(ping: &Arc<Mutex<Ping>>, ui: &mut Ui) {
         ui.label(wrapped(ui, msg));
         ui.add_space(SPACE);
         if pinging {
-            ui.spinner();
+            spinner(ui);
         } else {
             ui.label("...");
         }
-        ui.add(ProgressBar::new(prog.round() / 100.0));
+        let height = ui.text_style_height(&TextStyle::Body);
+        ui.add(ProgressBar::new(prog.round() / 100.0).desired_height(height));
         ui.add_space(SPACE);
     });
 }

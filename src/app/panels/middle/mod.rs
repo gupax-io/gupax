@@ -20,10 +20,7 @@ use crate::app::eframe_impl::ProcessStatesGui;
 use crate::app::keys::KeyPressed;
 use crate::components::gupax::FileWindow;
 use crate::helper::ProcessName;
-use crate::regex::REGEXES;
-use crate::regex::Regexes;
 use crate::utils::constants::*;
-use common::state_edit_field::StateTextEdit;
 use egui::*;
 use log::debug;
 use std::time::{Duration, Instant};
@@ -198,52 +195,6 @@ impl crate::app::App {
     }
 }
 
-// Common widgets that will appears on multiple panels.
-
-// header
-
-// console
-
-// sliders in/out peers/log
-
-// menu node
-
-// premade state edit field
-// return boolean to know if the field input is validated.
-fn rpc_port_field(field: &mut String, ui: &mut Ui) -> bool {
-    StateTextEdit::new(ui)
-        .description("   RPC PORT ")
-        .max_ch(5)
-        .help_msg(NODE_API_PORT)
-        .validations(&[|x| REGEXES.port.is_match(x)])
-        .build(ui, field)
-}
-fn zmq_port_field(field: &mut String, ui: &mut Ui) -> bool {
-    StateTextEdit::new(ui)
-        .description("   ZMQ PORT ")
-        .max_ch(5)
-        .help_msg(NODE_ZMQ_PORT)
-        .validations(&[|x| REGEXES.port.is_match(x)])
-        .build(ui, field)
-}
-fn rpc_bind_field(field: &mut String, ui: &mut Ui) -> (bool, Response) {
-    StateTextEdit::new(ui)
-        .description("RPC BIND IP ")
-        .max_ch(255)
-        .help_msg(NODE_API_BIND)
-        .validations(&[Regexes::rpc_bind_ip_ok])
-        .build_response(ui, field)
-}
-
-fn zmq_bind_field(field: &mut String, ui: &mut Ui) -> bool {
-    StateTextEdit::new(ui)
-        .description("ZMQ BIND IP ")
-        .max_ch(255)
-        .help_msg(NODE_ZMQ_BIND)
-        .validations(&[Regexes::bind_ip_ok])
-        .build(ui, field)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::app::App;
@@ -254,7 +205,7 @@ mod tests {
     use crate::app::submenu_enum::SubmenuP2pool;
     use crate::app::submenu_enum::{SubmenuGupax, SubmenuStatus};
     use crate::helper::ProcessState;
-    use egui::accesskit::{Role, TreeUpdate};
+    use egui::accesskit::{Rect, Role, TreeUpdate};
     use egui::{Context, Event, RawInput};
     use std::time::{Duration, Instant};
     use strum::IntoEnumIterator;
@@ -364,6 +315,15 @@ mod tests {
         assert!(enabled(&tree, check));
     }
 
+    #[test]
+    fn empty_payout_address_hints_at_its_beginning() {
+        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        app.tab = Tab::P2pool;
+        let tree = frame(&Context::default(), &mut app, Vec::new());
+        let mut hints = tree.nodes.iter().filter_map(|(_, node)| node.placeholder());
+        assert!(hints.any(|hint| hint == "4..."));
+    }
+
     fn command_field_enabled(app: &mut App) -> bool {
         let tree = frame(&Context::default(), app, Vec::new());
         (tree.nodes.iter())
@@ -399,8 +359,31 @@ mod tests {
         text.unwrap().to_string()
     }
 
-    fn marked_valid(app: &mut App, description: &str) -> bool {
-        text(&frame(&Context::default(), app, Vec::new()), description).ends_with('✔')
+    // The first text on the right of a label. The label is the first one below the title of its
+    // section.
+    fn text_beside(tree: &TreeUpdate, section: &str, label: &str) -> String {
+        let texts = (tree.nodes.iter()).filter(|(_, node)| node.role() == Role::Label);
+        let texts = texts.filter_map(|(_, node)| Some((node.value()?, node.bounds()?)));
+        let texts: Vec<_> = texts.collect();
+        let title = texts.iter().find(|(text, _)| *text == section).unwrap().1;
+        // The labels of the next column are further on the right.
+        let below =
+            |place: &Rect| place.y0 >= title.y1 && (0.0..200.0).contains(&(place.x0 - title.x0));
+        let labels = texts
+            .iter()
+            .filter(|(text, place)| *text == label && below(place));
+        let label = labels.min_by(|a, b| a.1.y0.total_cmp(&b.1.y0)).unwrap().1;
+        let middle = (label.y0 + label.y1) / 2.0;
+        let beside = texts
+            .iter()
+            .filter(|(_, place)| place.x0 >= label.x1 && place.y0 < middle && middle < place.y1);
+        let first = beside.min_by(|a, b| a.1.x0.total_cmp(&b.1.x0));
+        first.unwrap().0.to_string()
+    }
+
+    fn marked_valid(app: &mut App, section: &str, label: &str) -> bool {
+        let tree = frame(&Context::default(), app, Vec::new());
+        text_beside(&tree, section, label).ends_with('✔')
     }
 
     #[test]
@@ -412,36 +395,41 @@ mod tests {
         let fields = [
             (
                 Tab::Node,
-                "RPC BIND IP",
+                "Listening addresses",
+                "RPC IP",
                 ["::1", "0.0.0.0"],
                 ["::", "mypc.lan"],
             ),
             (
                 Tab::Node,
-                "ZMQ BIND IP",
+                "Listening addresses",
+                "ZMQ IP",
                 ["192.168.1.5", "LocalHost"],
                 ["::1", "mypc.lan"],
             ),
             (
                 Tab::Xmrig,
-                " API IP",
+                "HTTP API",
+                "IP",
                 ["192.168.1.5", "::1"],
                 ["[::1]", "mypc.lan"],
             ),
             (
                 Tab::XmrigProxy,
-                " API IP",
+                "HTTP API",
+                "IP",
                 ["192.168.1.5", "::1"],
                 ["[::1]", "mypc.lan"],
             ),
             (
                 Tab::XmrigProxy,
-                " BIND IP",
+                "Miners",
+                "Bind IP",
                 ["::", "LocalHost"],
                 ["[::1]", "mypc.lan"],
             ),
         ];
-        for (tab, description, valid, invalid) in fields {
+        for (tab, section, label, valid, invalid) in fields {
             app.tab = tab;
             for (ips, marked) in [(valid, true), (invalid, false)] {
                 for ip in ips {
@@ -450,8 +438,8 @@ mod tests {
                     app.state.xmrig.api_ip = ip.to_string();
                     app.state.xmrig_proxy.api_ip = ip.to_string();
                     app.state.xmrig_proxy.ip = ip.to_string();
-                    let shown = marked_valid(&mut app, description);
-                    assert_eq!(shown, marked, "{description} {ip}");
+                    let shown = marked_valid(&mut app, section, label);
+                    assert_eq!(shown, marked, "{label} {ip}");
                 }
             }
         }
@@ -673,14 +661,15 @@ mod tests {
         app.state.xmrig_proxy.port = "3356".to_string();
         app.proxy_img.lock().unwrap().port = 3357;
         let port = |app: &mut App| {
-            text(
+            text_beside(
                 &frame(&Context::default(), app, Vec::new()),
-                "PORT of xmrig-proxy",
+                "Connect a miner",
+                "Proxy port",
             )
         };
-        assert_eq!(port(&mut app), "PORT of xmrig-proxy: 3356");
+        assert_eq!(port(&mut app), "3356");
         app.xmrig_proxy.lock().unwrap().state = ProcessState::Alive;
-        assert_eq!(port(&mut app), "PORT of xmrig-proxy: 3357");
+        assert_eq!(port(&mut app), "3357");
     }
 
     #[test]
@@ -690,10 +679,7 @@ mod tests {
         app.state.xmrig_proxy.simple = false;
         app.state.xmrig_proxy.port = "3356".to_string();
         let tree = click(&mut app, " Reset to Simple options ");
-        assert_eq!(
-            text(&tree, "PORT of xmrig-proxy"),
-            "PORT of xmrig-proxy: 3355"
-        );
+        assert_eq!(text_beside(&tree, "Connect a miner", "Proxy port"), "3355");
     }
 
     #[test]
@@ -753,9 +739,9 @@ mod tests {
         app.tab = Tab::XmrigProxy;
         *app.ip_public_v6.lock().unwrap() = Some(std::net::Ipv6Addr::LOCALHOST);
         let tree = frame(&Context::default(), &mut app, Vec::new());
-        assert_eq!(text(&tree, "[::"), "[::1]");
-        let note = "Public IPv6 (can be temporary): ";
-        assert_eq!(text(&tree, "Public IPv6"), note);
+        let address = text_beside(&tree, "Connect a miner", "Public IPv6");
+        assert_eq!(address, "[::1]");
+        assert_eq!(text(&tree, "(can"), "(can be temporary)");
     }
 
     #[test]
