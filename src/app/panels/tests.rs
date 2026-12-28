@@ -1258,6 +1258,35 @@ pages! {
 // The first window on a screen of 1024x768.
 const FIRST_ON_1024X768: Vec2 = vec2(944.0, 668.0);
 
+#[test]
+fn benchmark_table_fits_the_first_window_on_a_1024x768_screen() {
+    let window = vec2(FIRST_ON_1024X768.x, DEFAULT.y);
+    let screen = Screen::drawn(&mut app_on_benchmarks(), window, draw_page);
+    let last = screen.named(&["Benchmarks"])[0].2;
+    assert!(last.right() <= window.x - 8.0, "{last:?}");
+}
+
+#[test]
+fn long_name_of_a_processor_ends_with_an_ellipsis_in_its_column() {
+    let mut app = app_on_benchmarks();
+    app.benchmarks[1].cpu = "A long name of a processor ".repeat(4);
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let name = screen
+        .lines
+        .iter()
+        .find(|line| line.starts_with("A long name"));
+    assert!(name.unwrap().ends_with('…'), "{name:?}");
+}
+
+#[test]
+fn benchmark_bars_tell_processors_apart_in_the_default_window() {
+    let screen = Screen::drawn(&mut app_on_benchmarks(), DEFAULT, draw_page);
+    let bars = screen.of_role(Role::ProgressIndicator).into_iter();
+    let shortest = bars.map(|bar| bar.2.width()).fold(f32::INFINITY, f32::min);
+    // egui fills a bar at least by a length equal to its height.
+    assert!(shortest > 180.0, "{shortest}");
+}
+
 fn default_status_p2pool(size: Vec2) -> Screen {
     let mut app = app();
     app.tab = Tab::Status;
@@ -1295,6 +1324,30 @@ fn keyboard_shortcuts_keep_their_lines_in_a_window_of_1000_pixels_at_scale_2() {
 }
 
 #[test]
+fn benchmark_bars_stay_in_their_column_in_a_narrow_window() {
+    let screen = Screen::drawn(&mut app_on_benchmarks(), NARROW, draw_page);
+    let relative = screen.named(&["Relative"])[0].2;
+    let bars = screen.of_role(Role::ProgressIndicator).into_iter();
+    // The first bar is that of the hashrate.
+    let bars = bars.filter(|bar| bar.2.top() > relative.bottom());
+    let end = bars.map(|bar| bar.2.right()).fold(0.0, f32::max);
+    assert!(end > 0.0 && end <= relative.right(), "{end} {relative:?}");
+}
+
+#[test]
+fn benchmarks_stand_in_their_columns_from_the_first_frame() {
+    let place = |frames| {
+        let screen = Screen::drawn_over(frames, &mut app_on_benchmarks(), DEFAULT, draw_page);
+        screen
+            .named(&["CPU", "High", "Benchmarks"])
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(place(1), place(3));
+}
+
+#[test]
 fn about_tab_shows_the_start_of_its_lines_in_the_smallest_window_at_scale_2() {
     let screen = Screen::tab(&mut app_on(Tab::About), SMALLEST_AT_SCALE_2);
     assert_eq!(screen.cut_on_the_left(), [] as [&str; 0]);
@@ -1304,6 +1357,27 @@ fn about_tab_shows_the_start_of_its_lines_in_the_smallest_window_at_scale_2() {
 fn status_processes_show_their_sideways_scroll_bar_in_the_smallest_window() {
     let mut app = app_on_status(SubmenuStatus::Processes);
     assert!(Screen::drawn(&mut app, SMALLEST, draw_page).page_scrolls_sideways());
+}
+
+#[test]
+fn benchmarks_show_the_scroll_bar_of_their_list_in_a_narrow_window() {
+    // The page needs no scroll bar in a window of this height.
+    let window = vec2(SMALLEST.x, DEFAULT.y);
+    let screen = Screen::drawn(&mut app_on_benchmarks(), window, draw_page);
+    assert!(screen.shows_vertical_bar());
+}
+
+#[test]
+fn benchmarks_show_the_start_of_every_cpu_name_in_the_smallest_window() {
+    let screen = Screen::tab(&mut app_on_benchmarks(), SMALLEST);
+    assert_eq!(screen.cut_on_the_left(), [] as [&str; 0]);
+}
+
+#[test]
+fn benchmarks_show_every_column_in_the_default_window() {
+    let screen = Screen::tab(&mut app_on_benchmarks(), DEFAULT);
+    // The scroll bar of the list.
+    assert_eq!(screen.scroll_bars(), 1);
 }
 
 // Texts of the checkboxes and buttons of `app` that go past the edge of the page. The window has
