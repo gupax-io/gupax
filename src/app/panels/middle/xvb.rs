@@ -20,17 +20,15 @@ use crate::miscs::DisabledHover;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use egui::{Align, Button, Image, RadioButton, RichText, Slider, TextStyle, Ui};
+use egui::{Image, RichText, Slider, TextStyle, Ui};
 use log::debug;
 use readable::num::Float;
 use readable::up::Uptime;
-use strum::EnumCount;
 
-use crate::app::panels::lines::{column_lines, group_margin, next_block};
-use crate::app::panels::lines::{width_beside_slider, width_button, width_checkbox};
+use crate::app::panels::lines::{group_margin, item_lines};
 use crate::app::panels::middle::common::console::console;
 use crate::app::panels::middle::common::header_tab::header_tab;
-use crate::app::panels::middle::common::state_edit_field::LEAST_SLIDER;
+use crate::app::panels::sections::{Columns, Section, list_area, row, slider_row, value_buttons};
 use crate::helper::ProcessName;
 use crate::helper::xvb::PubXvbApi;
 use crate::helper::xvb::algorithm::{ManualDonationMetric, XvbMode};
@@ -79,169 +77,158 @@ impl crate::disk::state::Xvb {
             true,
         );
         ui.vertical(|ui| {
-
             // console output for log
             debug!("XvB Tab | Rendering [Console]");
             ui.group(|ui| {
                 let text = &api.lock().unwrap().output;
                 console(ui, text, &mut self.console_height, ProcessName::Xvb);
             });
-            ui.add_space(SPACE);
-            ui.horizontal(|ui| {
+            self.settings_and_statistics(ui, address, api, is_alive);
+        });
+    }
 
-        // --------------------------- XVB Simple -------------------------------------------
+    fn settings_and_statistics(
+        &mut self,
+        ui: &mut Ui,
+        address: &str,
+        api: &Mutex<PubXvbApi>,
+        is_alive: bool,
+    ) {
         if self.simple {
-            ui.add_space(SPACE);
-            if ui.checkbox(&mut self.simple_hero_mode, "Hero Mode").on_hover_text(XVB_HERO_SELECT).clicked() {
-                api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-            }
-        }
-    });
-        ui.add_space(SPACE);
-         // --------------------------- XVB Advanced -----------------------------------------
-                        let text_height = height_txt_before_button(ui, &TextStyle::Heading) * 1.4;
-                ui.vertical(|ui| {
-         if !self.simple {
-            let line = ui.available_width() - group_margin(ui);
-
-            ui.group(|ui| {
-                ui.set_width(0.0);
-                ui.vertical(|ui| {
-                        ui.style_mut().override_text_valign = Some(Align::Center);
-                        ui.set_height(0.0);
-                        ui.set_height(0.0);
-                        egui::ComboBox::from_label("").height(XvbMode::COUNT as f32 * (ui.text_style_height(&TextStyle::Button) + (ui.spacing().button_padding.y * 2.0) + ui.spacing().item_spacing.y))
-                        .selected_text(self.mode.to_string())
-                        .show_ui(ui, |ui| {
-                                if ui.selectable_value(&mut self.mode, XvbModeChoice::Auto,
-                                     XvbModeChoice::Auto.to_string()).clicked() {
-                api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-                                 }
-                                if ui.selectable_value(&mut self.mode, XvbModeChoice::Hero,
-                                     XvbModeChoice::Hero.to_string()).on_hover_text(XVB_HERO_SELECT).clicked() {
-                api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-                                 }
-                                if ui.selectable_value(&mut self.mode, XvbModeChoice::ManualXvb,
-                                     XvbModeChoice::ManualXvb.to_string())
-                                .on_hover_text(XVB_MODE_MANUAL_XVB_HELP).clicked() {
-                api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-                            }
-                                if ui.selectable_value(&mut self.mode, XvbModeChoice::ManualP2pool,
-                                     XvbModeChoice::ManualP2pool.to_string())
-                                .on_hover_text(XVB_MODE_MANUAL_P2POOL_HELP).clicked() {
-                api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-                            }
-                                if ui.selectable_value(&mut self.mode, XvbModeChoice::ManualDonationLevel,
-                                     XvbModeChoice::ManualDonationLevel.to_string())
-                                .on_hover_text(XVB_MODE_MANUAL_DONATION_LEVEL_HELP).clicked() {
-                api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-                            }
-                        });
-                        let manual = match self.mode {
-                            XvbModeChoice::ManualXvb => Some((
-                                &mut self.manual_xvb_donation_metric,
-                                &mut self.manual_xvb_slider_amount,
-                                XVB_MANUAL_SLIDER_MANUAL_XVB_HELP,
-                            )),
-                            XvbModeChoice::ManualP2pool => Some((
-                                &mut self.manual_p2pool_donation_metric,
-                                &mut self.manual_p2pool_slider_amount,
-                                XVB_MANUAL_SLIDER_MANUAL_P2POOL_HELP,
-                            )),
-                            _ => None,
-                        };
-                        if let Some((metric, amount, help)) = manual {
-                            ui.add_space(SPACE);
-                            if manual_amount(ui, [line, text_height], metric, amount, help) {
-                                api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-                            }
-                            ui.add_space(SPACE);
-                        }
-                        if matches!(self.mode, XvbModeChoice::ManualDonationLevel) {
-                            ui.add_space(SPACE);
-                            let levels = [
-                                (ManualDonationLevel::Donor, XVB_DONATION_LEVEL_DONOR_HELP),
-                                (ManualDonationLevel::DonorVIP, XVB_DONATION_LEVEL_VIP_DONOR_HELP),
-                                (ManualDonationLevel::DonorWhale, XVB_DONATION_LEVEL_WHALE_DONOR_HELP),
-                                (ManualDonationLevel::DonorMega, XVB_DONATION_LEVEL_MEGA_DONOR_HELP),
-                            ];
-                            let width = |level: &ManualDonationLevel| width_checkbox(ui, &level.to_string(), &TextStyle::Body);
-                            let levels = levels.map(|level| (width(&level.0), level));
-                            ui.set_max_width(line);
-                            column_lines(ui, levels.into(), |ui, (level, help)| {
-                                let selected = self.manual_donation_level == level;
-                                let radio = ui.add(RadioButton::new(selected, level.to_string())).on_hover_text(help);
-                                if radio.clicked() {
-                                    self.manual_donation_level = level;
-                                    api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
-                                }
-                                radio
-                            });
-            ui.add_space(SPACE);
-                        }
-                    });
-                });
-
-
-         ui.add_space(SPACE);
-        let p2pool_buffer_enabled = matches!(self.mode, XvbModeChoice::Auto | XvbModeChoice::Hero);
-
-
-         ui.horizontal_wrapped(|ui|{
-            // allow user to modify the buffer for p2pool
-            // button
-            ui.add_enabled_ui(p2pool_buffer_enabled, |ui|{
- if ui.add_sized(
-                [0.0 , text_height],
-                egui::Slider::new(&mut self.algo_config.p2pool_buffer, -100..=100)
-                .text("% P2Pool Buffer" )
-            ).on_hover_text(XVB_P2POOL_BUFFER).changed() {
-                api.lock().unwrap().algo_config.p2pool_buffer = self.algo_config.p2pool_buffer;
-            }
-
-            }).response.on_disabled_hover_text_in_view(XVB_P2POOL_BUFFER);
-
-         ui.add_space(SPACE);
-         // p2pool sidechain HR or stratum data
-            next_block(ui, width_checkbox(ui, WATCH_SIDECHAIN, &TextStyle::Body));
-            if ui.add_sized(
-                [0.0, text_height],
-                egui::Checkbox::new(&mut self.algo_config.p2pool_watch_sidechain, WATCH_SIDECHAIN)).on_hover_text(XVB_SIDECHAIN).clicked() {
-                api.lock().unwrap().algo_config.p2pool_watch_sidechain = self.algo_config.p2pool_watch_sidechain;
-            }
-         });
-         ui.horizontal(|ui|{
-            // allow user to modify the buffer for p2pool
-            // button
-            if ui.add_sized(
-                [0.0 , text_height],
-                egui::Slider::new(&mut self.manual_timeframe_minutes, 1..=30).suffix("mn")
-                .text("Decision timeframe")
-            ).on_hover_text(XVB_TIMEFRAME).changed() {
-                self.algo_config.timeframe = Duration::from_mins(self.manual_timeframe_minutes.into());
-                api.lock().unwrap().algo_config.timeframe= self.algo_config.timeframe;
-            }
-
+            Section::new("Donation").show(ui, |ui| {
+                let hero = ui.checkbox(&mut self.simple_hero_mode, "Hero Mode");
+                if hero.on_hover_text(XVB_HERO_SELECT).clicked() {
+                    api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
+                }
             });
-
+        } else {
+            let mut columns = Columns::new(ui);
+            columns.section(0, Section::new("Donation"), |ui| self.donation(ui, api));
+            columns.section(1, Section::new("Algorithm"), |ui| self.algorithm(ui, api));
+            columns.end(ui);
         }
 
         // need to warn the user if no address is set in p2pool tab
         if !Regexes::addr_ok(address) {
             debug!("XvB Tab | Rendering warning text");
-                ui.horizontal_wrapped(|ui|{
-            ui.label(wrapped(ui, RichText::new("You don't have any payout address set in the P2pool Tab ! XvB process needs one to function properly.")
-                    .color(ORANGE)));
-                });
+            ui.label(wrapped(ui, RichText::new(NO_ADDRESS).color(ORANGE)));
         }
-            ui.add_space(SPACE);
+        ui.add_space(SPACE);
         ui.add_enabled_ui(is_alive, |ui| statistics(ui, &api.lock().unwrap()));
+    }
+
+    fn donation(&mut self, ui: &mut Ui, api: &Mutex<PubXvbApi>) {
+        let mut changed = row(ui, "Mode", |ui| self.mode_list(ui));
+        let manual = match self.mode {
+            XvbModeChoice::ManualXvb => Some((
+                "For XvB",
+                &mut self.manual_xvb_donation_metric,
+                &mut self.manual_xvb_slider_amount,
+                XVB_MANUAL_SLIDER_MANUAL_XVB_HELP,
+            )),
+            XvbModeChoice::ManualP2pool => Some((
+                "For P2Pool",
+                &mut self.manual_p2pool_donation_metric,
+                &mut self.manual_p2pool_slider_amount,
+                XVB_MANUAL_SLIDER_MANUAL_P2POOL_HELP,
+            )),
+            _ => None,
+        };
+        if let Some((name, metric, amount, help)) = manual {
+            changed |= manual_amount(ui, name, metric, amount, help);
+        }
+        if self.mode == XvbModeChoice::ManualDonationLevel {
+            changed |= row(ui, "Level", |ui| self.level_buttons(ui));
+        }
+        if changed {
+            api.lock().unwrap().runtime_mode = XvbMode::from(&*self);
+        }
+    }
+
+    // Returns whether the user picked a mode.
+    fn mode_list(&mut self, ui: &mut Ui) -> bool {
+        let modes = [
+            (XvbModeChoice::Auto, None),
+            (XvbModeChoice::Hero, Some(XVB_HERO_SELECT)),
+            (XvbModeChoice::ManualXvb, Some(XVB_MODE_MANUAL_XVB_HELP)),
+            (
+                XvbModeChoice::ManualP2pool,
+                Some(XVB_MODE_MANUAL_P2POOL_HELP),
+            ),
+            (
+                XvbModeChoice::ManualDonationLevel,
+                Some(XVB_MODE_MANUAL_DONATION_LEVEL_HELP),
+            ),
+        ];
+        let line = height_txt_before_button(ui, &TextStyle::Button) + ui.spacing().item_spacing.y;
+        let mut picked = false;
+        list_area(ui, &self.mode.to_string(), |ui, width| {
+            let list = egui::ComboBox::from_id_salt("xvb_mode")
+                .width(width)
+                .truncate()
+                .height(modes.len() as f32 * line)
+                .selected_text(self.mode.to_string())
+                .show_ui(ui, |ui| {
+                    for (mode, help) in modes {
+                        let text = mode.to_string();
+                        let choice = ui.selectable_value(&mut self.mode, mode, text);
+                        picked |= choice.clicked();
+                        if let Some(help) = help {
+                            choice.on_hover_text(help);
+                        }
+                    }
                 });
-                    // currently mining on
-                });
+            list.response
+        });
+        picked
+    }
+
+    // Returns whether the user picked a level.
+    fn level_buttons(&mut self, ui: &mut Ui) -> bool {
+        use ManualDonationLevel::{Donor, DonorMega, DonorVIP, DonorWhale};
+        let level = |level: ManualDonationLevel, help| (level.to_string(), level, help);
+        let levels = [
+            level(Donor, XVB_DONATION_LEVEL_DONOR_HELP),
+            level(DonorVIP, XVB_DONATION_LEVEL_VIP_DONOR_HELP),
+            level(DonorWhale, XVB_DONATION_LEVEL_WHALE_DONOR_HELP),
+            level(DonorMega, XVB_DONATION_LEVEL_MEGA_DONOR_HELP),
+        ];
+        let levels = levels.each_ref();
+        let [donor, vip, whale, mega] =
+            levels.map(|(text, level, help)| (level.clone(), text.as_str(), *help));
+        let selected = &mut self.manual_donation_level;
+        value_buttons(ui, selected, &[&[donor, vip], &[whale, mega]])
+    }
+
+    fn algorithm(&mut self, ui: &mut Ui, api: &Mutex<PubXvbApi>) {
+        let buffer_used = matches!(self.mode, XvbModeChoice::Auto | XvbModeChoice::Hero);
+        ui.add_enabled_ui(buffer_used, |ui| {
+            let buffer = &mut self.algo_config.p2pool_buffer;
+            let slider = Slider::new(buffer, -100..=100).suffix("%");
+            if slider_row(ui, "P2Pool buffer", XVB_P2POOL_BUFFER, slider).changed() {
+                api.lock().unwrap().algo_config.p2pool_buffer = *buffer;
+            }
+        })
+        .response
+        .on_disabled_hover_text_in_view(XVB_P2POOL_BUFFER);
+
+        let minutes = &mut self.manual_timeframe_minutes;
+        let slider = Slider::new(minutes, 1..=30).suffix("mn");
+        if slider_row(ui, "Decision timeframe", XVB_TIMEFRAME, slider).changed() {
+            self.algo_config.timeframe = Duration::from_mins((*minutes).into());
+            api.lock().unwrap().algo_config.timeframe = self.algo_config.timeframe;
+        }
+
+        // p2pool sidechain HR or stratum data
+        let watch = &mut self.algo_config.p2pool_watch_sidechain;
+        let checkbox = ui.checkbox(watch, "Watch P2Pool Sidechain HR");
+        if checkbox.on_hover_text(XVB_SIDECHAIN).clicked() {
+            api.lock().unwrap().algo_config.p2pool_watch_sidechain = *watch;
+        }
     }
 }
-const WATCH_SIDECHAIN: &str = "Watch P2Pool Sidechain HR";
+
+const NO_ADDRESS: &str = "You don't have any payout address set in the P2pool Tab ! XvB process needs one to function properly.";
 
 fn statistics(ui: &mut Ui, api: &PubXvbApi) {
     let stats = &api.stats_priv;
@@ -280,41 +267,26 @@ fn statistics(ui: &mut Ui, api: &PubXvbApi) {
     item_lines(ui, boxes, |ui, width, stat| stat.show(ui, width));
 }
 
-// The unit and the amount of a manual mode, on one line. Returns whether the user changed one of
+// The rows of a manual mode: its unit, then its amount. Returns whether the user changed one of
 // them.
 fn manual_amount(
     ui: &mut Ui,
-    [width, height]: [f32; 2],
+    name: &str,
     metric: &mut ManualDonationMetric,
     amount: &mut f32,
     help: &str,
 ) -> bool {
     let units = [
-        (ManualDonationMetric::Hash, "Hash"),
-        (ManualDonationMetric::Kilo, "Kilo"),
-        (ManualDonationMetric::Mega, "Mega"),
+        (ManualDonationMetric::Hash, "Hash", ""),
+        (ManualDonationMetric::Kilo, "Kilo", ""),
+        (ManualDonationMetric::Mega, "Mega", ""),
     ];
-    let texts = units
-        .iter()
-        .map(|unit| width_button(ui, unit.1, &TextStyle::Body));
-    let texts = texts.sum::<f32>() + ui.spacing().item_spacing.x * units.len() as f32;
-    let room = width - texts - width_beside_slider(ui, "999.999", "KH/s");
-    let widest = ui.text_style_height(&TextStyle::Button) * 18.0;
-    ui.horizontal(|ui| {
-        let mut changed = false;
-        for (unit, text) in units {
-            let button = Button::selectable(*metric == unit, text);
-            if ui.add_sized([0.0, height], button).clicked() {
-                *metric = unit;
-                changed = true;
-            }
-        }
-        ui.spacing_mut().slider_width = widest.min(room).max(LEAST_SLIDER);
-        let slider = Slider::new(amount, 0.0..=1000.0).text(metric.to_string());
-        let slider = ui.add_sized([ui.available_width(), height], slider.max_decimals(3));
-        changed | slider.on_hover_text(help).changed()
-    })
-    .inner
+    let unit = row(ui, "Unit", |ui| value_buttons(ui, metric, &[&units]));
+    let slider = Slider::new(amount, 0.0..=1000.0).max_decimals(3);
+    // The settings of the column keep their place when the unit gets longer.
+    let unit_shown = format!("[{metric}]");
+    let amount = slider_row(ui, &format!("{name} {unit_shown:<6}"), help, slider);
+    unit | amount.changed()
 }
 
 // A box with centered `lines`, which show `help` on hover.

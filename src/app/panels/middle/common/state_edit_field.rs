@@ -28,7 +28,6 @@ use crate::{GREEN, GUPAX_SELECT, LIGHT_GRAY, NODE_DB_DIR, NODE_DB_PATH_EMPTY, NO
 use crate::{P2POOL_IN, P2POOL_OUT};
 use crate::{XMRIG_KEEPALIVE, XMRIG_TLS};
 
-pub const LEAST_SLIDER: f32 = 80.0;
 const PEERS: RangeInclusive<u16> = 2..=450;
 
 pub fn peers_and_log_rows(

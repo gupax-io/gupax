@@ -453,7 +453,7 @@ impl Display for ManualDonationMetric {
         write!(f, "{text}")
     }
 }
-#[derive(Debug, Clone, Deserialize, PartialEq, Default, Serialize, EnumCount)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Default, Serialize)]
 pub enum XvbMode {
     #[default]
     Auto,

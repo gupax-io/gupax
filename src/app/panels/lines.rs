@@ -112,23 +112,17 @@ pub fn group_margin(ui: &Ui) -> f32 {
     egui::Frame::group(ui.style()).total_margin().sum().x
 }
 
-/// Width needed beside the rail of a slider, for a number as long as `number` and its `unit`.
-pub fn width_beside_slider(ui: &Ui, number: &str, unit: &str) -> f32 {
-    let spacing = ui.spacing().item_spacing.x;
+/// Width needed beside the rail of a slider, for a number as long as `number`.
+pub fn width_beside_slider(ui: &Ui, number: &str) -> f32 {
     let number = width_button(ui, number, &TextStyle::Button);
-    let number = number.max(ui.spacing().interact_size.x) + spacing;
-    let unit = match unit {
-        "" => 0.0,
-        unit => width_txt(ui, unit, &TextStyle::Body) + spacing,
-    };
-    number + unit
+    number.max(ui.spacing().interact_size.x) + ui.spacing().item_spacing.x
 }
 
 pub fn width_button(ui: &Ui, text: &str, style: &TextStyle) -> f32 {
     width_txt(ui, text, style) + ui.spacing().button_padding.x * 2.0
 }
 
-pub fn width_checkbox(ui: &Ui, text: &str, style: &TextStyle) -> f32 {
+fn width_checkbox(ui: &Ui, text: &str, style: &TextStyle) -> f32 {
     let icon = ui.spacing().icon_width + ui.spacing().icon_spacing;
     icon + width_txt(ui, text, style)
 }
@@ -200,29 +194,13 @@ pub fn checkboxes_width(ui: &Ui, texts: &[&str]) -> f32 {
     separated_width(ui, texts.iter().map(width))
 }
 
-/// [`column_lines`] of checkboxes.
+/// Draws checkboxes on as few lines as possible, with separators between them. They line up in
+/// columns. Returns the number of the one clicked.
 pub fn checkbox_lines(ui: &mut Ui, checkboxes: Vec<Checkable>) -> Option<usize> {
     let style = text_style(ui);
     let width = |checkbox: &Checkable| width_checkbox(ui, &checkbox.1, &style);
-    let checkboxes = checkboxes.into_iter().map(|c| (width(&c), c)).collect();
-    column_lines(ui, checkboxes, |ui, (checked, text, help)| {
-        let checkbox = ui.add(Checkbox::new(checked, text));
-        match help {
-            Some(help) => checkbox.on_hover_text(help),
-            None => checkbox,
-        }
-    })
-}
-
-/// Draws checkboxes or radio buttons on as few lines as possible, with separators between them.
-/// They line up in columns. Each comes with its width. Returns the number of the one clicked.
-pub fn column_lines<T>(
-    ui: &mut Ui,
-    items: Vec<(f32, T)>,
-    mut add: impl FnMut(&mut Ui, T) -> Response,
-) -> Option<usize> {
+    let natural: Vec<f32> = checkboxes.iter().map(width).collect();
     let height = ui.spacing().icon_width * 1.5;
-    let natural: Vec<f32> = items.iter().map(|item| item.0).collect();
     let between = separator_width(ui, SEPARATOR);
     let available = ui.available_size_before_wrap().x;
     let columns = columns(&natural, available, between);
@@ -232,17 +210,24 @@ pub fn column_lines<T>(
     let from_the_left = Layout::left_to_right(Align::Center).with_main_align(Align::Min);
     let from_the_left = from_the_left.with_main_justify(true);
     let mut clicked = None;
-    let mut items = items.into_iter().enumerate().peekable();
+    let mut checkboxes = checkboxes.into_iter().enumerate().peekable();
     ui.vertical(|ui| {
-        while items.peek().is_some() {
+        while checkboxes.peek().is_some() {
             ui.horizontal(|ui| {
-                for (column, (nr, (_, item))) in columns.iter().zip(items.by_ref()) {
+                for (column, (nr, checkbox)) in columns.iter().zip(checkboxes.by_ref()) {
                     if nr % columns.len() > 0 {
                         ui.add(Separator::default().spacing(SEPARATOR));
                     }
+                    let (checked, text, help) = checkbox;
                     let cell = vec2(column + spare, height);
-                    let item = ui.allocate_ui_with_layout(cell, from_the_left, |ui| add(ui, item));
-                    if item.inner.clicked() {
+                    let checkbox = ui.allocate_ui_with_layout(cell, from_the_left, |ui| {
+                        ui.add(Checkbox::new(checked, text))
+                    });
+                    let checkbox = match help {
+                        Some(help) => checkbox.inner.on_hover_text(help),
+                        None => checkbox.inner,
+                    };
+                    if checkbox.clicked() {
                         clicked = Some(nr);
                     }
                 }
