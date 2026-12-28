@@ -28,6 +28,12 @@ use std::net::Ipv6Addr;
 //---------------------------------------------------------------------------------------------------- Lazy
 pub static REGEXES: Lazy<Regexes> = Lazy::new(Regexes::new);
 pub static P2POOL_REGEX: Lazy<P2poolRegex> = Lazy::new(P2poolRegex::new);
+// A link, less the punctuation that follows it.
+#[cfg(not(feature = "distro"))]
+pub static LINK: Lazy<Regex> = Lazy::new(|| {
+    let link = r#"https?://[^\s"'<>`|…]*[^\s"'<>`|….,;:!?)\]*_~]"#;
+    Regex::new(link).unwrap()
+});
 pub static XMRIG_REGEX: Lazy<XmrigRegex> = Lazy::new(XmrigRegex::new);
 
 //---------------------------------------------------------------------------------------------------- [Regexes] struct

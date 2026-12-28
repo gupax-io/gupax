@@ -13,12 +13,13 @@ use crate::NODE_EXTERNAL_BIND;
 use crate::OS;
 use crate::app::panels::middle::ThreadsGiven;
 use crate::app::panels::middle::common::list_poolnode::follow_entry;
+#[cfg(not(feature = "distro"))]
+use crate::app::panels::middle::settings::changelog::Changelog;
 use crate::cli::Cli;
 use crate::cli::parse_args;
 use crate::components::gupax::FileWindow;
 use crate::components::node::Ping;
 use crate::components::node::RemoteNodes;
-use crate::components::update::Release;
 use crate::components::update::Update;
 use crate::disk::consts::GUPAX_P2POOL_API_DIRECTORY;
 use crate::disk::consts::NODE_TOML;
@@ -238,7 +239,8 @@ pub struct App {
     xmrig_outside_scanned: Option<Instant>,
     pub ask_download_start_acknowledge: bool,
     pub markdown_cache: CommonMarkCache,
-    pub changelog_selected: Option<(Release, String)>,
+    #[cfg(not(feature = "distro"))]
+    pub changelog_selected: Option<Changelog>,
 }
 #[derive(Clone)]
 pub struct BinariesVersion {
@@ -487,6 +489,7 @@ impl App {
             ask_download_start_acknowledge: false,
             binaries_version: BinariesVersion::default(),
             markdown_cache: CommonMarkCache::default(),
+            #[cfg(not(feature = "distro"))]
             changelog_selected: None,
         }
     }

@@ -31,7 +31,7 @@ mod about;
 pub mod common;
 mod node;
 mod p2pool;
-mod settings;
+pub mod settings;
 mod status;
 mod xmrig;
 mod xmrig_proxy;

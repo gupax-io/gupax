@@ -192,6 +192,14 @@ pub fn choice_lines(ui: &mut Ui, choices: Vec<Choice>, least: f32) -> Option<usi
 /// The value, the text and the help of a checkbox.
 pub type Checkable<'a> = (&'a mut bool, Cow<'a, str>, Option<&'a str>);
 
+/// Width of checkboxes of `texts` on one line of [`checkbox_lines`].
+#[cfg(not(feature = "distro"))]
+pub fn checkboxes_width(ui: &Ui, texts: &[&str]) -> f32 {
+    let style = text_style(ui);
+    let width = |text: &&str| width_checkbox(ui, text, &style);
+    separated_width(ui, texts.iter().map(width))
+}
+
 /// [`column_lines`] of checkboxes.
 pub fn checkbox_lines(ui: &mut Ui, checkboxes: Vec<Checkable>) -> Option<usize> {
     let style = text_style(ui);

@@ -35,6 +35,8 @@ egui = "0.36.2"
 
 egui_extras = {version="0.36.2", features = ["image", "datepicker"] }
 egui_commonmark = {version="0.25.0", features=["better_syntax_highlighting"]}
+# must match the version egui_commonmark uses, see settings/changelog.rs
+pulldown-cmark = {version="0.13.6", default-features = false}
 
 ## 2023-12-28: https://github.com/hinto-janai/gupax/issues/68
 ##
