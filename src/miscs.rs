@@ -222,6 +222,11 @@ impl DisabledHover for egui::Response {
     }
 }
 
+/// Width of [`TEXT_LINE_CHARS`] characters in the font `ui` draws text with.
+pub fn line_width(ui: &Ui) -> f32 {
+    line_width_in(ui, &egui::FontSelection::Default.resolve(ui.style()))
+}
+
 fn line_width_in(ui: &Ui, font: &egui::FontId) -> f32 {
     // Gupax draws text in monospace fonts.
     let char_width = ui.ctx().fonts_mut(|fonts| fonts.glyph_width(font, '0'));

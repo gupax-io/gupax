@@ -24,6 +24,7 @@ use crate::app::submenu_enum::SubmenuGupax;
 use crate::disk::node::Node;
 use crate::disk::state::State;
 use crate::helper::Helper;
+use crate::miscs::wrapped;
 use crate::utils::constants::*;
 use crate::utils::resets::{reset_nodes, reset_state};
 use egui::*;
@@ -36,27 +37,28 @@ impl crate::app::App {
         processes: &[ProcessStateGui],
         key: &KeyPressed,
     ) {
-        CentralPanel::default().show(ui, |ui| {
+        // The text scrolls above the buttons.
+        let buttons_height = ui.available_height() / 4.0;
+        let asked = self.error_state.clone();
+        self.question_buttons(ui, key, buttons_height);
+        // The buttons are drawn before the text. After an answer, the frame is drawn again
+        // with what replaces the question.
+        if self.error_state != asked {
+            ui.ctx().request_discard("question answered");
+        }
+        let question = egui::Id::new(&self.error_state.msg);
+        super::page_panel(ui, question, |ui| {
             ui.vertical_centered(|ui| {
-                // Set width/height/font
-                let width = self.size.x;
-                let height = self.size.y / 4.0;
+                let width = ui.available_width();
+                let spacing = ui.spacing().item_spacing.y * 2.0;
+                let height = ((ui.available_height() - spacing) / 3.0).floor().max(0.0);
                 ui.style_mut().override_text_style = Some(TextStyle::Heading);
 
-                // Display ferris
                 use crate::utils::errors::ErrorButtons;
                 use crate::utils::errors::ErrorButtons::*;
-                use crate::utils::errors::ErrorFerris;
                 use crate::utils::errors::ErrorFerris::*;
                 let ferris = self.error_state.ferris.image();
-
-                match self.error_state.buttons {
-                    ErrorButtons::Debug => ui.add_sized(
-                        [width, height / 4.0],
-                        Label::new("--- Debug Info ---\n\nPress [ESC] to quit"),
-                    ),
-                    _ => ui.add_sized(Vec2::new(width, height), ferris),
-                };
+                let msg = self.error_state.msg.trim_end();
 
                 // Error/Quit screen
                 match self.error_state.buttons {
@@ -72,58 +74,36 @@ impl crate::app::App {
                             text = format!("{}\n{} is online...!", text, process.name);
                             }
                         }
-                        ui.add_sized(
-                            [width, height],
-                            Label::new("--- Are you sure you want to quit? ---"),
-                        );
-                        ui.add_sized([width, height], Label::new(text))
+                        let question = "--- Are you sure you want to quit? ---";
+                        picture_and_texts(ui, ferris, height, [(question.into(), 1.0), (text.into(), 1.0)], 0.0)
                     }
-                    ResetState => {
-                        ui.add_sized(
-                            [width, height],
-                            Label::new(format!(
-                                "--- Gupax has encountered an error! ---\n{}",
-                                self.error_state.msg
-                            )),
-                        );
-                        ui.add_sized(
-                            [width, height],
-                            Label::new("Reset Gupax state? (Your settings)"),
-                        )
-                    }
-                    ResetNode => {
-                        ui.add_sized(
-                            [width, height],
-                            Label::new(format!(
-                                "--- Gupax has encountered an error! ---\n{}",
-                                self.error_state.msg
-                            )),
-                        );
-                        ui.add_sized([width, height], Label::new("Reset the manual node list?"))
+                    ResetState | ResetNode => {
+                        let title = "--- Gupax has encountered an error! ---";
+                        picture_and_texts(ui, ferris, height, [(format!("{title}\n{msg}").into(), 1.0)], 0.0)
                     }
                     ErrorButtons::WindowsAdmin => {
                         let text = format!(
                             "Why does XMRig need admin privilege?\n{XMRIG_ADMIN_REASON}"
                         );
-                        let height = height / 4.0;
-                        ui.add_sized(
-                            [width, height],
-                            Label::new(format!(
-                                "--- Only XMRig needs admin privilege! ---\n{}",
-                                self.error_state.msg
-                            )),
+                        let title = "--- Only XMRig needs admin privilege! ---";
+                        let title = format!("{title}\n{msg}");
+                        let small = RichText::new(text).text_style(TextStyle::Small);
+                        let link = Hyperlink::from_label_and_url(
+                            RichText::new("Click here for more info.")
+                                .text_style(TextStyle::Small)
+                                .color(ui.visuals().hyperlink_color),
+                            "https://xmrig.com/docs/miner/randomx-optimization-guide",
                         );
-                        ui.style_mut().override_text_style = Some(TextStyle::Small);
-                        ui.add_sized([width / 2.0, height], Label::new(text));
-                        ui.add_sized(
-                            [width, height],
-                            Hyperlink::from_label_and_url(
-                                "Click here for more info.",
-                                "https://xmrig.com/docs/miner/randomx-optimization-guide",
-                            ),
-                        )
+                        let texts = [(title.into(), 0.25), (small, 0.25)];
+                        let rest = ui.text_style_height(&TextStyle::Small) + ui.spacing().item_spacing.y;
+                        picture_and_texts(ui, ferris, height, texts, rest);
+                        ui.add(link);
                     }
                     Debug => {
+                        ui.add_sized(
+                            [width, height / 4.0],
+                            Label::new("--- Debug Info ---\n\nPress [ESC] to quit"),
+                        );
                         egui::Frame::NONE.fill(DARK_GRAY).show(ui, |ui| {
                             let width = ui.available_width();
                             let height = ui.available_height();
@@ -138,26 +118,42 @@ impl crate::app::App {
                                     );
                                 });
                         });
-                        ui.label("")
                     }
                     _ => {
-                        match self.error_state.ferris {
-                            Panic => ui.add_sized(
-                                [width, height],
-                                Label::new("--- Gupax has encountered an unrecoverable error! ---"),
-                            ),
-                            Happy => ui.add_sized([width, height], Label::new("--- Success! ---")),
-                            Cute => ui.add_sized([width, height], Label::new("--- Gupax needs your Attention ! ---")),
-                            _ => ui.add_sized(
-                                [width, height],
-                                Label::new("--- Gupax has encountered an error! ---"),
-                            ),
+                        let title = match self.error_state.ferris {
+                            Panic => "--- Gupax has encountered an unrecoverable error! ---",
+                            Happy => "--- Success! ---",
+                            Cute => "--- Gupax needs your Attention ! ---",
+                            _ => "--- Gupax has encountered an error! ---",
                         };
-                        let height = height / 2.0;
-                        ui.add_sized([width, height], Label::new(&self.error_state.msg))
+                        picture_and_texts(ui, ferris, height, [(title.into(), 1.0), (msg.into(), 0.5)], 0.0)
                     }
                 };
-                let height = ui.available_height();
+            });
+        });
+        self.follow_threads();
+    }
+
+    fn question_buttons(&mut self, ui: &mut egui::Ui, key: &KeyPressed, height: f32) {
+        super::bottom_panel(ui, Id::new("question_buttons"), false, |ui| {
+            ui.vertical_centered(|ui| {
+                use crate::utils::errors::ErrorButtons;
+                use crate::utils::errors::ErrorButtons::*;
+                use crate::utils::errors::ErrorFerris;
+                let width = ui.available_width();
+                ui.style_mut().override_text_style = Some(TextStyle::Heading);
+
+                // The error can fill the window, so its question is just above the buttons.
+                let question = match self.error_state.buttons {
+                    ResetState => Some("Reset Gupax state? (Your settings)"),
+                    ResetNode => Some("Reset the manual node list?"),
+                    _ => None,
+                };
+                if let Some(question) = question {
+                    ui.add_space(SPACE);
+                    ui.label(question);
+                    ui.add_space(SPACE);
+                }
 
                 match self.error_state.buttons.clone() {
                     UseDetectedLocalNode((rpc, zmq)) => {
@@ -435,8 +431,37 @@ impl crate::app::App {
                         }
                     }
                 }
-            })
+            });
         });
-        self.follow_threads();
+    }
+}
+
+// The picture is `third` high. The number beside each text is its height, as a part of `third`, and
+// `rest` is the height needed below them. In a window too low for all of it, the picture shrinks
+// until the texts fit.
+fn picture_and_texts<const N: usize>(
+    ui: &mut Ui,
+    picture: Image,
+    third: f32,
+    texts: [(RichText, f32); N],
+    rest: f32,
+) {
+    let width = ui.available_width();
+    let room = ui.available_height() - ui.spacing().item_spacing.y * N as f32 - rest;
+    let lines = texts.each_ref();
+    let lines = lines.map(|text| wrapped(ui, text.0.clone()).size().y);
+    let mut heights = std::array::from_fn(|nr| lines[nr].max(third * texts[nr].1));
+    let mut height = third;
+    if third + heights.iter().sum::<f32>() > room {
+        let left = (room - lines.iter().sum::<f32>()).max(0.0).floor();
+        height = left.min(third);
+        heights = lines.map(|lines| lines + (left - height) / N as f32);
+    }
+    // A smaller picture is hard to make out.
+    if height > 40.0 {
+        ui.add_sized([width, height], picture);
+    }
+    for (text, height) in texts.into_iter().zip(heights) {
+        ui.add_sized([width, height], Label::new(wrapped(ui, text.0)));
     }
 }

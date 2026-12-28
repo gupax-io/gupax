@@ -53,6 +53,7 @@ use crate::helper::xrig::xmrig_proxy::ImgProxy;
 use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
 use crate::helper::xvb::PubXvbApi;
 use crate::helper::xvb::algorithm::XvbMode;
+use crate::inits::init_passes;
 use crate::inits::init_text_styles;
 use crate::miscs::cmp_f64;
 use crate::miscs::get_exe;
@@ -284,6 +285,7 @@ impl AppEgui {
     #[cold]
     #[inline(never)]
     pub fn cc(cc: &CreationContext<'_>, resolution: Vec2, app: Self) -> Self {
+        init_passes(&cc.egui_ctx);
         init_text_styles(
             &cc.egui_ctx,
             crate::miscs::clamp_scale(app.inner.lock().state.gupax.selected_scale),
