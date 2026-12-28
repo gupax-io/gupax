@@ -16,15 +16,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use derive_more::derive::Display;
-use strum::{EnumCount, EnumIter};
+use strum::EnumIter;
 
 use super::*;
 
 //---------------------------------------------------------------------------------------------------- [PayoutView] enum for [Status/P2Pool] tab
 // The enum buttons for selecting which "view" to sort the payout log in.
-#[derive(
-    Clone, Copy, Eq, PartialEq, Debug, Deserialize, Serialize, Display, EnumIter, EnumCount,
-)]
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Deserialize, Serialize, Display, EnumIter)]
 pub enum PayoutView {
     Latest,   // Shows the most recent logs first
     Oldest,   // Shows the oldest logs first

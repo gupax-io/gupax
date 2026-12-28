@@ -19,7 +19,7 @@ use crate::miscs::DisabledHover;
 use std::sync::{Arc, Mutex};
 
 use egui::{
-    Button, Label, RichText, ScrollArea, Separator, Slider, TextEdit, TextStyle, ViewportCommand,
+    Button, Label, RichText, Slider, TextEdit, TextStyle, ViewportCommand,
     text::{CCursor, CCursorRange},
 };
 use egui_extras::DatePickerButton;
@@ -28,6 +28,8 @@ use readable::num::Unsigned;
 use strum::{EnumCount, IntoEnumIterator};
 
 use crate::{
+    app::panels::lines::{group_margin, width_beside_slider, width_button},
+    app::panels::lines::{next_separated_block, separated_gaps, value_lines, values_width},
     components::gupax::{FileType, FileWindow},
     disk::{
         gupax_p2pool_api::GupaxP2poolApi,
@@ -35,7 +37,10 @@ use crate::{
         status::{Hash, PayoutView},
     },
     helper::{p2pool::PubP2poolApi, payout_sync},
+    miscs::width_txt,
+    miscs::{height_txt_before_button, wrapped},
     utils::constants::*,
+    utils::human::{HumanNumber, HumanTime},
 };
 
 impl Status {
@@ -57,48 +62,42 @@ impl Status {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         ui.style_mut().override_text_style = Some(TextStyle::Body);
         let size_text = ui.text_style_height(&TextStyle::Body);
-        let height = (ui.style().spacing.button_padding.y * 2.0) + size_text;
-        ScrollArea::vertical().show(ui, |ui| {
+        let height = height_txt_before_button(ui, &TextStyle::Body);
+        ui.vertical(|ui| {
             ui.group(|ui| {
-                ScrollArea::horizontal().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let width =
-                            ((ui.available_width() / 3.0) - (SPACE * 4.0)).max(size_text * 9.0);
-                        let width_button =
-                            ((ui.available_width() / 3.0 / 4.0) - SPACE).max(size_text * 4.0);
-                        ui.add_sized(
-                            [width, height],
-                            Label::new(
-                                RichText::new(format!("Total Payouts: {}", api.payout)).underline(),
-                            ),
-                        )
-                        .on_hover_text(STATUS_SUBMENU_PAYOUT);
-                        ui.add(Separator::default().vertical());
-                        ui.add_sized(
-                            [width, height],
-                            Label::new(
-                                RichText::new(format!("Total XMR: {}", api.xmr)).underline(),
-                            ),
-                        )
-                        .on_hover_text(STATUS_SUBMENU_XMR);
-                        // });
-                        ui.add(Separator::default().vertical());
-                        PayoutView::iter().enumerate().for_each(|(count, p)| {
-                            if ui
-                                .add_sized(
-                                    [width_button, height],
-                                    Button::selectable(self.payout_view == p, p.to_string()),
-                                )
-                                .on_hover_text(p.msg_help())
-                                .clicked()
-                            {
-                                self.payout_view = p;
-                            }
-                            if count + 1 < PayoutView::COUNT {
-                                ui.add(Separator::default().vertical());
-                            }
-                        });
-                    });
+                ui.horizontal_wrapped(|ui| {
+                    let third = ui.available_width() / 3.0;
+                    let payouts = format!("Total Payouts: {}", api.payout);
+                    let xmr = format!("Total XMR: {}", api.xmr);
+                    let texts = [&payouts, &xmr].map(|text| width_txt(ui, text, &TextStyle::Body));
+                    let views: Vec<_> = PayoutView::iter().collect();
+                    // Each block takes a third of the line, or the width of its text where only
+                    // that fits the line.
+                    let mut widths = texts.map(|text| text.max(third - SPACE * 4.0));
+                    let mut least = third / 4.0 - SPACE;
+                    let line = |widths: [f32; 2], least| {
+                        let views = values_width(ui, &views, least);
+                        widths[0] + widths[1] + views + separated_gaps(ui, 2)
+                    };
+                    let available = ui.available_width();
+                    if line(widths, least) > available && line(texts, 0.0) <= available {
+                        (widths, least) = (texts, 0.0);
+                    }
+                    ui.add_sized(
+                        [widths[0], height],
+                        Label::new(RichText::new(payouts).underline()),
+                    )
+                    .on_hover_text(STATUS_SUBMENU_PAYOUT);
+                    next_separated_block(ui, widths[1]);
+                    ui.add_sized(
+                        [widths[1], height],
+                        Label::new(RichText::new(xmr).underline()),
+                    )
+                    .on_hover_text(STATUS_SUBMENU_XMR);
+                    // });
+                    next_separated_block(ui, values_width(ui, &views, least));
+                    let shown = &mut self.payout_view;
+                    value_lines(ui, shown, &views, PayoutView::msg_help, least);
                 });
                 // ui.separator();
                 // Actual logs
@@ -190,7 +189,7 @@ impl Status {
                 if api.observers != *observers {
                     api.observers.clone_from(observers);
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add_sized([0.0, height], Label::new("Private view key"));
                     // The key stays shown until Gupax restarts.
                     let shown_id = ui.id().with("view_key_shown");
@@ -199,7 +198,7 @@ impl Status {
                         .add(
                             TextEdit::singleline(&mut api.view_key)
                                 .password(!shown)
-                                .desired_width(ui.available_width() / 3.0),
+                                .desired_width(ui.available_size_before_wrap().x / 3.0),
                         )
                         .on_hover_text(STATUS_SUBMENU_VIEW_KEY);
                     if ui
@@ -233,19 +232,20 @@ impl Status {
                     {
                         Gupax::spawn_file_window_thread(file_window, FileType::ViewKey);
                     }
-                    let mut file_window = file_window.lock().unwrap();
-                    // An error stays until the next file is picked.
-                    match &file_window.view_key {
-                        Some(Ok(key)) => {
-                            api.view_key.clone_from(key);
-                            file_window.view_key = None;
-                        }
-                        Some(Err(e)) => {
-                            ui.label(e.as_str());
-                        }
-                        None => (),
-                    }
                 });
+                let mut file_window = file_window.lock().unwrap();
+                // An error stays until the next file is picked.
+                match &file_window.view_key {
+                    Some(Ok(key)) => {
+                        api.view_key.clone_from(key);
+                        file_window.view_key = None;
+                    }
+                    Some(Err(e)) => {
+                        ui.label(wrapped(ui, e.as_str()));
+                    }
+                    None => (),
+                }
+                drop(file_window);
                 ui.horizontal(|ui| {
                     ui.add_sized([0.0, height], Label::new("Scan from"));
                     ui.add(
@@ -257,8 +257,12 @@ impl Status {
                     let today = Timestamp::now().to_zoned(TimeZone::UTC).date();
                     let mut date = scan_from_date(&api.scan_from, today);
                     // The button text is the calendar icon alone, the text field shows the date.
+                    // A low window has no room for the days of the month. The user picks the day in
+                    // a list.
+                    let days = ui.ctx().content_rect().height() > 400.0;
                     let calendar = DatePickerButton::new(&mut date)
                         .show_icon(false)
+                        .calendar(days)
                         .format("📅");
                     if ui
                         .add(calendar)
@@ -292,7 +296,7 @@ impl Status {
                             api.stop_sync = true;
                         }
                     }
-                    ui.add(Label::new(api.sync.as_str()).wrap());
+                    ui.label(wrapped(ui, api.sync.as_str()));
                 });
             });
             // });
@@ -301,7 +305,7 @@ impl Status {
             // let button = (width / 20.0) - (SPACE * 1.666);
             ui.group(|ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     // ui.set_min_width(width - SPACE);
                     let width = ui.available_width() / 10.0;
                     if ui
@@ -314,7 +318,7 @@ impl Status {
                     {
                         self.manual_hash = false;
                     }
-                    ui.separator();
+                    next_separated_block(ui, width);
                     if ui
                         .add_sized(
                             [width, height],
@@ -325,41 +329,27 @@ impl Status {
                     {
                         self.manual_hash = true;
                     }
-                    ui.separator();
+                    let metrics = [
+                        (Hash::Hash, "Hash", STATUS_SUBMENU_HASH),
+                        (Hash::Kilo, "Kilo", STATUS_SUBMENU_KILO),
+                        (Hash::Mega, "Mega", STATUS_SUBMENU_MEGA),
+                        (Hash::Giga, "Giga", STATUS_SUBMENU_GIGA),
+                    ];
+                    for (metric, text, help) in metrics {
+                        next_separated_block(ui, width_button(ui, text, &TextStyle::Body));
+                        let button = Button::selectable(self.hash_metric == metric, text);
+                        let button = ui.add_enabled(self.manual_hash, button);
+                        if button.on_hover_text(help).clicked() {
+                            self.hash_metric = metric;
+                        }
+                    }
+                    // The slider fills the line beside its number. It goes to the next line when
+                    // the room left for it is smaller than the number.
+                    let number = width_beside_slider(ui, "999.999 KH/s", "");
+                    next_separated_block(ui, number * 2.0);
                     ui.add_enabled_ui(self.manual_hash, |ui| {
-                        if ui
-                            .selectable_label(self.hash_metric == Hash::Hash, "Hash")
-                            .on_hover_text(STATUS_SUBMENU_HASH)
-                            .clicked()
-                        {
-                            self.hash_metric = Hash::Hash;
-                        }
-                        ui.separator();
-                        if ui
-                            .selectable_label(self.hash_metric == Hash::Kilo, "Kilo")
-                            .on_hover_text(STATUS_SUBMENU_KILO)
-                            .clicked()
-                        {
-                            self.hash_metric = Hash::Kilo;
-                        }
-                        ui.separator();
-                        if ui
-                            .selectable_label(self.hash_metric == Hash::Mega, "Mega")
-                            .on_hover_text(STATUS_SUBMENU_MEGA)
-                            .clicked()
-                        {
-                            self.hash_metric = Hash::Mega;
-                        }
-                        ui.separator();
-                        if ui
-                            .selectable_label(self.hash_metric == Hash::Giga, "Giga")
-                            .on_hover_text(STATUS_SUBMENU_GIGA)
-                            .clicked()
-                        {
-                            self.hash_metric = Hash::Giga;
-                        }
-                        ui.separator();
-                        ui.spacing_mut().slider_width = (ui.available_width() / 1.2).max(0.0);
+                        let room = ui.available_size_before_wrap().x - number;
+                        ui.spacing_mut().slider_width = room.max(0.0);
                         ui.add_sized(
                             [0.0, height],
                             Slider::new(&mut self.hashrate, 1.0..=1_000.0)
@@ -373,125 +363,138 @@ impl Status {
             ui.add_enabled_ui(p2pool_alive, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 let min_height = ui.available_height() / 1.5;
-                let api = p2pool_api.lock().unwrap();
-                ui.horizontal(|ui| {
-                    ui.columns_const(|[col1, col2, col3]| {
-                        col1.group(|ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.add_space(height * 2.0);
+                let blocks = self.p2pool_statistics(&p2pool_api.lock().unwrap());
+                let title = width_txt(ui, MANUAL_HASHRATE, &TextStyle::Body);
+                let block_width = title + group_margin(ui);
+                let gaps = ui.spacing().item_spacing.x * 2.0;
+                let column_width = (ui.available_width() - gaps) / 3.0;
+                let side_by_side = column_width >= block_width;
+                let block = |ui: &mut egui::Ui, lines: &[Statistic; 4]| {
+                    ui.group(|ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(height * 2.0);
+                            if side_by_side {
                                 ui.set_min_height(min_height);
-                                ui.label(RichText::new("Monero Difficulty").underline())
-                                    .on_hover_text(STATUS_SUBMENU_MONERO_DIFFICULTY);
-                                ui.label(api.monero_difficulty.as_str());
-                                ui.label(RichText::new("Monero Hashrate").underline())
-                                    .on_hover_text(STATUS_SUBMENU_MONERO_HASHRATE);
-                                ui.label(api.monero_hashrate.as_str());
-                                ui.label(RichText::new("P2Pool Difficulty").underline())
-                                    .on_hover_text(STATUS_SUBMENU_P2POOL_DIFFICULTY);
-                                ui.label(api.p2pool_difficulty.as_str());
-                                ui.label(RichText::new("P2Pool Hashrate").underline())
-                                    .on_hover_text(STATUS_SUBMENU_P2POOL_HASHRATE);
-                                ui.label(api.p2pool_hashrate.as_str());
-                            })
-                        });
-                        col2.group(|ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.add_space(height * 2.0);
-                                ui.set_min_height(min_height);
-                                if self.manual_hash {
-                                    let hashrate =
-                                        Hash::convert_to_hash(self.hashrate, self.hash_metric)
-                                            as u64;
-                                    let p2pool_share_mean =
-                                        PubP2poolApi::calculate_share_or_block_time(
-                                            hashrate,
-                                            api.p2pool_difficulty_u64,
-                                        );
-                                    let solo_block_mean =
-                                        PubP2poolApi::calculate_share_or_block_time(
-                                            hashrate,
-                                            api.monero_difficulty_u64,
-                                        );
-                                    ui.label(
-                                        RichText::new("Manually Inputted Hashrate").underline(),
-                                    );
-                                    ui.label(format!("{} H/s", Unsigned::from(hashrate)));
-                                    ui.label(RichText::new("P2Pool Block Mean").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_BLOCK_MEAN);
-                                    ui.label(api.p2pool_block_mean.display(false));
-                                    ui.label(RichText::new("Your P2Pool Share Mean").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_SHARE_MEAN);
-                                    ui.label(p2pool_share_mean.display(false));
-                                    ui.label(RichText::new("Your Solo Block Mean").underline())
-                                        .on_hover_text(STATUS_SUBMENU_SOLO_BLOCK_MEAN);
-                                    ui.label(solo_block_mean.display(false));
-                                } else {
-                                    ui.label(RichText::new("Your P2Pool Hashrate").underline())
-                                        .on_hover_text(STATUS_SUBMENU_YOUR_P2POOL_HASHRATE);
-                                    ui.label(format!("{} H/s", api.hashrate_1h));
-                                    ui.label(RichText::new("P2Pool Block Mean").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_BLOCK_MEAN);
-                                    ui.label(api.p2pool_block_mean.display(false));
-                                    ui.label(RichText::new("Your P2Pool Share Mean").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_SHARE_MEAN);
-                                    ui.label(api.p2pool_share_mean.display(false));
-                                    ui.label(RichText::new("Your Solo Block Mean").underline())
-                                        .on_hover_text(STATUS_SUBMENU_SOLO_BLOCK_MEAN);
-                                    ui.label(api.solo_block_mean.display(false));
+                            }
+                            for (title, hover, value) in lines {
+                                let title = ui.label(RichText::new(*title).underline());
+                                if let Some(hover) = hover {
+                                    title.on_hover_text(*hover);
                                 }
-                            })
-                        });
-                        col3.group(|ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.add_space(height * 2.0);
-                                ui.set_min_height(min_height);
-                                if self.manual_hash {
-                                    let hashrate =
-                                        Hash::convert_to_hash(self.hashrate, self.hash_metric)
-                                            as u64;
-                                    let user_p2pool_percent = PubP2poolApi::calculate_dominance(
-                                        hashrate,
-                                        api.p2pool_hashrate_u64,
-                                    );
-                                    let user_monero_percent = PubP2poolApi::calculate_dominance(
-                                        hashrate,
-                                        api.monero_hashrate_u64,
-                                    );
-                                    ui.label(RichText::new("P2Pool Miners").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_MINERS);
-                                    ui.label(api.miners.as_str());
-                                    ui.label(RichText::new("P2Pool Dominance").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_DOMINANCE);
-                                    ui.label(api.p2pool_percent.as_str());
-                                    ui.label(RichText::new("Your P2Pool Dominance").underline())
-                                        .on_hover_text(STATUS_SUBMENU_YOUR_P2POOL_DOMINANCE);
-                                    ui.label(user_p2pool_percent.as_str());
-                                    ui.label(RichText::new("Your Monero Dominance").underline())
-                                        .on_hover_text(STATUS_SUBMENU_YOUR_MONERO_DOMINANCE);
-                                    ui.label(user_monero_percent.as_str());
-                                } else {
-                                    ui.label(RichText::new("P2Pool Miners").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_MINERS);
-                                    ui.label(api.miners.as_str());
-                                    ui.label(RichText::new("P2Pool Dominance").underline())
-                                        .on_hover_text(STATUS_SUBMENU_P2POOL_DOMINANCE);
-                                    ui.label(api.p2pool_percent.as_str());
-                                    ui.label(RichText::new("Your P2Pool Dominance").underline())
-                                        .on_hover_text(STATUS_SUBMENU_YOUR_P2POOL_DOMINANCE);
-                                    ui.label(api.user_p2pool_percent.as_str());
-                                    ui.label(RichText::new("Your Monero Dominance").underline())
-                                        .on_hover_text(STATUS_SUBMENU_YOUR_MONERO_DOMINANCE);
-                                    ui.label(api.user_monero_percent.as_str());
-                                }
-                            })
+                                ui.label(value);
+                            }
                         });
                     });
-                });
-                drop(api);
+                };
+                if side_by_side {
+                    ui.columns(blocks.len(), |columns| {
+                        let columns = columns.iter_mut().zip(&blocks);
+                        columns.for_each(|(ui, lines)| block(ui, lines));
+                    });
+                } else {
+                    blocks.iter().for_each(|lines| block(ui, lines));
+                }
             });
         });
     }
+
+    fn p2pool_statistics(&self, api: &PubP2poolApi) -> [[Statistic; 4]; 3] {
+        let manual = self.manual_hash;
+        let hashrate = Hash::convert_to_hash(self.hashrate, self.hash_metric) as u64;
+        let hashrate_line = if manual {
+            let hashrate = format!("{} H/s", Unsigned::from(hashrate));
+            (MANUAL_HASHRATE, None, hashrate)
+        } else {
+            let hashrate = format!("{} H/s", api.hashrate_1h);
+            let hover = Some(STATUS_SUBMENU_YOUR_P2POOL_HASHRATE);
+            ("Your P2Pool Hashrate", hover, hashrate)
+        };
+        let mean = |difficulty, measured: &HumanTime| {
+            if manual {
+                PubP2poolApi::calculate_share_or_block_time(hashrate, difficulty).display(false)
+            } else {
+                measured.display(false)
+            }
+        };
+        let dominance = |total, measured: &HumanNumber| {
+            if manual {
+                PubP2poolApi::calculate_dominance(hashrate, total).to_string()
+            } else {
+                measured.to_string()
+            }
+        };
+        [
+            [
+                (
+                    "Monero Difficulty",
+                    Some(STATUS_SUBMENU_MONERO_DIFFICULTY),
+                    api.monero_difficulty.to_string(),
+                ),
+                (
+                    "Monero Hashrate",
+                    Some(STATUS_SUBMENU_MONERO_HASHRATE),
+                    api.monero_hashrate.to_string(),
+                ),
+                (
+                    "P2Pool Difficulty",
+                    Some(STATUS_SUBMENU_P2POOL_DIFFICULTY),
+                    api.p2pool_difficulty.to_string(),
+                ),
+                (
+                    "P2Pool Hashrate",
+                    Some(STATUS_SUBMENU_P2POOL_HASHRATE),
+                    api.p2pool_hashrate.to_string(),
+                ),
+            ],
+            [
+                hashrate_line,
+                (
+                    "P2Pool Block Mean",
+                    Some(STATUS_SUBMENU_P2POOL_BLOCK_MEAN),
+                    api.p2pool_block_mean.display(false),
+                ),
+                (
+                    "Your P2Pool Share Mean",
+                    Some(STATUS_SUBMENU_P2POOL_SHARE_MEAN),
+                    mean(api.p2pool_difficulty_u64, &api.p2pool_share_mean),
+                ),
+                (
+                    "Your Solo Block Mean",
+                    Some(STATUS_SUBMENU_SOLO_BLOCK_MEAN),
+                    mean(api.monero_difficulty_u64, &api.solo_block_mean),
+                ),
+            ],
+            [
+                (
+                    "P2Pool Miners",
+                    Some(STATUS_SUBMENU_P2POOL_MINERS),
+                    api.miners.to_string(),
+                ),
+                (
+                    "P2Pool Dominance",
+                    Some(STATUS_SUBMENU_P2POOL_DOMINANCE),
+                    api.p2pool_percent.to_string(),
+                ),
+                (
+                    "Your P2Pool Dominance",
+                    Some(STATUS_SUBMENU_YOUR_P2POOL_DOMINANCE),
+                    dominance(api.p2pool_hashrate_u64, &api.user_p2pool_percent),
+                ),
+                (
+                    "Your Monero Dominance",
+                    Some(STATUS_SUBMENU_YOUR_MONERO_DOMINANCE),
+                    dominance(api.monero_hashrate_u64, &api.user_monero_percent),
+                ),
+            ],
+        ]
+    }
 }
+
+// The longest title of the P2Pool statistics, in both of their modes.
+const MANUAL_HASHRATE: &str = "Manually Inputted Hashrate";
+
+// Title, hover text and value of a line of the P2Pool statistics.
+type Statistic = (&'static str, Option<&'static str>, String);
 
 // Date of the scan date [text] that the date picker opens on, [today] if [text] holds none.
 fn scan_from_date(text: &str, today: Date) -> Date {
@@ -501,6 +504,77 @@ fn scan_from_date(text: &str, today: Date) -> Date {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An API whose numbers all differ.
+    fn api() -> PubP2poolApi {
+        PubP2poolApi {
+            monero_difficulty: HumanNumber::from_u64(1),
+            monero_hashrate: HumanNumber::from_u64(2),
+            p2pool_difficulty: HumanNumber::from_u64(3),
+            p2pool_hashrate: HumanNumber::from_u64(4),
+            hashrate_1h: 5,
+            p2pool_block_mean: HumanTime::from_u64(6),
+            p2pool_share_mean: HumanTime::from_u64(7),
+            solo_block_mean: HumanTime::from_u64(8),
+            miners: HumanNumber::from_u64(9),
+            p2pool_percent: HumanNumber::from_u64(10),
+            user_p2pool_percent: HumanNumber::from_u64(11),
+            user_monero_percent: HumanNumber::from_u64(12),
+            p2pool_difficulty_u64: 2_000,
+            monero_difficulty_u64: 3_000,
+            p2pool_hashrate_u64: 400,
+            monero_hashrate_u64: 500,
+            ..Default::default()
+        }
+    }
+
+    // The titles and values of the P2Pool statistics.
+    fn statistics(status: &Status) -> Vec<String> {
+        let lines = status.p2pool_statistics(&api()).into_iter().flatten();
+        lines
+            .map(|line| format!("{}: {}", line.0, line.2))
+            .collect()
+    }
+
+    #[test]
+    fn statistics_show_the_values_of_p2pool() {
+        let shown = statistics(&Status::default());
+        let expected = [
+            "Monero Difficulty: 1",
+            "Monero Hashrate: 2",
+            "P2Pool Difficulty: 3",
+            "P2Pool Hashrate: 4",
+            "Your P2Pool Hashrate: 5 H/s",
+            "P2Pool Block Mean: 6 seconds",
+            "Your P2Pool Share Mean: 7 seconds",
+            "Your Solo Block Mean: 8 seconds",
+            "P2Pool Miners: 9",
+            "P2Pool Dominance: 10",
+            "Your P2Pool Dominance: 11",
+            "Your Monero Dominance: 12",
+        ];
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn statistics_of_a_manual_hashrate_count_with_that_hashrate() {
+        let status = Status {
+            manual_hash: true,
+            hashrate: 100.0,
+            hash_metric: Hash::Hash,
+            ..Default::default()
+        };
+        let shown = statistics(&status);
+        let expected = [
+            "Manually Inputted Hashrate: 100 H/s",
+            "Your P2Pool Share Mean: 20 seconds",
+            "Your Solo Block Mean: 30 seconds",
+            "Your P2Pool Dominance: 25.000000%",
+            "Your Monero Dominance: 20.000000%",
+        ];
+        let calculated = [4, 6, 7, 10, 11].map(|nr| shown[nr].as_str());
+        assert_eq!(calculated, expected);
+    }
 
     #[test]
     fn date_picker_opens_on_the_scan_date() {

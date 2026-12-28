@@ -15,6 +15,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use std::borrow::Cow;
+
 use egui::{Button, Checkbox, Response, Separator, TextStyle, Ui};
 
 use crate::miscs::{height_txt_before_button, width_txt};
@@ -76,8 +78,125 @@ fn lines<T>(
     });
 }
 
+/// Starts a new line when less than `width` is left on this one. Returns whether it did.
+pub fn next_block(ui: &mut Ui, width: f32) -> bool {
+    let moves = ui.available_size_before_wrap().x < width;
+    if moves {
+        new_line(ui);
+    }
+    moves
+}
+
+pub fn new_line(ui: &mut Ui) {
+    ui.end_row();
+    // egui places a block too high on a line that starts below the end of the `Ui`.
+    ui.expand_to_include_y(ui.cursor().top());
+}
+
+/// [`next_block`], with a separator before a block that stays on the line.
+pub fn next_separated_block(ui: &mut Ui, width: f32) {
+    let separator = ui.spacing().item_spacing.x + SEPARATOR;
+    if !next_block(ui, separator + width) {
+        ui.add(Separator::default().spacing(SEPARATOR));
+    }
+}
+
+pub fn group_margin(ui: &Ui) -> f32 {
+    egui::Frame::group(ui.style()).total_margin().sum().x
+}
+
+/// Width needed beside the rail of a slider, for a number as long as `number` and its `unit`.
+pub fn width_beside_slider(ui: &Ui, number: &str, unit: &str) -> f32 {
+    let spacing = ui.spacing().item_spacing.x;
+    let number = width_button(ui, number, &TextStyle::Button);
+    let number = number.max(ui.spacing().interact_size.x) + spacing;
+    let unit = match unit {
+        "" => 0.0,
+        unit => width_txt(ui, unit, &TextStyle::Body) + spacing,
+    };
+    number + unit
+}
+
 pub fn width_button(ui: &Ui, text: &str, style: &TextStyle) -> f32 {
     width_txt(ui, text, style) + ui.spacing().button_padding.x * 2.0
+}
+
+/// A button: whether it is selected (`None` if it cannot be), its text and its help.
+pub type Choice<'a> = (Option<bool>, Cow<'a, str>, &'a str);
+
+/// Width of `values` on one line of [`value_lines`].
+pub fn values_width<T: ToString>(ui: &Ui, values: &[T], least: f32) -> f32 {
+    let width = |value: &T| choice_width(ui, &value.to_string(), least);
+    separated_width(ui, values.iter().map(width))
+}
+
+fn separated_width(ui: &Ui, widths: impl ExactSizeIterator<Item = f32>) -> f32 {
+    let gaps = separated_gaps(ui, widths.len() - 1);
+    widths.sum::<f32>() + gaps
+}
+
+/// Width of `count` separators of a line of blocks, with the space around them.
+pub fn separated_gaps(ui: &Ui, count: usize) -> f32 {
+    separator_width(ui, SEPARATOR) * count as f32
+}
+
+fn choice_width(ui: &Ui, text: &str, least: f32) -> f32 {
+    width_button(ui, text, &text_style(ui)).max(least)
+}
+
+/// [`choice_lines`] that select one of `values`.
+pub fn value_lines<T: Copy + PartialEq + ToString>(
+    ui: &mut Ui,
+    selected: &mut T,
+    values: &[T],
+    help: impl Fn(&T) -> &str,
+    least: f32,
+) {
+    let choices = values.iter().map(|value| {
+        let is_selected = Some(selected == value);
+        (is_selected, value.to_string().into(), help(value))
+    });
+    let choices = choices.collect();
+    if let Some(nr) = choice_lines(ui, choices, least) {
+        *selected = values[nr];
+    }
+}
+
+/// Draws buttons on as few lines as possible, with separators between them. Each is at least
+/// `least` wide. Returns the number of the one clicked.
+pub fn choice_lines(ui: &mut Ui, choices: Vec<Choice>, least: f32) -> Option<usize> {
+    let height = height_txt_before_button(ui, &TextStyle::Button);
+    let width = |choice: &Choice| choice_width(ui, &choice.1, least);
+    let choices = choices.into_iter().map(|c| (width(&c), c)).collect();
+    clickable_lines(ui, choices, |ui, width, (selected, text, help)| {
+        let button = match selected {
+            Some(selected) => Button::selectable(selected, text),
+            None => Button::new(text),
+        };
+        ui.add_sized([width, height], button).on_hover_text(help)
+    })
+}
+
+// The style of the texts of buttons and checkboxes.
+fn text_style(ui: &Ui) -> TextStyle {
+    let style = ui.style().override_text_style.clone();
+    style.unwrap_or(TextStyle::Button)
+}
+
+fn clickable_lines<T>(
+    ui: &mut Ui,
+    items: Vec<(f32, T)>,
+    mut add: impl FnMut(&mut Ui, f32, T) -> Response,
+) -> Option<usize> {
+    let items = items.into_iter().enumerate();
+    let items = items.map(|(nr, (width, item))| (width, (nr, item)));
+    let mut clicked = None;
+    lines(ui, items.collect(), true, |ui, width, (nr, item)| {
+        if add(ui, width, item).clicked() {
+            clicked = Some(nr);
+        }
+    });
+    clicked
 }
 
 #[cfg(test)]
