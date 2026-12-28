@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use log::debug;
 
 use crate::app::panels::lines::next_block;
+use crate::app::panels::middle::common::console::ConsolePage;
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
 use crate::app::panels::middle::common::fields::{
     API_IP, API_PORT, API_TOKEN, BIND_IP, BIND_PORT, POOL_IP, POOL_NAME, POOL_PORT, RIG_ID,
@@ -90,12 +91,15 @@ impl XmrigProxy {
         // console output for log
         debug!("XMRig-Proxy Tab | Rendering [Console]");
         ui.vertical(|ui| {
-            ui.group(|ui| {
+            let mut page = ConsolePage::new(ui, !self.simple);
+            let console_height = page.console_height(&mut self.console_height);
+            page.console.group(|ui| {
                 console(
                     ui,
                     &api.lock().unwrap().output,
-                    &mut self.console_height,
+                    console_height,
                     ProcessName::XmrigProxy,
+                    !self.simple,
                 );
                 //---------------------------------------------------------------------------------------------------- [Advanced] Console
                 if !self.simple {
@@ -109,6 +113,8 @@ impl XmrigProxy {
                     );
                 }
             });
+            let page_ui = ui;
+            let ui = page.settings();
             if !self.simple {
                 self.settings(ui, pool_vec, stratum_port);
             }
@@ -159,6 +165,7 @@ impl XmrigProxy {
                     ui.label(listens).on_hover_text(PROXY_IPV6_CHECK);
                 }
             });
+            page.end(page_ui);
         });
     }
 

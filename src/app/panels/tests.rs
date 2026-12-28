@@ -1883,6 +1883,44 @@ fn settings_of_a_process_stand_side_by_side_while_there_is_room() {
     assert_eq!(columns, [[1; 4], [2; 4], [2; 4]]);
 }
 
+fn consoles_beside_the_settings(width: f32) -> [bool; 6] {
+    let [node, p2pool, xmrig, proxy] = pages_of_settings();
+    let (crawler, xvb) = (
+        app_on_p2pool(SubmenuP2pool::Crawler),
+        app_on_simple(Tab::Xvb, false),
+    );
+    [node, p2pool, xmrig, proxy, crawler, xvb].map(|mut app| {
+        let screen = Screen::drawn(&mut app, vec2(width, 1400.0), draw_page);
+        let console = screen.console();
+        let settings = screen.named(&["Database", "Payout", "Pool", "Donation"])[0].2;
+        let beside = console.right() < settings.left();
+        assert!(!beside || screen.scroll_bars() == 0);
+        let frames = screen
+            .frames
+            .iter()
+            .filter(|frame| frame.contains_rect(console));
+        let end = frames.map(|frame| frame.bottom()).fold(0.0, f32::max);
+        // The frame of the console ends at the margin of the page, which is 8 points.
+        assert!(!beside || (1382.0..=1392.0).contains(&end), "{end}");
+        beside
+    })
+}
+
+#[test]
+fn console_stands_beside_the_settings_in_a_very_wide_window() {
+    let beside = [2300.0, 2400.0, 3840.0].map(consoles_beside_the_settings);
+    assert_eq!(beside, [[false; 6], [true; 6], [true; 6]]);
+}
+
+#[test]
+fn console_beside_the_settings_keeps_its_height_in_the_settings() {
+    let mut app = app_on_simple(Tab::Node, false);
+    let height = app.state.node.console_height;
+    let screen = Screen::drawn(&mut app, vec2(2400.0, 1400.0), draw_page);
+    assert_ne!(screen.console().height(), height as f32);
+    assert_eq!(app.state.node.console_height, height);
+}
+
 // For each page, whether all its settings start below the custom start options.
 fn settings_below_the_start_options(width: f32) -> [bool; 4] {
     let settings = [

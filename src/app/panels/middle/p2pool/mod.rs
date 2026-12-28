@@ -1,4 +1,5 @@
 use crate::app::BackupNodes;
+use crate::app::panels::middle::common::console::ConsolePage;
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
 use crate::app::panels::middle::common::fields::{MONERO_ADDRESS, wide_text_row};
 use crate::app::panels::sections::Section;
@@ -66,12 +67,15 @@ impl P2pool {
             true,
         );
         ui.vertical(|ui| {
-            ui.group(|ui| {
+            let mut page = ConsolePage::new(ui, self.submenu != SubmenuP2pool::Simple);
+            let console_height = page.console_height(&mut self.console_height);
+            page.console.group(|ui| {
                 console(
                     ui,
                     &api.lock().unwrap().output,
-                    &mut self.console_height,
+                    console_height,
                     ProcessName::P2pool,
+                    self.submenu == SubmenuP2pool::Advanced,
                 );
                 if self.submenu == SubmenuP2pool::Advanced {
                     ui.separator();
@@ -85,6 +89,8 @@ impl P2pool {
                 }
             });
 
+            let page_ui = ui;
+            let ui = page.settings();
             if self.submenu == SubmenuP2pool::Advanced {
                 let default_args_simple = self.start_options(
                     path,
@@ -120,6 +126,7 @@ impl P2pool {
                 }
                 SubmenuP2pool::Crawler => self.crawler(ui, crawler, ping, api, backup_nodes),
             }
+            page.end(page_ui);
         });
     }
 }

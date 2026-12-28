@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::app::panels::middle::common::console::ConsolePage;
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
 use crate::app::panels::middle::common::fields::{
     API_IP, API_PORT, API_TOKEN, Field, MONERO_ADDRESS, POOL_IP, POOL_NAME, POOL_PORT, RIG_ID,
@@ -64,12 +65,15 @@ impl Xmrig {
         );
         debug!("XMRig Tab | Rendering [Console]");
         ui.vertical(|ui| {
-            ui.group(|ui| {
+            let mut page = ConsolePage::new(ui, !self.simple);
+            let console_height = page.console_height(&mut self.console_height);
+            page.console.group(|ui| {
                 console(
                     ui,
                     &api.lock().unwrap().output,
-                    &mut self.console_height,
+                    console_height,
                     ProcessName::Xmrig,
+                    !self.simple,
                 );
                 if !self.simple {
                     ui.separator();
@@ -82,6 +86,8 @@ impl Xmrig {
                     );
                 }
             });
+            let page_ui = ui;
+            let ui = page.settings();
             self.settings(
                 ui,
                 pool_vec,
@@ -90,6 +96,7 @@ impl Xmrig {
                 threads_given,
                 escape,
             );
+            page.end(page_ui);
         });
     }
 

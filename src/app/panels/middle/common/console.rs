@@ -17,24 +17,95 @@
 
 use std::sync::{Arc, Mutex};
 
+use egui::{Align, Layout, UiBuilder};
 use egui::{Button, Margin, TextEdit, TextStyle, TextWrapMode, Ui};
 
 use crate::{
     DARK_GRAY,
     app::panels::sections::{Section, named, setting_width, wide_row},
     helper::{Process, ProcessName},
+    miscs::height_txt_before_button,
     regex::num_lines,
 };
 
-pub fn console(ui: &mut Ui, text: &str, console_height: &mut u32, process_name: ProcessName) {
+/// Least width of a page for its console on the left of its settings.
+const MIN_CONSOLE_ASIDE_WIDTH: f32 = 2384.0;
+/// Width of the settings on the right of the console, which takes the rest.
+const SETTINGS_ASIDE_WIDTH: f32 = 1400.0;
+
+/// A page with a console. Its settings are below the console, or on its right in a very wide page.
+pub struct ConsolePage {
+    pub console: Ui,
+    settings: Option<Ui>,
+}
+
+impl ConsolePage {
+    /// The console keeps the whole width when the page has no `settings`.
+    pub fn new(ui: &mut Ui, settings: bool) -> Self {
+        let page = ui.available_rect_before_wrap();
+        let aside = settings && page.width() >= MIN_CONSOLE_ASIDE_WIDTH;
+        let settings = page.with_min_x(page.right() - SETTINGS_ASIDE_WIDTH);
+        let gap = ui.spacing().item_spacing.x;
+        let console = if aside {
+            page.with_max_x(settings.left() - gap)
+        } else {
+            page
+        };
+        let mut place = |name, place| {
+            let place = UiBuilder::new().id_salt(name).max_rect(place);
+            ui.new_child(place.layout(Layout::top_down(Align::Min)))
+        };
+        Self {
+            console: place("console", console),
+            settings: aside.then(|| place("settings", settings)),
+        }
+    }
+
+    /// The height of the console for [`console`]: `saved` while the settings are below it.
+    pub fn console_height<'a>(&self, saved: &'a mut u32) -> Option<&'a mut u32> {
+        self.settings.is_none().then_some(saved)
+    }
+
+    /// Where to draw what follows the console.
+    pub fn settings(&mut self) -> &mut Ui {
+        self.settings.as_mut().unwrap_or(&mut self.console)
+    }
+
+    pub fn end(self, ui: &mut Ui) {
+        let settings = self.settings.map(|settings| settings.min_rect());
+        let console = self.console.min_rect();
+        ui.advance_cursor_after_rect(settings.map_or(console, |place| place.union(console)));
+    }
+}
+
+/// Without a `console_height`, the console goes down to the bottom of the window, with the field of
+/// the commands below it if the page has one.
+pub fn console(
+    ui: &mut Ui,
+    text: &str,
+    console_height: Option<&mut u32>,
+    process_name: ProcessName,
+    commands: bool,
+) {
+    let resizable = console_height.is_some();
+    let below = if commands {
+        height_txt_before_button(ui, &TextStyle::Body) + ui.spacing().item_spacing.y * 2.0
+    } else {
+        0.0
+    };
+    let mut left = (ui.available_height() - below).max(0.0) as u32;
+    let console_height = console_height.unwrap_or(&mut left);
     // The submenus of a tab share the height and the scroll position of its console.
     let shared = egui::Id::new(("console", process_name.to_string()));
     let shared = egui::UiBuilder::new().id(shared);
-    ui.scope_builder(shared, |ui| resizable_console(ui, text, console_height));
+    ui.scope_builder(shared, |ui| {
+        resizable_console(ui, text, console_height, resizable)
+    });
 }
 
-// The state of a console since it was last opened. It opens at the start and when the height in the
-// settings is reset. A console that a low window made smaller opens again once the window is higher.
+// The state of a console since it was last opened. It opens at the start and when it gets another
+// height: the one of a reset of the settings, or, beside the settings, the one of a resized window.
+// A console that a low window made smaller opens again once the window is higher.
 #[derive(Clone, Copy, Default)]
 struct Opened {
     times: u32,
@@ -43,7 +114,7 @@ struct Opened {
     window: u32,
 }
 
-fn resizable_console(ui: &mut Ui, text: &str, console_height: &mut u32) {
+fn resizable_console(ui: &mut Ui, text: &str, console_height: &mut u32, resizable: bool) {
     let nb_lines = num_lines(text);
     let id = ui.id().with("opened");
     let last: Opened = ui.data(|data| data.get_temp(id)).unwrap_or_default();
@@ -54,6 +125,7 @@ fn resizable_console(ui: &mut Ui, text: &str, console_height: &mut u32) {
     let times = last.times + u32::from(opens);
     let drawn = egui::Resize::default()
         .id_salt(times)
+        .resizable(resizable)
         .default_height(*console_height as f32)
         .min_width(ui.available_width())
         .max_width(ui.available_width())
@@ -205,7 +277,7 @@ mod tests {
     use crate::helper::xvb::PubXvbApi;
     use crate::helper::{Helper, Process, ProcessName};
     use egui::accesskit::{Role, TreeUpdate};
-    use egui::{Context, Event, Key, Modifiers, PointerButton, RawInput, pos2};
+    use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
@@ -226,6 +298,7 @@ mod tests {
         let mut output = ctx.run_ui(
             RawInput {
                 events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 960.0))),
                 ..Default::default()
             },
             |ui| draw(ui),
