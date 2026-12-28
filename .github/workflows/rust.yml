@@ -39,6 +39,11 @@ jobs:
     - uses: actions/checkout@v4
     - name: Clippy (fail on warnings)
       run: cargo clippy -- -D warnings
+    - name: Clippy of the tests and of the distro build (fail on warnings)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        cargo clippy --all-targets -- -D warnings
+        cargo clippy --features distro --all-targets -- -D warnings
   clippy-windows:
     runs-on: ubuntu-latest
     steps:
