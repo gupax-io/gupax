@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::miscs::width_txt;
 use egui::{Hyperlink, Image, Label, Separator, TextStyle, TextWrapMode, Ui};
 
 use crate::SPACE;
@@ -43,31 +44,35 @@ pub fn header_tab(
         ui.spacing_mut().item_spacing.x = 0.0;
         if one_line_center {
             let height_logo = 64.0;
-            let width_links = links
+            let width_links: Vec<f32> = links
                 .iter()
-                .map(|x| x.0.len() as f32 * ui.text_style_height(&TextStyle::Heading) / 2.0)
-                .collect::<Vec<f32>>();
-            let width_subtitle = subtitle.unwrap_or_default().len() as f32
-                * ui.text_style_height(&TextStyle::Body)
-                / 2.0;
+                .map(|x| width_txt(ui, x.0, &TextStyle::Heading))
+                .collect();
             let nb_txt = links.len() + if subtitle.is_some() { 1 } else { 0 };
             // width of separator depends of width of ui and number of texts
             let width_separator =
                 (ui.available_width() / ui.text_style_height(&TextStyle::Heading) * 4.0)
                     / nb_txt as f32;
-            // width available - logo and separator - total width of txt - separator for each text then divided by two
-            let border_width = (((ui.available_width()
-                - if logo.is_some() {
-                    height_logo + width_separator
-                } else {
-                    0.0
-                }
-                - width_links.iter().sum::<f32>()
-                - width_subtitle
-                - (nb_txt as f32 * width_separator))
-                + width_separator)
-                / 2.0)
-                .max(0.0);
+            let width_logo = if logo.is_some() {
+                height_logo + width_separator
+            } else {
+                0.0
+            };
+            let mut width_line = width_logo
+                + width_links.iter().sum::<f32>()
+                + (links.len() as f32 - 1.0) * width_separator;
+            let width_subtitle = subtitle.map_or(0.0, |subtitle| {
+                width_separator + width_txt(ui, subtitle, &TextStyle::Body)
+            });
+            // On a narrow page, the subtitle goes under the links.
+            let fits = width_line + width_subtitle <= ui.available_width();
+            let (subtitle, under) = if fits {
+                width_line += width_subtitle;
+                (subtitle, None)
+            } else {
+                (None, subtitle)
+            };
+            let border_width = ((ui.available_width() - width_line) / 2.0).max(0.0);
             ui.horizontal(|ui| {
                 ui.add_space(border_width);
                 if let Some(logo) = logo {
@@ -95,6 +100,11 @@ pub fn header_tab(
                     ui.add_sized([0.0, height_logo], Label::new(desc));
                 }
             });
+            if let Some(desc) = under {
+                ui.style_mut().override_text_style = Some(TextStyle::Body);
+                ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+                ui.vertical_centered(|ui| ui.label(desc));
+            }
         } else {
             // top down
             ui.vertical_centered(|ui| {

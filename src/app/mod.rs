@@ -1135,18 +1135,30 @@ pub struct Benchmark {
     pub high: f32,
     pub low: f32,
 }
-// The click on the button `label` that `tree` shows.
+// The click on the button, the checkbox or the radio button `label` that `tree` shows.
 #[cfg(test)]
 pub(crate) fn click_on(tree: &egui::accesskit::TreeUpdate, label: &str) -> egui::Event {
-    use egui::accesskit::{Action, ActionRequest, Role, TreeId};
+    use egui::accesskit::Role;
 
     let (button, _) = (tree.nodes.iter())
-        .find(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+        .filter(|(_, node)| {
+            matches!(
+                node.role(),
+                Role::Button | Role::CheckBox | Role::RadioButton
+            )
+        })
+        .find(|(_, node)| node.label() == Some(label))
         .unwrap();
+    click_node(*button)
+}
+#[cfg(test)]
+pub(crate) fn click_node(target_node: egui::accesskit::NodeId) -> egui::Event {
+    use egui::accesskit::{Action, ActionRequest, TreeId};
+
     egui::Event::AccessKitActionRequest(ActionRequest {
         action: Action::Click,
         target_tree: TreeId::ROOT,
-        target_node: *button,
+        target_node,
         data: None,
     })
 }

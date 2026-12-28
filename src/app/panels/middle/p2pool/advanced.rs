@@ -15,8 +15,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::app::panels::lines::{next_block, width_button};
 use crate::app::panels::middle::common::list_poolnode::{PoolNode, list_poolnode};
-use crate::app::panels::middle::common::state_edit_field::{StateTextEdit, slider_state_field};
+use crate::app::panels::middle::common::state_edit_field::StateTextEdit;
+use crate::app::panels::middle::common::state_edit_field::{
+    least_peers_and_log_width, peers_and_log_sliders,
+};
 use crate::disk::state::P2poolChain;
 use crate::miscs::height_txt_before_button;
 use crate::{
@@ -25,7 +29,7 @@ use crate::{
 };
 
 use crate::constants::*;
-use egui::{Button, Checkbox, Ui};
+use egui::{Button, Checkbox, TextStyle, Ui};
 use log::*;
 
 impl P2pool {
@@ -38,130 +42,93 @@ impl P2pool {
         debug!("P2Pool Tab | Rendering [Node List] elements");
         let mut incorrect_input = false; // This will disable [Add/Save] on bad input
         // [Monero node IP/RPC/ZMQ]
-        egui::ScrollArea::horizontal()
-            .id_salt("p2pool_horizontal")
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.group(|ui| {
-                        ui.vertical(|ui| {
-                            if !self.name_field(ui) {
-                                incorrect_input = true;
-                            }
-                            if !self.ip_field(ui) {
-                                incorrect_input = true;
-                            }
-                            if !self.rpc_port_field(ui) {
-                                incorrect_input = true;
-                            }
-                            if !self.zmq_port_field(ui) {
-                                incorrect_input = true;
-                            }
-                            if !self.stratum_port_field(ui) {
-                                incorrect_input = true;
-                            }
-                        });
-                        list_poolnode(
-                            ui,
-                            &mut (&mut self.name, &mut self.ip, &mut self.rpc, &mut self.zmq),
-                            &mut self.selected_node,
-                            node_vec,
-                            incorrect_input,
-                        );
-                    });
+        ui.horizontal_wrapped(|ui| {
+            ui.group(|ui| {
+                ui.vertical(|ui| {
+                    if !self.name_field(ui) {
+                        incorrect_input = true;
+                    }
+                    if !self.ip_field(ui) {
+                        incorrect_input = true;
+                    }
+                    if !self.rpc_port_field(ui) {
+                        incorrect_input = true;
+                    }
+                    if !self.zmq_port_field(ui) {
+                        incorrect_input = true;
+                    }
+                    if !self.stratum_port_field(ui) {
+                        incorrect_input = true;
+                    }
                 });
+                list_poolnode(
+                    ui,
+                    &mut (&mut self.name, &mut self.ip, &mut self.rpc, &mut self.zmq),
+                    &mut self.selected_node,
+                    node_vec,
+                    incorrect_input,
+                );
+            });
+        });
 
-                debug!("P2Pool Tab | Rendering [Main/Mini/Nano/Peers/Log] elements");
-                // [Main/Mini]
-                ui.horizontal(|ui| {
-                    // let height = height / 4.0;
-                    ui.group(|ui| {
-                        ui.vertical(|ui| {
-                            let height =
-                                height_txt_before_button(ui, &egui::TextStyle::Button) * 1.9;
-                            ui.horizontal(|ui| {
-                                let width = ((ui.available_width() / 4.0) - SPACE).max(80.0);
-                                if ui
-                                    .add_sized(
-                                        [width, height],
-                                        Button::selectable(
-                                            self.chain == P2poolChain::Main,
-                                            "P2Pool Main",
-                                        ),
-                                    )
-                                    .on_hover_text(P2POOL_MAIN)
-                                    .clicked()
-                                {
-                                    self.chain = P2poolChain::Main;
-                                }
-                                if ui
-                                    .add_sized(
-                                        [width, height],
-                                        Button::selectable(
-                                            self.chain == P2poolChain::Mini,
-                                            "P2Pool Mini",
-                                        ),
-                                    )
-                                    .on_hover_text(P2POOL_MINI)
-                                    .clicked()
-                                {
-                                    self.chain = P2poolChain::Mini;
-                                }
-                                if ui
-                                    .add_sized(
-                                        [width, height],
-                                        Button::selectable(
-                                            self.chain == P2poolChain::Nano,
-                                            "P2Pool Nano",
-                                        ),
-                                    )
-                                    .on_hover_text(P2POOL_NANO)
-                                    .clicked()
-                                {
-                                    self.chain = P2poolChain::Nano;
-                                }
-                            });
-                            debug!("P2Pool Tab | Rendering Backup host button");
-                            ui.group(|ui| {
-                                // [Backup host]
-                                ui.add_sized(
-                                    [(ui.available_width() / 2.0) - (SPACE * 2.0), height],
-                                    Checkbox::new(&mut self.backup_host, "Backup host"),
-                                )
-                                .on_hover_text(P2POOL_BACKUP_HOST_ADVANCED);
-                            });
-                        });
+        debug!("P2Pool Tab | Rendering [Main/Mini/Nano/Peers/Log] elements");
+        // [Main/Mini]
+        ui.horizontal_wrapped(|ui| {
+            // let height = height / 4.0;
+            ui.group(|ui| {
+                ui.vertical(|ui| {
+                    let height = height_txt_before_button(ui, &egui::TextStyle::Button) * 1.9;
+                    ui.horizontal(|ui| {
+                        let text = width_button(ui, "P2Pool Main", &TextStyle::Body);
+                        let width = ((ui.available_width() / 4.0) - SPACE).max(text);
+                        // The buttons get narrower when that keeps the sliders beside them.
+                        let left = ui.available_width() - least_peers_and_log_width(ui);
+                        // egui rounds the width of a widget up.
+                        let beside = (left / 3.0 - ui.spacing().item_spacing.x).floor();
+                        let width = if beside < text {
+                            width
+                        } else {
+                            width.min(beside)
+                        };
+                        let chains = [
+                            (P2poolChain::Main, "P2Pool Main", P2POOL_MAIN),
+                            (P2poolChain::Mini, "P2Pool Mini", P2POOL_MINI),
+                            (P2poolChain::Nano, "P2Pool Nano", P2POOL_NANO),
+                        ];
+                        for (chain, text, help) in chains {
+                            let button = Button::selectable(self.chain == chain, text);
+                            let button = ui.add_sized([width, height], button);
+                            if button.on_hover_text(help).clicked() {
+                                self.chain = chain;
+                            }
+                        }
                     });
-                    // [Out/In Peers] + [Log Level]
+                    debug!("P2Pool Tab | Rendering Backup host button");
                     ui.group(|ui| {
-                        ui.vertical(|ui| {
-                            ui.add_space(SPACE);
-                            slider_state_field(
-                                ui,
-                                "Out peers [2-450]:",
-                                P2POOL_OUT,
-                                &mut self.out_peers,
-                                2..=450,
-                            );
-                            ui.add_space(SPACE);
-                            slider_state_field(
-                                ui,
-                                "In peers  [2-450]:",
-                                P2POOL_IN,
-                                &mut self.in_peers,
-                                2..=450,
-                            );
-                            ui.add_space(SPACE);
-                            slider_state_field(
-                                ui,
-                                "Log level [ 0-6 ]:",
-                                P2POOL_LOG,
-                                &mut self.log_level,
-                                0..=6,
-                            );
-                        })
+                        // [Backup host]
+                        ui.add_sized(
+                            [(ui.available_width() / 2.0) - (SPACE * 2.0), height],
+                            Checkbox::new(&mut self.backup_host, "Backup host"),
+                        )
+                        .on_hover_text(P2POOL_BACKUP_HOST_ADVANCED);
                     });
                 });
             });
+            // [Out/In Peers] + [Log Level]
+            next_block(ui, least_peers_and_log_width(ui));
+            ui.group(|ui| {
+                ui.vertical(|ui| {
+                    peers_and_log_sliders(
+                        ui,
+                        &mut self.out_peers,
+                        &mut self.in_peers,
+                        &mut self.log_level,
+                        P2POOL_LOG_LEVEL_MAX,
+                        P2POOL_LOG,
+                    );
+                })
+            });
+        });
     }
     fn name_field(&mut self, ui: &mut Ui) -> bool {
         StateTextEdit::new(ui)
