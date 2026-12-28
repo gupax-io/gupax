@@ -2207,6 +2207,38 @@ fn open_list_of_saved_nodes_is_as_wide_as_its_button() {
 }
 
 #[test]
+fn uptime_of_a_process_stands_on_one_line() {
+    let screen = Screen::drawn(
+        &mut app_on_status(SubmenuStatus::Processes),
+        LARGEST,
+        draw_page,
+    );
+    let uptimes = screen
+        .lines
+        .iter()
+        .filter(|line| line.starts_with("0 second"));
+    assert_eq!(uptimes.count(), 5, "{:?}", screen.lines);
+}
+
+#[test]
+fn process_with_a_long_address_keeps_the_width_of_its_column() {
+    let mut app = app_on_status(SubmenuStatus::Processes);
+    let widest = |app: &mut App| {
+        let screen = Screen::drawn(app, LARGEST, draw_page);
+        let widths = screen.frames.iter().map(|frame| frame.width());
+        widths.fold(0.0, f32::max)
+    };
+    let before = widest(&mut app);
+    app.p2pool.lock().unwrap().state = ProcessState::Alive;
+    app.p2pool_api.lock().unwrap().current_node = Some(Node {
+        ip: LONG_ADDRESS.to_owned(),
+        rpc: "18081".to_owned(),
+        zmq: "18083".to_owned(),
+    });
+    assert_eq!(widest(&mut app), before);
+}
+
+#[test]
 fn advanced_settings_fit_the_width_of_a_window_of_1000_pixels_at_scale_2() {
     let mut app = app_on_settings(SubmenuGupax::Advanced);
     let screen = Screen::drawn(&mut app, NARROW, draw_page);
