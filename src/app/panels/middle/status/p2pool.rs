@@ -345,7 +345,7 @@ impl Status {
                     }
                     // The slider fills the line beside its number. It goes to the next line when
                     // the room left for it is smaller than the number.
-                    let number = width_beside_slider(ui, "999.999 KH/s", "");
+                    let number = width_beside_slider(ui, "999.999 KH/s");
                     next_separated_block(ui, number * 2.0);
                     ui.add_enabled_ui(self.manual_hash, |ui| {
                         let room = ui.available_size_before_wrap().x - number;

@@ -2116,25 +2116,64 @@ fn frames_of_the_columns_end_together() {
     assert_eq!(ends, [2; 4]);
 }
 
-#[test]
-fn manual_xvb_mode_is_whole_in_the_smallest_window() {
-    assert_eq!(xvb_texts_cut(XvbModeChoice::ManualXvb), [] as [&str; 0]);
+fn columns_of_xvb(width: f32) -> usize {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+    let titles = screen.named(&["Donation", "Algorithm"]).into_iter();
+    places(titles.map(|title| title.2.left()))
 }
 
 #[test]
-fn donation_levels_line_up_in_columns_in_the_smallest_window() {
+fn labels_stand_level_with_their_settings() {
     let mut app = app_on_simple(Tab::Xvb, false);
-    app.state.xvb.mode = XvbModeChoice::ManualDonationLevel;
-    let (shapes, _) = painted(&mut app, vec2(SMALLEST.x, LARGEST.y), draw_page);
-    let levels = ["Donor", "Donor VIP", "Donor Whale", "Donor Mega"];
-    let lefts = levels.map(|level| {
-        let mut texts = shapes.iter().filter_map(|shape| match shape {
-            Shape::Text(text) if text.galley.text() == level => Some(text.pos.x),
-            _ => None,
-        });
-        texts.next().unwrap()
+    app.state.xvb.mode = XvbModeChoice::ManualXvb;
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let middle = |name| screen.named(&[name])[0].2.center().y;
+    let gaps = [("Mode", "Manual Xvb"), ("Unit", "Hash")];
+    let gaps = gaps.map(|(label, setting)| (middle(label) - middle(setting)).abs().round());
+    assert_eq!(gaps, [0.0; 2]);
+}
+
+// The number of settings that a screen reader announces without a name.
+fn settings_without_a_name(mut app: App) -> usize {
+    let page = draw_frame(&context(), vec2(DEFAULT.x, LARGEST.y), vec![], |ui| {
+        draw_page(&mut app, ui)
     });
-    assert_eq!(lefts[..2], lefts[2..]);
+    let settings = [
+        Role::TextInput,
+        Role::MultilineTextInput,
+        Role::ComboBox,
+        Role::Slider,
+    ];
+    let nodes = page.nodes.iter().map(|(_, node)| node);
+    let settings = nodes.filter(|node| settings.contains(&node.role()));
+    let unnamed = settings.filter(|node| node.label().is_none() && node.labelled_by().is_empty());
+    unnamed.count()
+}
+
+#[test]
+fn settings_have_a_name_for_a_screen_reader() {
+    let mut xvb = app_on_simple(Tab::Xvb, false);
+    xvb.state.xvb.mode = XvbModeChoice::ManualXvb;
+    let others = [
+        app_on_p2pool(SubmenuP2pool::Crawler),
+        app_on_settings(SubmenuGupax::Advanced),
+        xvb,
+    ];
+    assert_eq!(others.map(settings_without_a_name), [0; 3]);
+    // The field of the commands under the console has a hint and no name.
+    assert_eq!(pages_of_settings().map(settings_without_a_name), [1; 4]);
+}
+
+#[test]
+fn settings_of_xvb_stand_side_by_side_while_there_is_room() {
+    let columns = [900.0, DEFAULT.x, 1900.0].map(columns_of_xvb);
+    assert_eq!(columns, [1, 2, 2]);
+}
+
+#[test]
+fn manual_xvb_mode_is_whole_in_the_smallest_window() {
+    assert_eq!(xvb_texts_cut(XvbModeChoice::ManualXvb), [] as [&str; 0]);
 }
 
 #[test]
@@ -2149,8 +2188,8 @@ fn dragged_amount_of_a_manual_donation_applies_at_once() {
     app.state.xvb.mode = XvbModeChoice::ManualXvb;
     let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
     let sliders = screen.of_role(Role::Slider).into_iter();
-    // The buffer has a shorter slider.
-    let amount = sliders.max_by(|a, b| a.2.width().total_cmp(&b.2.width()));
+    // The other sliders are in the column on the right.
+    let amount = sliders.min_by(|a, b| a.2.left().total_cmp(&b.2.left()));
     let slider = amount.unwrap().2;
     drag(&mut app, slider.center(), vec2(50.0, 0.0), draw_page);
     let amount = app.state.xvb.manual_xvb_slider_amount;
@@ -2280,6 +2319,62 @@ fn unit_of_a_manual_donation_applies_at_once_to_its_own_amount() {
 }
 
 #[test]
+fn amount_of_a_manual_donation_names_the_pool_that_gets_it() {
+    let names = [XvbModeChoice::ManualXvb, XvbModeChoice::ManualP2pool].map(|mode| {
+        let mut app = app_on_simple(Tab::Xvb, false);
+        app.state.xvb.mode = mode;
+        let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+        ["For XvB", "For P2Pool"].map(|name| screen.widgets.iter().any(|w| w.1.starts_with(name)))
+    });
+    assert_eq!(names, [[true, false], [false, true]]);
+}
+
+#[test]
+fn settings_of_a_manual_donation_keep_their_place_with_every_unit() {
+    use ManualDonationMetric::{Hash, Kilo, Mega};
+    let lefts = [Hash, Kilo, Mega].map(|unit| {
+        let mut app = app_on_simple(Tab::Xvb, false);
+        app.state.xvb.mode = XvbModeChoice::ManualP2pool;
+        app.state.xvb.manual_p2pool_donation_metric = unit;
+        let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+        screen.of_role(Role::ComboBox)[0].2.left()
+    });
+    assert_eq!(lefts, [lefts[0]; 3]);
+}
+
+fn p2pool_buffer_greyed_out(mode: XvbModeChoice) -> [bool; 1] {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = mode;
+    Screen::drawn(&mut app, DEFAULT, draw_page).greyed_out(["P2Pool buffer"])
+}
+
+#[test]
+fn p2pool_buffer_is_greyed_out_in_the_manual_modes() {
+    use XvbModeChoice::{Auto, Hero, ManualDonationLevel, ManualP2pool, ManualXvb};
+    let automatic = [Auto, Hero].map(p2pool_buffer_greyed_out);
+    let manual = [ManualXvb, ManualP2pool, ManualDonationLevel].map(p2pool_buffer_greyed_out);
+    assert_eq!((automatic, manual), ([[false]; 2], [[true]; 3]));
+}
+
+#[test]
+fn settings_of_the_xvb_algorithm_apply_at_once() {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let mut sliders = screen.of_role(Role::Slider);
+    sliders.sort_by(|a, b| a.2.top().total_cmp(&b.2.top()));
+    let [buffer, timeframe] = [0, 1].map(|nr| sliders[nr].2.center());
+    drag(&mut app, buffer, vec2(-50.0, 0.0), draw_page);
+    drag(&mut app, timeframe, vec2(50.0, 0.0), draw_page);
+    click(&mut app, "Watch P2Pool Sidechain HR", draw_page);
+    let running = app.xvb_api.lock().unwrap().algo_config.clone();
+    assert_eq!(running, app.state.xvb.algo_config);
+    // They begin at 25 %, 5 minutes and off.
+    assert!(running.p2pool_buffer < 25, "{running:?}");
+    assert!(running.timeframe.as_secs() > 300, "{running:?}");
+    assert!(running.p2pool_watch_sidechain);
+}
+
+#[test]
 fn xvb_statistics_fit_the_width_of_the_smallest_window() {
     let window = vec2(SMALLEST.x, LARGEST.y);
     let screen = Screen::drawn(&mut app_on_simple(Tab::Xvb, true), window, draw_page);
@@ -2290,19 +2385,23 @@ fn xvb_statistics_fit_the_width_of_the_smallest_window() {
 fn slider_of_a_manual_donation_stays_short_in_a_large_window() {
     let mut app = app_on_simple(Tab::Xvb, false);
     app.state.xvb.mode = XvbModeChoice::ManualXvb;
-    let screen = Screen::drawn(&mut app, LARGEST, draw_page);
+    // In a larger window, the console takes the room of the settings.
+    let screen = Screen::drawn(&mut app, vec2(2300.0, LARGEST.y), draw_page);
     let sliders = screen.of_role(Role::Slider).into_iter();
     let longest = sliders.map(|slider| slider.2.width()).fold(0.0, f32::max);
-    assert!(longest < 400.0, "{longest}");
+    let most = crate::app::panels::sections::MAX_SETTING_WIDTH;
+    assert!(longest <= most, "{longest}");
 }
 
 #[test]
-fn donation_levels_stand_on_one_line_in_the_default_window() {
+fn donation_levels_line_up_on_two_lines() {
     let mut app = app_on_simple(Tab::Xvb, false);
     app.state.xvb.mode = XvbModeChoice::ManualDonationLevel;
     let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
-    let levels = ["Donor", "Donor VIP", "Donor Whale", "Donor Mega"];
-    assert_eq!(screen.lines_of(&levels), 1);
+    let levels = screen.named(&["Donor", "Donor VIP", "Donor Whale", "Donor Mega"]);
+    let corners = levels.iter().map(|level| level.2.min);
+    let lines = places(corners.clone().map(|corner| corner.y));
+    assert_eq!([lines, places(corners.map(|corner| corner.x))], [2, 2]);
 }
 
 #[test]
