@@ -203,3 +203,89 @@ pub fn client_with(client: reqwest::Client) -> ClientWithMiddleware {
 pub fn height_txt_before_button(ui: &Ui, style: &TextStyle) -> f32 {
     ui.style().spacing.button_padding.y * 2.0 + ui.text_style_height(style)
 }
+fn line_width_in(ui: &Ui, font: &egui::FontId) -> f32 {
+    // Gupax draws text in monospace fonts.
+    let char_width = ui.ctx().fonts_mut(|fonts| fonts.glyph_width(font, '0'));
+    TEXT_LINE_CHARS as f32 * char_width
+}
+
+/// Lays out `text` on lines of [`TEXT_LINE_CHARS`] characters, or of the width left if it is less.
+pub fn wrapped(ui: &Ui, text: impl Into<egui::WidgetText>) -> Arc<egui::Galley> {
+    let (font, valign) = (egui::FontSelection::Default, ui.text_valign());
+    let job = text.into().into_layout_job(ui.style(), font, valign);
+    let mut job = Arc::unwrap_or_clone(job);
+    let line = line_width_in(ui, &job.sections[0].format.font_id);
+    job.wrap.max_width = line.min(ui.available_width());
+    job.halign = ui.layout().horizontal_placement();
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrapped;
+    use egui::{Align, Context, Direction, Layout, RawInput, RichText, Shape, TextStyle, vec2};
+
+    // Length of the longest line of a label, in characters of its `style`. The label is in an
+    // area as wide as `chars` characters of the default style.
+    fn label_chars(text: &str, style: TextStyle, chars: f32, layout: Layout) -> f32 {
+        let ctx = Context::default();
+        crate::inits::init_text_styles(&ctx, 1.0);
+        let mut char_width = 0.0;
+        let output = ctx.run_ui(RawInput::default(), |ui| {
+            let glyph = |style: &TextStyle| {
+                let font = style.resolve(ui.style());
+                ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'))
+            };
+            char_width = glyph(&style);
+            let area = vec2(chars * glyph(&TextStyle::Body), ui.available_height());
+            ui.allocate_ui_with_layout(area, layout, |ui| {
+                let text = RichText::new(text).text_style(style.clone());
+                ui.label(wrapped(ui, text));
+            });
+        });
+        let galley = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+            Shape::Text(text) => Some(text.galley.size().x),
+            _ => None,
+        };
+        let width = output.shapes.iter().find_map(galley).unwrap();
+        output.drop_without_applying_deltas();
+        width / char_width
+    }
+
+    #[test]
+    fn a_label_in_a_wide_area_wraps_at_70_characters() {
+        let layout = Layout::top_down(Align::Min);
+        let width = label_chars(&"a ".repeat(100), TextStyle::Body, 200.0, layout);
+        assert_eq!(width.round(), 70.0);
+    }
+
+    #[test]
+    fn a_label_in_a_narrower_area_wraps_at_its_edge() {
+        let layout = Layout::top_down(Align::Min);
+        let width = label_chars(&"a ".repeat(100), TextStyle::Body, 30.5, layout);
+        assert_eq!(width.round(), 30.0);
+    }
+
+    #[test]
+    fn a_label_in_a_row_wraps_at_70_characters() {
+        let layout = Layout::left_to_right(Align::Min);
+        let width = label_chars(&"a ".repeat(100), TextStyle::Body, 200.0, layout);
+        assert_eq!(width.round(), 70.0);
+    }
+
+    #[test]
+    fn a_heading_label_wraps_at_70_of_its_characters() {
+        let layout = Layout::top_down(Align::Min);
+        let width = label_chars(&"a ".repeat(100), TextStyle::Heading, 200.0, layout);
+        assert_eq!(width.round(), 70.0);
+    }
+
+    #[test]
+    fn a_label_in_a_sized_area_keeps_the_spaces_of_its_lines() {
+        // Two words of 30 characters fill the first line, the third goes to the next.
+        let text = ["0".repeat(30), "0".repeat(30), "0".repeat(30)].join(" ");
+        let layout = Layout::centered_and_justified(Direction::TopDown);
+        let width = label_chars(&text, TextStyle::Body, 200.0, layout);
+        assert_eq!(width.round(), 61.0);
+    }
+}

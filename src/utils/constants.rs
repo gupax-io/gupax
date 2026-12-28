@@ -41,6 +41,8 @@ pub const APP_DEFAULT_CONSOLE_HEIGHT: u32 = 360;
 pub const APP_MIN_SCALE: f32 = 0.1;
 pub const APP_MAX_SCALE: f32 = 2.0;
 pub const APP_DEFAULT_SCALE: f32 = 1.0;
+// Maximum length of a line of displayed text.
+pub const TEXT_LINE_CHARS: usize = 70;
 
 // Use macOS shaped icon for macOS
 #[cfg(target_os = "macos")]
