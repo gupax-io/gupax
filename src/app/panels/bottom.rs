@@ -9,6 +9,7 @@ use crate::disk::state::{Gupax, GupaxTheme, State};
 use crate::helper::node::{CheckLocalOutsideNode, spawn_local_outside_checker};
 use crate::helper::xvb::algorithm::XvbMode;
 use crate::helper::{Helper, ProcessName, ProcessState};
+use crate::miscs::DisabledHover;
 use crate::utils::constants::*;
 use crate::utils::errors::{ErrorButtons, ErrorFerris, NodeLaunch};
 use crate::utils::macros::sleep;
@@ -250,7 +251,7 @@ impl crate::app::App {
             } else if process.alive {
                 ui.add_enabled_ui(false, |ui| {
                     ui.add_sized(size, Button::new("▶"))
-                        .on_disabled_hover_text(start_msg)
+                        .on_disabled_hover_text_in_view(start_msg)
                 });
                 ui.add(Separator::default().grow(0.0));
                 if key.is_down() && !wants_input
@@ -266,7 +267,7 @@ impl crate::app::App {
                 let restart = ui.add_enabled_ui(restartable, |ui| {
                     let button = ui.add_sized(size, Button::new("⟲"));
                     let button = button.on_hover_text(restart_msg);
-                    button.on_disabled_hover_text(NODE_RESTART_DETECTED).clicked()
+                    button.on_disabled_hover_text_in_view(NODE_RESTART_DETECTED).clicked()
                 });
                 if restart.inner || restartable && key.is_up() && !wants_input {
                     let _ = self.og.lock().unwrap().update_absolute_path();
@@ -327,7 +328,7 @@ impl crate::app::App {
                         || ui
                             .add_sized(size, Button::new(RichText::new("▶").color(color)))
                             .on_hover_text(start_msg)
-                            .on_disabled_hover_text(text_err)
+                            .on_disabled_hover_text_in_view(text_err)
                             .clicked()
                     {
                         // check if process is running outside of Gupax, warn about it and do not start it.
@@ -462,10 +463,10 @@ impl crate::app::App {
                     ui.add(Separator::default().grow(0.0));
                 ui.add_enabled_ui(false, |ui| {
                     ui.add_sized(size, Button::new("⏹"))
-                        .on_disabled_hover_text(stop_msg);
+                        .on_disabled_hover_text_in_view(stop_msg);
                     ui.add(Separator::default().grow(0.0));
                     ui.add_sized(size, Button::new("⟲"))
-                        .on_disabled_hover_text(restart_msg);
+                        .on_disabled_hover_text_in_view(restart_msg);
                     ui.add(Separator::default().grow(0.0));
                 });
             }
@@ -777,7 +778,7 @@ fn waiting_actions(
 ) {
     ui.add_enabled_ui(false, |ui| {
         ui.add_sized(size, Button::new("▶"))
-            .on_disabled_hover_text(process.run_middle_msg());
+            .on_disabled_hover_text_in_view(process.run_middle_msg());
     });
     ui.add(Separator::default().grow(0.0));
     ui.add_enabled_ui(process.cancelable, |ui| {
@@ -785,7 +786,7 @@ fn waiting_actions(
             || ui
                 .add_sized(size, Button::new("⏹"))
                 .on_hover_text(format!("Stop {}", process.name))
-                .on_disabled_hover_text(process.run_middle_msg())
+                .on_disabled_hover_text_in_view(process.run_middle_msg())
                 .clicked()
         {
             stop();
@@ -794,7 +795,7 @@ fn waiting_actions(
     ui.add(Separator::default().grow(0.0));
     ui.add_enabled_ui(false, |ui| {
         ui.add_sized(size, Button::new("⟲"))
-            .on_disabled_hover_text(process.run_middle_msg());
+            .on_disabled_hover_text_in_view(process.run_middle_msg());
     });
 }
 

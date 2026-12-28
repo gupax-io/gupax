@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::miscs::DisabledHover;
 use std::sync::{Arc, Mutex};
 
 use egui::{
@@ -277,7 +278,7 @@ impl Status {
                     if ui
                         .add_enabled(enabled, Button::new("Refresh"))
                         .on_hover_text(STATUS_SUBMENU_REFRESH)
-                        .on_disabled_hover_text(disabled_reason)
+                        .on_disabled_hover_text_in_view(disabled_reason)
                         .clicked()
                     {
                         payout_sync::start(&mut api, gupax_p2pool_api);

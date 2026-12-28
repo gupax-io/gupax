@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::miscs::DisabledHover;
 use egui::{Checkbox, TextStyle, Ui, vec2};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
@@ -254,7 +255,7 @@ impl XmrigProxy {
             }
         })
         .response
-        .on_disabled_hover_text("Start the proxy to enable this button");
+        .on_disabled_hover_text_in_view("Start the proxy to enable this button");
         if alive && *port_reachable.lock().unwrap() {
             ui.label("Proxy port is reachable from outside the local network");
         } else {

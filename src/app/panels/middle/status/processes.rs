@@ -1,3 +1,4 @@
+use crate::miscs::DisabledHover;
 use egui::{Label, ScrollArea, Ui, Vec2};
 use std::sync::{Arc, Mutex};
 
@@ -162,7 +163,7 @@ fn p2pool(
     ui.add_enabled_ui(p2pool_alive, |ui| {
         ui.label(RichText::new("[P2Pool]").text_style(TextStyle::Heading))
             .on_hover_text("P2Pool is online")
-            .on_disabled_hover_text("P2Pool is offline");
+            .on_disabled_hover_text_in_view("P2Pool is offline");
         ui.style_mut().override_text_style = Some(TextStyle::Small);
         let api = p2pool_api.lock().unwrap();
         ui.label(RichText::new("Uptime").underline())
@@ -242,7 +243,7 @@ fn xmrig_proxy(
     ui.add_enabled_ui(xmrig_proxy_alive, |ui| {
         ui.label(RichText::new("[XMRig-Proxy]").text_style(TextStyle::Heading))
             .on_hover_text("XMRig-Proxy is online")
-            .on_disabled_hover_text("XMRig-Proxy is offline");
+            .on_disabled_hover_text_in_view("XMRig-Proxy is offline");
         let api = xmrig_proxy_api.lock().unwrap();
         ui.label(RichText::new("Uptime").underline())
             .on_hover_text(STATUS_XMRIG_PROXY_UPTIME);
@@ -287,7 +288,7 @@ fn xmrig(
                 .text_style(TextStyle::Heading),
         )
         .on_hover_text("XMRig is online")
-        .on_disabled_hover_text("XMRig is offline");
+        .on_disabled_hover_text_in_view("XMRig is offline");
         let api = xmrig_api.lock().unwrap();
         ui.label(RichText::new("Uptime").underline())
             .on_hover_text(STATUS_XMRIG_UPTIME);
@@ -341,7 +342,7 @@ fn xvb(ui: &mut Ui, xvb_alive: bool, xvb_api: &Arc<Mutex<PubXvbApi>>) {
         // ui.set_min_size(min_size);
         ui.label(RichText::new("[XvB Raffle]").text_style(TextStyle::Heading))
             .on_hover_text("XvB API stats")
-            .on_disabled_hover_text("No data received from XvB API");
+            .on_disabled_hover_text_in_view("No data received from XvB API");
         // [Round Type]
         ui.label(RichText::new("Round Type").underline())
             .on_hover_text(STATUS_XVB_ROUND_TYPE);
@@ -399,7 +400,7 @@ fn node(ui: &mut Ui, node_alive: bool, node_api: &Arc<Mutex<PubNodeApi>>) {
     ui.add_enabled_ui(node_alive, |ui| {
         ui.label(RichText::new("[Node]").text_style(TextStyle::Heading))
             .on_hover_text("Node is online")
-            .on_disabled_hover_text("Node is offline");
+            .on_disabled_hover_text_in_view("Node is offline");
         let api = node_api.lock().unwrap();
         ui.label(RichText::new("Uptime").underline())
             .on_hover_text(STATUS_NODE_UPTIME);

@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::helper::xvb::algorithm::{ManualDonationLevel, XvbModeChoice};
+use crate::miscs::DisabledHover;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -237,7 +238,7 @@ impl crate::disk::state::Xvb {
                 api.lock().unwrap().algo_config.p2pool_buffer = self.algo_config.p2pool_buffer;
             }
 
-            }).response.on_disabled_hover_text(XVB_P2POOL_BUFFER);
+            }).response.on_disabled_hover_text_in_view(XVB_P2POOL_BUFFER);
 
          ui.add_space(SPACE);
          // p2pool sidechain HR or stratum data
@@ -306,8 +307,7 @@ impl crate::disk::state::Xvb {
                     };
                     stat_box(ui, XVB_ROUND_TYPE_FIELD, &round, height_column);
                     }).response
-                                .on_disabled_hover_text(
-                                    "You do not yet have a share in the PPLNS Window.",
+                                .on_disabled_hover_text_in_view("You do not yet have a share in the PPLNS Window.",
                                 );
                     stat_box(ui, XVB_WINNER_FIELD,
 if priv_stats.win_current {
@@ -338,7 +338,7 @@ if priv_stats.win_current {
                             });
                     })
                         .response
-                        .on_disabled_hover_text("Algorithm is not running.");
+                        .on_disabled_hover_text_in_view("Algorithm is not running.");
                 // indicators
                     })
                 });
