@@ -520,6 +520,21 @@ impl Screen {
         self.lines.iter().filter(part).count()
     }
 
+    // The number of separators between `name` and the right border of the frame around it.
+    fn separators_after(&self, name: &str) -> usize {
+        let widget = self.named(&[name])[0].2;
+        // A button has a frame of its own on its edges: this looks for a larger one.
+        let around = |frame: &&Rect| frame.contains_rect(widget.expand(2.0));
+        let smallest = |a: &&Rect, b: &&Rect| a.area().total_cmp(&b.area());
+        let frame = self.frames.iter().filter(around).min_by(smallest).unwrap();
+        let after = |line: &&[Pos2; 2]| {
+            let middle = (line[0].y + line[1].y) / 2.0;
+            let x = line[0].x;
+            x > widget.right() && x < frame.right() && frame.y_range().contains(middle)
+        };
+        self.separators.iter().filter(after).count()
+    }
+
     fn cut(&self) -> Vec<&str> {
         let texts = self.widgets.iter().filter(|w| !w.1.is_empty());
         self.cut_of(&texts.collect::<Vec<_>>())
@@ -1230,6 +1245,8 @@ pages! {
     advanced_node_tab: app_on_simple(Tab::Node, false);
     simple_p2pool_tab: app_on_p2pool(SubmenuP2pool::Simple);
     advanced_p2pool_tab: app_on_p2pool(SubmenuP2pool::Advanced);
+    p2pool_crawler: app_on_p2pool(SubmenuP2pool::Crawler);
+    p2pool_crawler_with_found_nodes: app_with_found_nodes();
     simple_xmrig_tab: app_on_simple(Tab::Xmrig, true);
     advanced_xmrig_tab: app_on_simple(Tab::Xmrig, false);
     simple_proxy_tab: app_on_simple(Tab::XmrigProxy, true);
@@ -1644,6 +1661,14 @@ fn options_of_the_node_change_their_own_setting() {
 }
 
 #[test]
+fn options_of_the_crawler_change_their_own_setting() {
+    let names = ["Auto-ping", "Backup host", "Auto-Switch to Local Node"];
+    let settings = ["auto_ping", "backup_host", "prefer_local_node"];
+    let app = || app_on_p2pool(SubmenuP2pool::Crawler);
+    assert_eq!(settings_of(app, names), settings);
+}
+
+#[test]
 fn tls_options_change_their_own_setting() {
     let names = ["TLS Connection", "Keepalive"];
     let xmrig = || app_on_simple(Tab::Xmrig, false);
@@ -1700,6 +1725,12 @@ fn peers_sliders_show_their_own_setting() {
     let node = app_on_simple(Tab::Node, false);
     let p2pool = app_on_p2pool(SubmenuP2pool::Advanced);
     assert_eq!([node, p2pool].map(slider_numbers), [["11", "22", "3"]; 2]);
+}
+
+#[test]
+fn crawler_sliders_show_their_own_setting() {
+    let app = app_on_p2pool(SubmenuP2pool::Crawler);
+    assert_eq!(slider_numbers(app), ["11", "2", "3", "44"]);
 }
 
 #[test]
@@ -1800,6 +1831,32 @@ fn simple_p2pool_tab_is_reachable_in_the_smallest_window_at_scale_2() {
     assert_eq!(screen.out_of_reach(), (0, 0));
 }
 
+// The options of the P2Pool crawler in a window of `width`, high enough to show them.
+fn crawler_options(width: f32) -> Screen {
+    let mut app = app_on_p2pool(SubmenuP2pool::Crawler);
+    Screen::tab(&mut app, vec2(width, 1600.0))
+}
+
+#[test]
+fn p2pool_crawler_options_stand_between_separators_in_a_window_of_the_default_width() {
+    assert_eq!(crawler_options(DEFAULT.x).separators_after("Auto-ping"), 2);
+}
+
+const CRAWLER_OPTIONS: [&str; 3] = ["Auto-ping", "Backup host", "Auto-Switch to Local Node"];
+
+#[test]
+fn p2pool_crawler_options_are_whole_in_a_window_of_the_smallest_width() {
+    let screen = crawler_options(SMALLEST.x);
+    assert_eq!(screen.named(&CRAWLER_OPTIONS).len(), 3);
+    assert_eq!(screen.cut_among(&CRAWLER_OPTIONS), [] as [&str; 0]);
+}
+
+#[test]
+fn p2pool_crawler_options_share_one_line_as_soon_as_they_fit_it() {
+    let screen = crawler_options(700.0);
+    assert_eq!(screen.lines_of(&CRAWLER_OPTIONS), 1);
+}
+
 // The P2Pool crawler once the nodes 10.0.0.1, 10.0.0.2 and 10.0.0.3 answered a ping, with the
 // second selected.
 fn app_with_found_nodes() -> App {
@@ -1814,6 +1871,69 @@ fn app_with_found_nodes() -> App {
     app.ping.lock().unwrap().nodes.extend(nodes);
     app.ping.lock().unwrap().pinged = true;
     app
+}
+
+const NODE_BUTTONS: [&str; 5] = [
+    "Select random node",
+    "Select fastest node",
+    "Ping remote nodes",
+    "⬅ Last",
+    "Next ➡",
+];
+
+// The found nodes in a window of `width`, high enough to show their buttons.
+fn found_nodes(width: f32) -> Screen {
+    Screen::tab(&mut app_with_found_nodes(), vec2(width, 1600.0))
+}
+
+#[test]
+fn p2pool_crawler_node_buttons_are_whole_in_a_window_of_the_smallest_width() {
+    let screen = found_nodes(SMALLEST.x);
+    assert_eq!(screen.named(&NODE_BUTTONS).len(), 5);
+    assert_eq!(screen.cut_among(&NODE_BUTTONS), [] as [&str; 0]);
+}
+
+#[test]
+fn p2pool_crawler_node_buttons_stand_on_one_line_in_a_window_of_the_default_width() {
+    let screen = found_nodes(DEFAULT.x);
+    assert_eq!(screen.lines_of(&NODE_BUTTONS), 1);
+    assert_eq!(screen.cut_among(&NODE_BUTTONS), [] as [&str; 0]);
+}
+
+fn node_after_click(name: &str) -> String {
+    let mut app = app_with_found_nodes();
+    click(&mut app, name, draw_page);
+    app.state
+        .p2pool
+        .selected_remote_node
+        .unwrap()
+        .ip
+        .to_string()
+}
+
+#[test]
+fn select_fastest_node_button_selects_the_first_node() {
+    assert_eq!(node_after_click("Select fastest node"), "10.0.0.1");
+}
+
+#[test]
+fn last_button_selects_the_node_before() {
+    assert_eq!(node_after_click("⬅ Last"), "10.0.0.1");
+}
+
+#[test]
+fn next_button_selects_the_node_after() {
+    assert_eq!(node_after_click("Next ➡"), "10.0.0.3");
+}
+
+#[test]
+fn local_node_option_of_the_p2pool_crawler_applies_at_once() {
+    let mut app = app_on_p2pool(SubmenuP2pool::Crawler);
+    let before = app.p2pool_api.lock().unwrap().prefer_local_node;
+    app.state.p2pool.prefer_local_node = before;
+    click(&mut app, "Auto-Switch to Local Node", draw_page);
+    assert_eq!(app.state.p2pool.prefer_local_node, !before);
+    assert_eq!(app.p2pool_api.lock().unwrap().prefer_local_node, !before);
 }
 
 #[test]
@@ -1929,6 +2049,25 @@ fn advanced_xvb_settings_fit_the_width_of_a_window_of_1000_pixels_at_scale_2() {
     assert!(!screen.page_scrolls_sideways());
 }
 
+const LONG_ADDRESS: &str = "2001:db8:1111:2222:3333:4444:5555:6666";
+
+fn app_with_a_long_address() -> App {
+    let mut app = app_on_p2pool(SubmenuP2pool::Crawler);
+    app.state.p2pool.selected_remote_node = Some(RemoteNode {
+        ip: LONG_ADDRESS.parse().unwrap(),
+        rpc: 18081,
+        zmq: 18083,
+        ms: 0,
+    });
+    app
+}
+
+#[test]
+fn node_with_a_long_address_fits_the_width_of_a_window_of_1000_pixels_at_scale_2() {
+    let screen = Screen::drawn(&mut app_with_a_long_address(), NARROW, draw_page);
+    assert!(!screen.page_scrolls_sideways());
+}
+
 // Opens the first drop-down list of the page of `app`. Returns the places of the open list and of
 // its button.
 fn open_list(mut app: App, size: Vec2) -> [Rect; 2] {
@@ -1950,6 +2089,29 @@ fn open_list(mut app: App, size: Vec2) -> [Rect; 2] {
     let corner = |x: f64, y: f64| pos2(x as f32, y as f32);
     let button = Rect::from_min_max(corner(button.x0, button.y0), corner(button.x1, button.y1));
     [open, button]
+}
+
+// The crawler with ten found nodes: their list has a scroll bar.
+fn app_with_ten_long_addresses() -> App {
+    let app = app_with_a_long_address();
+    let node = |nr| RemoteNode {
+        ip: format!("2001:db8:1111:2222:3333:4444:5555:{nr}666")
+            .parse()
+            .unwrap(),
+        rpc: 18081,
+        zmq: 18083,
+        ms: 0,
+    };
+    app.ping.lock().unwrap().nodes.extend((0..10).map(node));
+    app
+}
+
+#[test]
+fn open_list_of_found_nodes_is_as_wide_as_its_button() {
+    let lists = [NARROW, DEFAULT].map(|size| open_list(app_with_ten_long_addresses(), size));
+    let sides = lists.map(|[open, button]| (open.x_range(), button.x_range()));
+    assert_eq!(sides[0].0, sides[0].1);
+    assert_eq!(sides[1].0, sides[1].1);
 }
 
 #[test]
@@ -1978,6 +2140,22 @@ fn advanced_settings_fit_the_width_of_a_window_of_1000_pixels_at_scale_2() {
 }
 
 #[test]
+fn p2pool_crawler_fits_the_width_of_a_window_of_1000_pixels_at_scale_2() {
+    let screen = Screen::drawn(&mut app_with_found_nodes(), NARROW, draw_page);
+    assert_eq!(screen.cut(), [] as [&str; 0]);
+}
+
+#[test]
+fn crawler_sliders_are_short_and_line_up_in_the_default_window() {
+    let screen = Screen::drawn(&mut app_with_found_nodes(), DEFAULT, draw_page);
+    let sliders = screen.of_role(Role::Slider).into_iter();
+    let sliders: Vec<Rect> = sliders.map(|slider| slider.2).collect();
+    let lefts: Vec<f32> = sliders.iter().map(|slider| slider.left()).collect();
+    assert_eq!(lefts, [lefts[0]; 4]);
+    assert!(sliders.iter().all(|slider| slider.width() < 250.0));
+}
+
+#[test]
 fn hashrate_slider_takes_the_next_line_where_it_would_be_shorter_than_its_number() {
     let window = vec2(750.0, LARGEST.y);
     let mut app = app_on_status(SubmenuStatus::P2pool);
@@ -1988,6 +2166,17 @@ fn hashrate_slider_takes_the_next_line_where_it_would_be_shorter_than_its_number
     ];
     assert!(slider.top() > unit.bottom(), "{slider:?} {unit:?}");
     assert!(slider.width() > 130.0, "{slider:?}");
+}
+
+#[test]
+fn crawler_sliders_take_the_line_below_their_description() {
+    let screen = Screen::drawn(&mut app_with_found_nodes(), NARROW, draw_page);
+    let sliders = screen.of_role(Role::Slider).into_iter();
+    let shortest = sliders
+        .map(|slider| slider.2.width())
+        .fold(f32::INFINITY, f32::min);
+    // Beside the longest description, 80 points are left.
+    assert!(shortest > 160.0, "{shortest}");
 }
 
 // The first title of each statistics block of the P2Pool status.
@@ -2116,9 +2305,25 @@ fn hover_texts_hold_70_characters_a_line_in_a_wide_window() {
     assert_eq!(hover_text_width(LARGEST), line);
 }
 
+#[test]
+fn p2pool_crawler_warning_takes_two_lines_in_a_window_of_the_smallest_width() {
+    let mut app = app_on_p2pool(SubmenuP2pool::Crawler);
+    let screen = Screen::tab(&mut app, vec2(SMALLEST.x, LARGEST.y));
+    let warning = "WARNING: It is recommended to run/use your own Monero Node (hover for details)";
+    assert_eq!(screen.lines_in(warning), 2);
+}
+
 // A message longer than a line, as the message of an error can be.
 const LONG_MESSAGE: &str =
     "The message of an error that happened in the middle of a step, longer than a line.";
+
+#[test]
+fn crawl_and_ping_progress_lines_hold_70_characters_at_most() {
+    let app = app_on_p2pool(SubmenuP2pool::Crawler);
+    app.crawler.lock().unwrap().msg = LONG_MESSAGE.to_owned();
+    app.ping.lock().unwrap().msg = LONG_MESSAGE.to_owned();
+    assert_eq!(tab_long_lines(app), [] as [String; 0]);
+}
 
 #[test]
 fn hashrate_against_the_benchmarks_holds_70_characters_a_line() {
