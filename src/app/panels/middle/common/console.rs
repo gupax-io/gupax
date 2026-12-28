@@ -32,9 +32,27 @@ pub fn console(ui: &mut Ui, text: &str, console_height: &mut u32, process_name: 
     ui.scope_builder(shared, |ui| resizable_console(ui, text, console_height));
 }
 
+// The state of a console since it was last opened. It opens at the start and when the height in the
+// settings is reset. A console that a low window made smaller opens again once the window is higher.
+#[derive(Clone, Copy, Default)]
+struct Opened {
+    times: u32,
+    setting: u32,
+    drawn: u32,
+    window: u32,
+}
+
 fn resizable_console(ui: &mut Ui, text: &str, console_height: &mut u32) {
     let nb_lines = num_lines(text);
-    *console_height = egui::Resize::default()
+    let id = ui.id().with("opened");
+    let last: Opened = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+    let window = ui.ctx().content_rect().height() as u32;
+    // egui limits the height of a console to the window when it opens.
+    let grows = last.drawn < last.setting && window > last.window;
+    let opens = last.setting != *console_height || grows;
+    let times = last.times + u32::from(opens);
+    let drawn = egui::Resize::default()
+        .id_salt(times)
         .default_height(*console_height as f32)
         .min_width(ui.available_width())
         .max_width(ui.available_width())
@@ -65,6 +83,19 @@ fn resizable_console(ui: &mut Ui, text: &str, console_height: &mut u32) {
         .response
         .rect
         .height() as u32;
+    // Only a drag changes the height of an open console.
+    if !opens && drawn != last.drawn {
+        *console_height = drawn;
+    }
+    let setting = *console_height;
+    let window = if opens { window } else { last.window };
+    let opened = Opened {
+        times,
+        setting,
+        drawn,
+        window,
+    };
+    ui.data_mut(|data| data.insert_temp(id, opened));
 }
 
 // input args
