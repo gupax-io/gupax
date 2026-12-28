@@ -161,6 +161,12 @@ fn draw_later(ctx: &Context, size: Vec2, mut panels: impl FnMut(&mut Ui)) -> Tre
     quarter()
 }
 
+// The lowest edge of what `tree` shows.
+fn end_of(tree: &TreeUpdate) -> f64 {
+    let bounds = tree.nodes.iter().filter_map(|(_, node)| node.bounds());
+    bounds.map(|bounds| bounds.y1).fold(0.0, f64::max)
+}
+
 fn wheel_at(at: Pos2, delta: f32) -> Vec<egui::Event> {
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
@@ -203,6 +209,7 @@ fn drag(app: &mut App, from: Pos2, by: Vec2, mut panels: impl FnMut(&mut App, &m
     draw(3.0, egui::Event::PointerMoved(from + by));
     draw(4.0, press(from + by, false));
 }
+
 // The bottom bar under an empty tab.
 fn draw_bottom_bar(app: &mut App, ui: &mut Ui) {
     let states = ProcessStatesGui::new(app);
@@ -873,6 +880,74 @@ fn node_console_line(simple: bool) -> String {
 fn node_console_keeps_its_scroll_position_from_simple_to_advanced_settings() {
     assert_eq!(node_console_line(false), node_console_line(true));
     assert!(node_console_line(true).as_str() < "output 270");
+}
+
+#[test]
+fn console_opened_in_a_window_lower_than_its_height_keeps_that_height_in_the_settings() {
+    let mut app = app_on(Tab::Node);
+    let height = app.state.node.console_height;
+    Screen::drawn_over(5, &mut app, vec2(SMALLEST.x, height as f32), draw_page);
+    assert_eq!(app.state.node.console_height, height);
+}
+
+#[test]
+fn console_opened_in_a_low_window_takes_its_height_once_the_window_is_high_enough() {
+    let mut app = app_on(Tab::Node);
+    let ctx = context();
+    let low = vec2(DEFAULT.x, 300.0);
+    draw_frame(&ctx, low, vec![], |ui| draw_page(&mut app, ui));
+    draw_frame(&ctx, DEFAULT, vec![], |ui| draw_page(&mut app, ui));
+    let tree = draw_frame(&ctx, DEFAULT, vec![], |ui| draw_page(&mut app, ui));
+    let fresh = draw_frame(&context(), DEFAULT, vec![], |ui| draw_page(&mut app, ui));
+    assert_eq!(end_of(&tree), end_of(&fresh));
+}
+
+#[test]
+fn console_keeps_its_height_in_a_lower_window_that_gets_a_little_higher() {
+    let mut app = app_on(Tab::Node);
+    app.state.node.console_height = 800;
+    let ctx = context();
+    let mut end = |height| {
+        let window = vec2(DEFAULT.x, height);
+        let mut draw = || draw_frame(&ctx, window, vec![], |ui| draw_page(&mut app, ui));
+        drop(draw());
+        end_of(&draw())
+    };
+    let opened = end(700.0);
+    assert_eq!([480.0, 490.0].map(end), [opened; 2]);
+}
+
+// Height of the Node console in the settings after the user dragged its corner by `points`. It was
+// 360.
+fn dragged_console(points: f32) -> u32 {
+    let mut app = app_on(Tab::Node);
+    app.state.node.console_height = 360;
+    let console = Screen::drawn(&mut app, DEFAULT, draw_page).console();
+    // The corner to drag is 12 points wide. The drag starts at its middle.
+    let corner = console.max - vec2(6.0, 6.0);
+    drag(&mut app, corner, vec2(0.0, points), draw_page);
+    app.state.node.console_height
+}
+
+#[test]
+fn console_dragged_higher_changes_the_settings() {
+    assert_eq!(dragged_console(40.0), 400);
+}
+
+#[test]
+fn console_dragged_lower_changes_the_settings() {
+    assert_eq!(dragged_console(-40.0), 320);
+}
+
+#[test]
+fn console_takes_the_height_its_settings_return_to() {
+    let mut app = app_on(Tab::Node);
+    let screen = Screen::drawn(&mut app, DEFAULT, |app, ui| {
+        app.state.node.console_height = [360, 300][usize::from(frame(ui) == 1)];
+        draw_page(app, ui);
+    });
+    assert_eq!(screen.console().height(), 360.0);
+    assert_eq!(app.state.node.console_height, 360);
 }
 
 fn settings(submenu: SubmenuGupax) -> impl Fn(&mut App, &mut Ui) {
@@ -1572,6 +1647,7 @@ fn dragged_amount_of_a_manual_donation_applies_at_once() {
     let mode = XvbMode::ManualXvb(amount);
     assert_eq!(app.xvb_api.lock().unwrap().runtime_mode, mode);
 }
+
 #[test]
 fn round_of_xvb_is_disabled_without_a_share() {
     let mut app = app_on_simple(Tab::Xvb, true);
