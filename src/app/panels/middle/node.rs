@@ -19,6 +19,7 @@ use crate::app::panels::middle::common::console::{console, input_args_field, sta
 use crate::app::panels::middle::common::header_tab::header_tab;
 use crate::app::panels::middle::common::state_edit_field::{path_db_field, slider_state_field};
 use crate::app::panels::middle::{rpc_bind_field, rpc_port_field, zmq_bind_field, zmq_port_field};
+use crate::miscs::DisabledHover;
 use crate::utils::constants::BYTES_MONERO;
 use crate::{
     NODE_BAN_LIST, NODE_DNS_BLOCKLIST, NODE_DNS_CHECKPOINT, NODE_FULL_MEM, NODE_INPUT,
@@ -82,7 +83,7 @@ impl Node {
                         );
                     })
                     .response
-                    .on_disabled_hover_text(NODE_INPUT_DETECTED);
+                    .on_disabled_hover_text_in_view(NODE_INPUT_DETECTED);
                 }
             });
             //---------------------------------------------------------------------------------------------------- [Advanced] Console

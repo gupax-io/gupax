@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use crate::miscs::DisabledHover;
 use egui::{
     Align, Button, Checkbox, ComboBox, Label, ProgressBar, RichText, ScrollArea, Slider, TextStyle,
     TextWrapMode, Ui, vec2,
@@ -273,7 +274,7 @@ impl P2pool {
                 }
             })
             .response
-            .on_disabled_hover_text("Stopping the crawling...");
+            .on_disabled_hover_text_in_view("Stopping the crawling...");
             crawl_progress(crawler, ui);
         });
     }
@@ -420,7 +421,7 @@ fn last_node_button(
         }
     })
     .response
-    .on_disabled_hover_text(BUTTON_DISABLED_BY_EMPTY_LIST_NODES);
+    .on_disabled_hover_text_in_view(BUTTON_DISABLED_BY_EMPTY_LIST_NODES);
 }
 fn next_node_button(
     width: f32,
@@ -461,7 +462,7 @@ fn ping_button(ping: &Arc<Mutex<Ping>>, width: f32, height: f32, ui: &mut Ui) {
         }
     })
     .response
-    .on_disabled_hover_text(if node_found {
+    .on_disabled_hover_text_in_view(if node_found {
         BUTTON_DISABLED_BY_EMPTY_LIST_NODES
     } else {
         "Already pinging remote nodes"
@@ -492,7 +493,7 @@ fn select_fastest_node_button(
         }
     })
     .response
-    .on_disabled_hover_text(BUTTON_DISABLED_BY_EMPTY_LIST_NODES);
+    .on_disabled_hover_text_in_view(BUTTON_DISABLED_BY_EMPTY_LIST_NODES);
 }
 
 fn select_random_node_button(
@@ -520,5 +521,5 @@ fn select_random_node_button(
         }
     })
     .response
-    .on_disabled_hover_text(BUTTON_DISABLED_BY_EMPTY_LIST_NODES);
+    .on_disabled_hover_text_in_view(BUTTON_DISABLED_BY_EMPTY_LIST_NODES);
 }

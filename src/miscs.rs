@@ -203,6 +203,25 @@ pub fn client_with(client: reqwest::Client) -> ClientWithMiddleware {
 pub fn height_txt_before_button(ui: &Ui, style: &TextStyle) -> f32 {
     ui.style().spacing.button_padding.y * 2.0 + ui.text_style_height(style)
 }
+pub trait DisabledHover {
+    /// Shows `text` when the pointer is on the visible part of a disabled widget. egui also shows
+    /// it on the hidden part, over what covers it.
+    fn on_disabled_hover_text_in_view(self, text: impl Into<egui::WidgetText>) -> Self;
+}
+
+impl DisabledHover for egui::Response {
+    fn on_disabled_hover_text_in_view(self, text: impl Into<egui::WidgetText>) -> Self {
+        if self
+            .ctx
+            .rect_contains_pointer(self.layer_id, self.interact_rect)
+        {
+            self.on_disabled_hover_text(text)
+        } else {
+            self
+        }
+    }
+}
+
 fn line_width_in(ui: &Ui, font: &egui::FontId) -> f32 {
     // Gupax draws text in monospace fonts.
     let char_width = ui.ctx().fonts_mut(|fonts| fonts.glyph_width(font, '0'));
