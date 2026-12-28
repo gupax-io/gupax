@@ -19,6 +19,7 @@ pub mod bottom;
 pub mod lines;
 pub mod middle;
 pub mod quit_error;
+pub mod sections;
 #[cfg(test)]
 pub mod tests;
 pub mod top;
@@ -26,13 +27,18 @@ pub mod top;
 use crate::miscs::line_width;
 use egui::style::ScrollStyle;
 use egui::{Frame, Id, Margin, Panel, PanelState, Rect, Ui, UiBuilder, Vec2};
+use sections::aligned_rows;
 
 /// The central panel. Each `page` keeps its own scroll position.
 fn page_panel(ui: &mut Ui, page: impl egui::AsIdSalt, content: impl FnOnce(&mut Ui)) {
     fit_hover_texts(ui);
     let frame = Frame::central_panel(ui.style());
     let margin = frame.inner_margin;
-    let page = |ui: &mut Ui| ui.push_id(page, |ui| scrolled(ui, margin, content));
+    let page = |ui: &mut Ui| {
+        ui.push_id(page, |ui| {
+            scrolled(ui, margin, |ui| aligned_rows(ui, content))
+        })
+    };
     let panel = egui::CentralPanel::default().frame(frame.inner_margin(0.0));
     panel.show(ui, page);
 }

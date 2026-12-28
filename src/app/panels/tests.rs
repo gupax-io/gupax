@@ -211,6 +211,25 @@ fn drag(app: &mut App, from: Pos2, by: Vec2, mut panels: impl FnMut(&mut App, &m
     draw(4.0, press(from + by, false));
 }
 
+// The texts that `panels` show while the pointer rests at `at`, except the ones in text fields.
+fn texts_with_pointer_at(
+    app: &mut App,
+    window: Vec2,
+    at: Pos2,
+    mut panels: impl FnMut(&mut App, &mut Ui),
+) -> Vec<String> {
+    let ctx = context();
+    ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let mut draw = |ui: &mut Ui| panels(app, ui);
+    let pointer = egui::Event::PointerMoved(at);
+    draw_frame(&ctx, window, vec![pointer], &mut draw);
+    let tree = draw_later(&ctx, window, draw);
+    let labels = tree.nodes.iter().map(|(_, node)| node);
+    let labels = labels.filter(|node| node.role() == Role::Label);
+    let texts = labels.filter_map(|label| label.value());
+    texts.map(str::to_owned).collect()
+}
+
 // The bottom bar under an empty tab.
 fn draw_bottom_bar(app: &mut App, ui: &mut Ui) {
     let states = ProcessStatesGui::new(app);
@@ -2128,13 +2147,15 @@ fn clicked_default_behaviour_is_unticked() {
     );
 }
 
-fn xmrig_path_text(path: &str) -> String {
+fn xmrig_path_mark(path: &str) -> String {
     let mut app = app_on_settings(SubmenuGupax::Advanced);
     app.state.gupax.xmrig_path = path.to_owned();
     let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
-    let texts = screen.lines.iter().map(|line| line.trim());
-    let mut text = texts.filter(|line| line.starts_with("XMRig ") && line.contains("Binary Path"));
-    text.next().unwrap().to_owned()
+    let mut labels = screen.of_role(Role::Label).into_iter();
+    let line = labels.find(|label| label.1 == "XMRig").unwrap().2.y_range();
+    let mut marks = screen.named(&["➖", "❌", "✔"]).into_iter();
+    let mark = marks.find(|mark| line.contains(mark.2.center().y));
+    mark.unwrap().1.to_owned()
 }
 
 #[test]
@@ -2152,8 +2173,58 @@ fn path_of_a_binary_shows_whether_it_can_run() {
         other.to_str().unwrap(),
         xmrig.to_str().unwrap(),
     ];
-    let marks = paths.map(|path| xmrig_path_text(path).chars().last().unwrap());
-    assert_eq!(marks, ['➖', '❌', '❌', '✔']);
+    assert_eq!(paths.map(xmrig_path_mark), ["➖", "❌", "❌", "✔"]);
+}
+
+fn columns_of_advanced_settings(width: f32) -> usize {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+    let titles = [
+        "Node/P2Pool/XMRig/XMRig-Proxy PATHs",
+        "Width/Height/Scaling Adjustment",
+        "Notifications",
+        "[WGPU]/[GLOW] Renderer",
+    ];
+    let titles = screen.named(&titles).into_iter();
+    places(titles.map(|title| title.2.left()))
+}
+
+#[test]
+fn advanced_settings_stand_side_by_side_while_there_is_room() {
+    let columns = [900.0, DEFAULT.x, 1900.0].map(columns_of_advanced_settings);
+    assert_eq!(columns, [1, 2, 2]);
+}
+
+#[test]
+fn help_of_the_visible_processes_shows_on_their_title_and_checkboxes() {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let shown = ["Visible Processes", "Node"].map(|name| {
+        let at = screen.named(&[name])[0].2.center();
+        let texts = texts_with_pointer_at(&mut app, DEFAULT, at, draw_page);
+        texts.iter().any(|text| text.starts_with("Show(checked)"))
+    });
+    assert_eq!(shown, [true; 2]);
+}
+
+fn hover_text_of_the_xmrig_path(path: &str) -> String {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    app.state.gupax.xmrig_path = path.to_owned();
+    let window = vec2(DEFAULT.x, LARGEST.y);
+    let screen = Screen::drawn(&mut app, window, draw_page);
+    let mut fields = screen.of_role(Role::TextInput).into_iter();
+    let field = fields.find(|field| field.1 == path).unwrap().2;
+    texts_with_pointer_at(&mut app, window, field.center(), draw_page).join("\n")
+}
+
+#[test]
+fn field_of_a_path_that_cannot_be_used_says_why() {
+    let xmrig = ProcessName::Xmrig;
+    let missing = hover_text_of_the_xmrig_path("missing");
+    assert!(missing.contains(xmrig.msg_binary_path_not_file()));
+    assert!(missing.contains(xmrig.msg_path_edit()));
+    let empty = hover_text_of_the_xmrig_path("");
+    assert!(empty.contains(xmrig.msg_binary_path_empty()));
 }
 
 #[test]

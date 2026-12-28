@@ -1,5 +1,8 @@
+use crate::miscs::height_txt_before_button;
+
 pub fn toggle_ui_compact(on: &mut bool, ui: &mut egui::Ui) -> egui::Response {
-    let desired_size = ui.spacing().interact_size.y * egui::vec2(4.0, 2.0);
+    let height = height_txt_before_button(ui, &egui::TextStyle::Body);
+    let desired_size = height * egui::vec2(2.0, 1.0);
     let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
     if response.clicked() {
         *on = !*on;
