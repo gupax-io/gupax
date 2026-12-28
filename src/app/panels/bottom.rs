@@ -81,15 +81,22 @@ impl crate::app::App {
         let height = height_txt_before_button(ui, &TextStyle::Button);
         // A text field takes the keys typed in it.
         let key = if wants_input { &KeyPressed::None } else { key };
-        // Width of the groups on one line, measured on the previous pass. egui_flex asks for
+        // Widths of the groups on one line, measured on the previous pass. egui_flex asks for
         // another pass when a width changes.
-        let one_line_id = ui.id().with("one_line_width");
-        let one_line = ui.data(|d| d.get_temp::<f32>(one_line_id));
-        let one_line = one_line.unwrap_or_default() <= available;
-        let flex = if one_line {
-            Flex::horizontal()
-        } else {
-            Flex::vertical()
+        let widths_id = ui.id().with("one_line_widths");
+        let last: Option<Widths> = ui.data(|d| d.get_temp(widths_id));
+        let last = last.unwrap_or(Widths {
+            least: 0.0,
+            most: f32::INFINITY,
+        });
+        let line = match available {
+            available if available >= last.most => BarLine::Wide,
+            available if available >= last.least => BarLine::Full,
+            _ => BarLine::Stacked,
+        };
+        let flex = match line {
+            BarLine::Stacked => Flex::vertical(),
+            BarLine::Full | BarLine::Wide => Flex::horizontal(),
         };
         let flex = flex.w_full();
         let shown = &self.state.gupax.show_processes;
@@ -98,18 +105,27 @@ impl crate::app::App {
             let mut widths = vec![bar_group(flex, |ui| self.app_info(ui, height))];
             if let Some(name) = self.tab.linked_process() {
                 let process = states.find(name);
-                widths.push(self.run_actions(flex, &shown, process, key, height, one_line));
+                widths.push(self.run_actions(flex, &shown, process, key, height, line));
             } else if !shown.is_empty() {
                 widths.push(bar_group(flex, |ui| Self::statuses(ui, &shown, height)));
             }
-            widths.push(self.submenu_save_reset(flex, key, height, one_line));
+            if line == BarLine::Wide {
+                flex.grow();
+            }
+            widths.push(self.submenu_save_reset(flex, key, height, line));
             widths
         });
         let widths = widths.inner;
-        let gaps = (widths.len() - 1) as f32 * ui.spacing().item_spacing.x;
-        let one_line_width = widths.iter().sum::<f32>() + gaps;
-        ui.data_mut(|d| d.insert_temp(one_line_id, one_line_width));
-        widths.into_iter().fold(0.0, f32::max)
+        // A wide line has a gap more, before the groups on the right.
+        let gaps = widths.len() as f32 * ui.spacing().item_spacing.x;
+        let least = widths.iter().map(|group| group.least);
+        let most = widths.iter().map(|group| group.most);
+        let line = Widths {
+            least: least.clone().sum::<f32>() + gaps - ui.spacing().item_spacing.x,
+            most: most.sum::<f32>() + gaps,
+        };
+        ui.data_mut(|d| d.insert_temp(widths_id, line));
+        least.fold(0.0, f32::max)
     }
 
     fn app_info(&mut self, ui: &mut Ui, height: f32) {
@@ -237,12 +253,12 @@ impl crate::app::App {
         process: &ProcessStateGui,
         key: &KeyPressed,
         height: f32,
-        one_line: bool,
-    ) -> f32 {
+        line: BarLine,
+    ) -> Widths {
         let size = [height * 1.2, height];
-        let (group, margin) = group_frame(flex, one_line);
+        let (group, margin) = group_frame(flex, line == BarLine::Full);
         let row = flex.add_flex(group, Flex::horizontal().w_full(), |flex| {
-            let mut actions = BarButtons::new(flex, size);
+            let mut actions = BarButtons::new(flex, size, line);
             if !shown.is_empty() {
                 actions.fixed(|ui| Self::statuses(ui, shown, height));
                 actions.separator();
@@ -464,9 +480,9 @@ impl crate::app::App {
                 actions.separator();
                 actions.button(false, Button::new("⟲")).on_disabled_hover_text_in_view(restart_msg);
             }
-            actions.width
+            actions.widths
         });
-        row.inner + margin
+        row.inner.plus(margin)
     }
     fn submenu(&mut self, buttons: &mut BarButtons) {
         let state = &mut self.state;
@@ -538,21 +554,21 @@ impl crate::app::App {
         flex: &mut FlexInstance,
         key: &KeyPressed,
         height: f32,
-        one_line: bool,
-    ) -> f32 {
+        line: BarLine,
+    ) -> Widths {
         // Buttons with short texts get the same width.
         let size = [height * 2.2, height];
-        let (group, margin) = group_frame(flex, one_line);
+        let (group, margin) = group_frame(flex, line == BarLine::Full);
         let row = flex.add_flex(group, Flex::horizontal().w_full(), |flex| {
-            let mut buttons = BarButtons::new(flex, size);
+            let mut buttons = BarButtons::new(flex, size, line);
             if self.tab != Tab::About {
                 self.submenu(&mut buttons);
                 buttons.separator();
             }
             self.save_reset_ui(&mut buttons, key);
-            buttons.width
+            buttons.widths
         });
-        row.inner + margin
+        row.inner.plus(margin)
     }
 
     fn save_reset_ui(&mut self, buttons: &mut BarButtons, key: &KeyPressed) {
@@ -693,26 +709,65 @@ fn waiting_actions(
         .on_disabled_hover_text_in_view(process.run_middle_msg());
 }
 
-// Buttons that stretch over the free width of their line. `width` is what the line needs.
+const MAX_BUTTON_WIDTH: f32 = 170.0;
+
+// How the groups of the bar share its width.
+#[derive(Clone, Copy, PartialEq)]
+enum BarLine {
+    // One line per group.
+    Stacked,
+    // One line that the buttons fill.
+    Full,
+    // One line with free space: the buttons have their maximum width.
+    Wide,
+}
+
+// The widths of a part of the bar on one line, with the smallest and with the largest buttons.
+#[derive(Clone, Copy, Default)]
+struct Widths {
+    least: f32,
+    most: f32,
+}
+
+impl Widths {
+    fn plus(self, width: f32) -> Self {
+        Self {
+            least: self.least + width,
+            most: self.most + width,
+        }
+    }
+}
+
+// The buttons of a group, with what stands between them.
 struct BarButtons<'f, 'a> {
     flex: &'f mut FlexInstance<'a>,
     // Smallest size of a button.
     size: [f32; 2],
-    width: f32,
+    line: BarLine,
+    widths: Widths,
 }
 
 impl<'f, 'a> BarButtons<'f, 'a> {
-    fn new(flex: &'f mut FlexInstance<'a>, size: [f32; 2]) -> Self {
-        let width = 0.0;
-        Self { flex, size, width }
+    fn new(flex: &'f mut FlexInstance<'a>, size: [f32; 2], line: BarLine) -> Self {
+        let widths = Widths::default();
+        Self {
+            flex,
+            size,
+            line,
+            widths,
+        }
     }
 
     fn button(&mut self, enabled: bool, button: Button) -> Response {
-        let item = FlexItem::new().grow(1.0).min_size(self.size);
+        let item = match self.line {
+            BarLine::Wide => FlexItem::new().min_size([MAX_BUTTON_WIDTH, self.size[1]]),
+            _ => FlexItem::new().grow(1.0).min_size(self.size),
+        };
         let response = self.flex.add(item.enabled(enabled), button);
         let width = response.intrinsic_size().map_or(0.0, |size| size.x);
         // egui_flex lays a widget out one point wider than its own width.
-        self.add_width((width + 1.0).max(self.size[0]));
+        let least = (width + 1.0).max(self.size[0]);
+        self.add_widths(least, least.max(MAX_BUTTON_WIDTH));
         response
     }
 
@@ -720,29 +775,32 @@ impl<'f, 'a> BarButtons<'f, 'a> {
         let size = [0.0, self.size[1]];
         let separator = |ui: &mut Ui| ui.add_sized(size, Separator::default());
         let separator = self.flex.add_ui(FlexItem::new(), separator);
-        self.add_width(separator.inner.rect.width());
+        let width = separator.inner.rect.width();
+        self.add_widths(width, width);
     }
 
     // Content that keeps its width.
     fn fixed(&mut self, content: impl FnOnce(&mut Ui)) {
         let row = |ui: &mut Ui| ui.horizontal(content).response;
         let row = self.flex.add_ui(FlexItem::new(), row);
-        self.add_width(row.inner.rect.width());
+        let width = row.inner.rect.width();
+        self.add_widths(width, width);
     }
 
-    fn add_width(&mut self, width: f32) {
-        if self.width > 0.0 {
-            self.width += self.flex.ui().spacing().item_spacing.x;
+    fn add_widths(&mut self, least: f32, most: f32) {
+        if self.widths.least > 0.0 {
+            self.widths = self.widths.plus(self.flex.ui().spacing().item_spacing.x);
         }
-        self.width += width;
+        self.widths.least += least;
+        self.widths.most += most;
     }
 }
 
-// A group of the bar in its frame. Returns its width on one line.
-fn bar_group(flex: &mut FlexInstance, content: impl FnOnce(&mut Ui)) -> f32 {
+// A group of the bar in its frame. Returns its widths on one line.
+fn bar_group(flex: &mut FlexInstance, content: impl FnOnce(&mut Ui)) -> Widths {
     let (group, margin) = group_frame(flex, false);
     let group = flex.add_ui(group, |ui| ui.horizontal(content).response);
-    group.inner.rect.width() + margin
+    Widths::default().plus(group.inner.rect.width() + margin)
 }
 
 // The frame of a group, and the width of its margins. Groups that grow share the free width of
@@ -771,9 +829,9 @@ mod tests {
         Context::default()
             .run_ui(RawInput::default(), |ui| {
                 Flex::horizontal().show(ui, |flex| {
-                    let mut actions = BarButtons::new(flex, [10.0, 10.0]);
+                    let mut actions = BarButtons::new(flex, [10.0, 10.0], BarLine::Full);
                     waiting_actions(&mut actions, &process, stop_key, || stopped.set(true));
-                    width.set(actions.width);
+                    width.set(actions.widths.least);
                 });
             })
             .drop_without_applying_deltas();
