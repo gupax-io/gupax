@@ -24,6 +24,7 @@ use egui::{Response, TextStyle, Ui};
 use crate::app::panels::lines::{
     checkbox_lines, group_margin, next_separated_block, width_beside_slider, width_checkbox,
 };
+use crate::app::panels::sections::{field_help, row, text_edit};
 use crate::components::gupax::{FileType, FileWindow};
 use crate::disk::state::Gupax;
 use crate::miscs::height_txt_before_button;
@@ -244,6 +245,33 @@ pub fn path_db_field(ui: &mut Ui, path: &mut String, file_window: &Arc<Mutex<Fil
         });
     });
 }
+/// The state of a path: its mark, its color and what it means.
+pub type PathState<'a> = (&'a str, Color32, &'a str);
+
+/// A row with `path`, its state and a button that opens the file window.
+pub fn path_row(
+    ui: &mut Ui,
+    label: &str,
+    (mark, color, meaning): PathState,
+    (path, help): (&mut String, &str),
+    (file_type, file_window): (FileType, &Arc<Mutex<FileWindow>>),
+) {
+    row(ui, RichText::new(label).color(color), |ui| {
+        let window_busy = file_window.lock().unwrap().thread;
+        ui.add_enabled_ui(!window_busy, |ui| {
+            let field = text_edit(ui, TextEdit::singleline(path));
+            field_help(ui, field, path, help);
+        });
+        ui.label(RichText::new(mark).color(color))
+            .on_hover_text(meaning);
+        ui.add_enabled_ui(!window_busy, |ui| {
+            if ui.button("Open").on_hover_text(GUPAX_SELECT).clicked() {
+                Gupax::spawn_file_window_thread(file_window, file_type);
+            }
+        });
+    });
+}
+
 pub fn monero_address_field(address: &mut String, ui: &mut Ui, hover: &str) {
     ui.group(|ui| {
         let len = format!("{:02}", address.chars().count());
