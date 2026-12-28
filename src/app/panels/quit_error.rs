@@ -165,13 +165,20 @@ impl crate::app::App {
                             .add_sized([width, height / 2.0], Button::new("Use the detected Node"))
                             .clicked()
                         {
-                            *self.helper.lock().unwrap().ports_detected_local_node.lock().unwrap() = Some((rpc, zmq));
+                            *self
+                                .helper
+                                .lock()
+                                .unwrap()
+                                .ports_detected_local_node
+                                .lock()
+                                .unwrap() = Some((rpc, zmq));
                             self.error_state.reset();
-                                Helper::start_node(
+                            Helper::start_node(
                                 &self.helper,
                                 &self.state.node,
                                 &self.state.gupax.absolute_node_path,
-                                &self.os_data_path);
+                                &self.os_data_path,
+                            );
                         }
                         // If [Esc] was pressed, assume [No]
                         if key.is_esc()
@@ -195,7 +202,7 @@ impl crate::app::App {
                                 &self.state.gupax.absolute_p2pool_path,
                                 &self.backup_hosts,
                                 false,
-                                &self.crawler
+                                &self.crawler,
                             )
                         }
                         // If [Esc] was pressed, assume [No]
@@ -206,7 +213,7 @@ impl crate::app::App {
                         {
                             self.error_state.reset()
                         }
-                    },
+                    }
                     ConfirmExternalBind(launch) => {
                         if ui
                             .add_sized(
@@ -375,52 +382,55 @@ impl crate::app::App {
                             .add_sized([width, height / 2.0], Button::new(data.yes_button.clone()))
                             .clicked()
                         {
-    #[cfg(not(feature = "distro"))]
+                            #[cfg(not(feature = "distro"))]
                             match data.yes_button.as_str() {
                                 "Download missing binaries" => {
-                    self.ask_download_start_acknowledge = true;
-                    self.state.gupax.submenu = SubmenuGupax::Updates;
-                    self.tab = Tab::Settings;
-                    self.update.update_all(
-                        data.name.split(" ").map(|s|s.to_string()).collect(),
-                        self.state.gupax.clone(),
-                        self.binaries_version.clone(),
-                        self.restart.clone(),
-                        self.xmrig.clone(),
-                    );
-                },
-                "Yes downgrade" => {
-                                if self.warn_switch_beta(&data.name.clone()) {
-                self.update.update_version(
-                    vec![data.name.to_string()],
-                    self.state.gupax.clone(),
-                    self.binaries_version.clone(),
-                    self.restart.clone(),
-                    self.xmrig.clone(),
-                );
+                                    self.ask_download_start_acknowledge = true;
+                                    self.state.gupax.submenu = SubmenuGupax::Updates;
+                                    self.tab = Tab::Settings;
+                                    self.update.update_all(
+                                        data.name.split(" ").map(|s| s.to_string()).collect(),
+                                        self.state.gupax.clone(),
+                                        self.binaries_version.clone(),
+                                        self.restart.clone(),
+                                        self.xmrig.clone(),
+                                    );
                                 }
-                            },
-                            "Yes, switch to BETA" => {
-                self.update.update_version(
-                    vec![data.name.to_string()],
-                    self.state.gupax.clone(),
-                    self.binaries_version.clone(),
-                    self.restart.clone(),
-                    self.xmrig.clone(),
-                );
-                            }
-                _ => panic!("unknown button")
-                        };
+                                "Yes downgrade" => {
+                                    if self.warn_switch_beta(&data.name.clone()) {
+                                        self.update.update_version(
+                                            vec![data.name.to_string()],
+                                            self.state.gupax.clone(),
+                                            self.binaries_version.clone(),
+                                            self.restart.clone(),
+                                            self.xmrig.clone(),
+                                        );
+                                    }
+                                }
+                                "Yes, switch to BETA" => {
+                                    self.update.update_version(
+                                        vec![data.name.to_string()],
+                                        self.state.gupax.clone(),
+                                        self.binaries_version.clone(),
+                                        self.restart.clone(),
+                                        self.xmrig.clone(),
+                                    );
+                                }
+                                _ => panic!("unknown button"),
+                            };
                             self.error_state.reset();
                         } else if key.is_esc()
                             || ui
-                                .add_sized([width, height / 2.0], Button::new(data.no_button.clone()))
+                                .add_sized(
+                                    [width, height / 2.0],
+                                    Button::new(data.no_button.clone()),
+                                )
                                 .clicked()
                         {
-    #[cfg(not(feature = "distro"))]
+                            #[cfg(not(feature = "distro"))]
                             if data.yes_button == "Download missing binaries" {
-                    self.state.gupax.updates.ask_download_start = false;
-                }
+                                self.state.gupax.updates.ask_download_start = false;
+                            }
                             self.error_state.reset();
                         }
                     }
