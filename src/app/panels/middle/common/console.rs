@@ -26,9 +26,15 @@ use crate::{
 };
 
 pub fn console(ui: &mut Ui, text: &str, console_height: &mut u32, process_name: ProcessName) {
+    // The submenus of a tab share the height and the scroll position of its console.
+    let shared = egui::Id::new(("console", process_name.to_string()));
+    let shared = egui::UiBuilder::new().id(shared);
+    ui.scope_builder(shared, |ui| resizable_console(ui, text, console_height));
+}
+
+fn resizable_console(ui: &mut Ui, text: &str, console_height: &mut u32) {
     let nb_lines = num_lines(text);
     *console_height = egui::Resize::default()
-        .id_salt(process_name.to_string())
         .default_height(*console_height as f32)
         .min_width(ui.available_width())
         .max_width(ui.available_width())

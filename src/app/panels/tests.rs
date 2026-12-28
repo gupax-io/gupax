@@ -409,10 +409,66 @@ impl Screen {
         self.of_role(Role::ScrollBar)[0].2
     }
 
+    fn shows_vertical_bar(&self) -> bool {
+        let bars = self.of_role(Role::ScrollBar);
+        let of_bar = |fill: &Rect| {
+            bars.iter()
+                .any(|bar| bar.2.expand(0.5).contains_rect(*fill))
+        };
+        let vertical = |fill: &Rect| fill.height() > fill.width();
+        let in_view = |fill: &Rect| fill.intersect(self.window).is_positive();
+        let rail = |fill: &Rect| of_bar(fill) && vertical(fill) && in_view(fill);
+        self.fills.iter().any(rail)
+    }
+
+    // Whether widgets go below the window with no scroll bar in view to reach them.
+    fn hides_what_is_below(&self) -> bool {
+        let bottoms = self.widgets.iter().map(|w| w.2.bottom());
+        let below = bottoms.fold(0.0, f32::max) > self.window.bottom() + 0.5;
+        below && !self.shows_vertical_bar()
+    }
+
+    // The background of the console, the largest one after the background of the window.
+    fn console(&self) -> Rect {
+        let fills = self.fills.iter().filter(|fill| **fill != self.window);
+        *fills.max_by(|a, b| a.area().total_cmp(&b.area())).unwrap()
+    }
+
+    // Pairs of texts and controls that overlap.
+    fn overlaps(&self) -> Vec<String> {
+        let roles = [
+            Role::Label,
+            Role::Button,
+            Role::CheckBox,
+            Role::ComboBox,
+            Role::Link,
+            Role::TextInput,
+            Role::ProgressIndicator,
+        ];
+        let widgets = self.widgets.iter().filter(|w| roles.contains(&w.0));
+        let widgets: Vec<_> = widgets.collect();
+        let pairs = widgets.iter().enumerate();
+        let pairs = pairs.flat_map(|(nr, a)| widgets[nr + 1..].iter().map(move |b| (a, b)));
+        let over = pairs.filter(|(a, b)| a.2.shrink(1.0).intersects(b.2.shrink(1.0)));
+        over.map(|(a, b)| format!("{a:?} {b:?}")).collect()
+    }
+
+    fn page_scrolls_sideways(&self) -> bool {
+        // Only the scroll bar of the page starts at the left edge of the window.
+        let bars = self.of_role(Role::ScrollBar);
+        bars.iter().any(|bar| bar.2.left() == 0.0)
+    }
+
     // Top of the highest widget that scrolls with the page.
     fn content_top(&self) -> f32 {
         let content = self.widgets.iter().filter(|w| w.0 != Role::ScrollBar);
         content.map(|w| w.2.top()).fold(f32::INFINITY, f32::min)
+    }
+
+    // Texts that start left of the window, where the user cannot scroll.
+    fn cut_on_the_left(&self) -> Vec<&str> {
+        let cut = self.widgets.iter().filter(|w| w.2.left() < 0.0);
+        cut.map(|w| w.1.as_str()).collect()
     }
 
     fn cut_among(&self, names: &[&str]) -> Vec<&str> {
@@ -701,12 +757,69 @@ fn question_opens_at_its_top_after_another_question_scrolled_down() {
     assert_eq!(after, alone);
 }
 
+#[test]
+fn tab_opens_at_its_top_after_another_tab_scrolled_down() {
+    let status = |app: &mut App, ui: &mut Ui| {
+        app.tab = Tab::Status;
+        app.state.status.submenu = SubmenuStatus::P2pool;
+        draw_page(app, ui);
+    };
+    let [after, alone] = tops(draw_page, status);
+    assert_eq!(after, alone);
+}
+
+#[test]
+fn node_console_keeps_its_height_from_simple_to_advanced_settings() {
+    let mut app = app_on(Tab::Node);
+    // The Advanced settings, then the Simple ones with a higher console, then the Advanced ones.
+    let screen = Screen::drawn_over(9, &mut app, DEFAULT, |app, ui| {
+        app.state.node.simple = (4..=6).contains(&frame(ui));
+        let heights = [app.state.node.console_height, 500];
+        app.state.node.console_height = heights[usize::from(frame(ui) == 4)];
+        draw_page(app, ui);
+    });
+    assert_eq!(screen.console().height(), 500.0);
+    assert_eq!(app.state.node.console_height, 500);
+}
+
+// The first line in view of a Node console after the user scrolled it up in the Simple settings.
+// Three more frames follow, in the Simple settings if `simple`, else in the Advanced ones.
+fn node_console_line(simple: bool) -> String {
+    let mut app = app_on(Tab::Node);
+    let output: Vec<String> = (100..300).map(|nr| format!("output {nr}")).collect();
+    app.node_api.lock().unwrap().output = output.join("\n");
+    let screen = Screen::drawn_over(6, &mut app, DEFAULT, |app, ui| {
+        app.state.node.simple = simple || frame(ui) <= 3;
+        if frame(ui) == 3 {
+            let at_once = egui::style::ScrollAnimation::none();
+            ui.scroll_with_delta_animation(vec2(0.0, 500.0), at_once);
+        }
+        draw_page(app, ui);
+    });
+    let output = screen.lines.into_iter().filter(|l| l.contains("output"));
+    output.min().unwrap()
+}
+
+#[test]
+fn node_console_keeps_its_scroll_position_from_simple_to_advanced_settings() {
+    assert_eq!(node_console_line(false), node_console_line(true));
+    assert!(node_console_line(true).as_str() < "output 270");
+}
+
 fn settings(submenu: SubmenuGupax) -> impl Fn(&mut App, &mut Ui) {
     move |app, ui| {
         app.tab = Tab::Settings;
         app.state.gupax.submenu = submenu;
         draw_page(app, ui);
     }
+}
+
+#[test]
+fn submenu_opens_at_its_top_after_another_submenu_scrolled_down() {
+    let updates = settings(SubmenuGupax::Updates);
+    let advanced = settings(SubmenuGupax::Advanced);
+    let [after, alone] = tops(advanced, updates);
+    assert_eq!(after, alone);
 }
 
 // A window lower than `page_150_high`.
@@ -960,6 +1073,8 @@ fn widened_top_bar_returns_to_one_line_as_soon_as_its_tabs_fit() {
 
 // Scale 2 is the largest of the settings.
 const SMALLEST_AT_SCALE_2: Vec2 = vec2(320.0, 240.0);
+const MAXIMIZED_1366X768_AT_SCALE_2: Vec2 = vec2(683.0, 349.0);
+
 #[test]
 fn top_bar_is_reachable_in_the_smallest_window_at_scale_2() {
     let screen = Screen::bars(&mut app_with_every_process(), SMALLEST_AT_SCALE_2);
@@ -998,6 +1113,94 @@ fn app_on_p2pool(submenu: SubmenuP2pool) -> App {
     app
 }
 
+fn app_on_simple(tab: Tab, simple: bool) -> App {
+    let mut app = app_on(tab);
+    app.state.node.simple = simple;
+    app.state.xmrig.simple = simple;
+    app.state.xmrig_proxy.simple = simple;
+    app.state.xvb.simple = simple;
+    app
+}
+
+// The tests of every page, from its name and an app that shows it.
+macro_rules! pages {
+    ($($page:ident: $app:expr;)*) => {$(
+        mod $page {
+            use super::*;
+
+            #[test]
+            fn reachable_in_the_smallest_window() {
+                assert_eq!(Screen::tab(&mut $app, SMALLEST).out_of_reach(), (0, 0));
+            }
+
+            #[test]
+            fn shows_a_scroll_bar_for_what_is_below_the_smallest_window() {
+                let screen = Screen::drawn(&mut $app, SMALLEST, draw_page);
+                assert!(!screen.hides_what_is_below());
+            }
+
+            #[test]
+            fn widgets_stand_apart_in_small_windows() {
+                // The bars leave about half of the window to the page.
+                let sizes = [SMALLEST, SMALLEST / 1.5, vec2(1000.0, SMALLEST.y)];
+                let overlaps = sizes.map(|size| {
+                    let page = vec2(size.x, size.y / 2.0);
+                    Screen::drawn(&mut $app, page, draw_page).overlaps()
+                });
+                assert_eq!(overlaps, [[], [], []] as [[String; 0]; 3]);
+            }
+
+            #[test]
+            fn lines_hold_70_characters_at_most() {
+                assert_eq!(tab_long_lines($app), [] as [String; 0]);
+            }
+
+            #[test]
+            fn fits_the_width_of_a_large_window() {
+                let screen = Screen::drawn(&mut $app, vec2(2560.0, DEFAULT.y), draw_page);
+                assert!(!screen.page_scrolls_sideways());
+            }
+        }
+    )*};
+}
+
+pages! {
+    about_tab: app_on(Tab::About);
+    status_processes: app_on_status(SubmenuStatus::Processes);
+    status_benchmarks: app_on_benchmarks();
+    simple_settings: app_on_settings(SubmenuGupax::Simple);
+    advanced_settings: app_on_settings(SubmenuGupax::Advanced);
+    update_settings: app_on_settings(SubmenuGupax::Updates);
+    simple_node_tab: app_on_simple(Tab::Node, true);
+    advanced_node_tab: app_on_simple(Tab::Node, false);
+    simple_p2pool_tab: app_on_p2pool(SubmenuP2pool::Simple);
+    advanced_p2pool_tab: app_on_p2pool(SubmenuP2pool::Advanced);
+    simple_xmrig_tab: app_on_simple(Tab::Xmrig, true);
+    advanced_xmrig_tab: app_on_simple(Tab::Xmrig, false);
+    simple_proxy_tab: app_on_simple(Tab::XmrigProxy, true);
+    advanced_proxy_tab: app_on_simple(Tab::XmrigProxy, false);
+    simple_xvb_tab: app_on_simple(Tab::Xvb, true);
+    advanced_xvb_tab: app_on_simple(Tab::Xvb, false);
+}
+#[test]
+fn keyboard_shortcuts_keep_their_lines_in_a_window_of_1000_pixels_at_scale_2() {
+    let screen = Screen::drawn(&mut app_on(Tab::About), NARROW, draw_page);
+    let mut shortcuts = crate::KEYBOARD_SHORTCUTS.lines();
+    assert!(shortcuts.all(|line| screen.lines.contains(&line.to_owned())));
+}
+
+#[test]
+fn about_tab_shows_the_start_of_its_lines_in_the_smallest_window_at_scale_2() {
+    let screen = Screen::tab(&mut app_on(Tab::About), SMALLEST_AT_SCALE_2);
+    assert_eq!(screen.cut_on_the_left(), [] as [&str; 0]);
+}
+
+#[test]
+fn status_processes_show_their_sideways_scroll_bar_in_the_smallest_window() {
+    let mut app = app_on_status(SubmenuStatus::Processes);
+    assert!(Screen::drawn(&mut app, SMALLEST, draw_page).page_scrolls_sideways());
+}
+
 // Texts shown while the pointer rests at `y` on the XvB tab, stopped, in a window 930 high.
 fn xvb_texts_with_pointer_at(y: f32) -> Vec<String> {
     let mut app = app_with_fixed_texts(Tab::Xvb);
@@ -1020,6 +1223,20 @@ fn hover_text_of_a_stopped_xvb_stays_off_the_bottom_bar() {
     // the rest of it.
     let shown = [820.0, 885.0].map(|y| xvb_texts_with_pointer_at(y).contains(&text));
     assert_eq!(shown, [true, false]);
+}
+
+#[test]
+fn simple_p2pool_tab_is_reachable_on_a_1366x768_screen_at_scale_2() {
+    let mut app = app_on_p2pool(SubmenuP2pool::Simple);
+    let screen = Screen::tab(&mut app, MAXIMIZED_1366X768_AT_SCALE_2);
+    assert_eq!(screen.out_of_reach(), (0, 0));
+}
+
+#[test]
+fn simple_p2pool_tab_is_reachable_in_the_smallest_window_at_scale_2() {
+    let mut app = app_on_p2pool(SubmenuP2pool::Simple);
+    let screen = Screen::tab(&mut app, SMALLEST_AT_SCALE_2);
+    assert_eq!(screen.out_of_reach(), (0, 0));
 }
 
 // A window of 1000 pixels at scale 2.
