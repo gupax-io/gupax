@@ -63,7 +63,7 @@ impl P2pool {
             Some("Decentralized pool for Monero mining"),
             true,
         );
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.vertical(|ui| {
             ui.group(|ui| {
                 console(
                     ui,

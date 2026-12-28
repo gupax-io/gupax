@@ -38,15 +38,30 @@ mod xmrig_proxy;
 mod xvb;
 pub use xmrig::ThreadsGiven;
 impl crate::app::App {
+    // The tab and its submenu, which tell the pages apart.
+    fn page(&self) -> (u8, u8) {
+        let state = &self.state;
+        let submenu = match self.tab {
+            Tab::About => 0,
+            Tab::Status => state.status.submenu as u8,
+            Tab::Settings => state.gupax.submenu as u8,
+            Tab::Node => state.node.simple as u8,
+            Tab::P2pool => state.p2pool.submenu as u8,
+            Tab::Xmrig => state.xmrig.simple as u8,
+            Tab::XmrigProxy => state.xmrig_proxy.simple as u8,
+            Tab::Xvb => state.xvb.simple as u8,
+        };
+        (self.tab as u8, submenu)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn middle_panel(&mut self, ui: &mut egui::Ui, key: KeyPressed, states: &ProcessStatesGui) {
         self.follow_entries();
         // Middle panel, contents of the [Tab]
         debug!("App | Rendering CENTRAL_PANEL (tab contents)");
-        CentralPanel::default().show(ui, |ui| {
+        super::page_panel(ui, self.page(), |ui| {
             self.size.x = ui.available_width();
             self.size.y = ui.available_height();
-            // This sets the Ui dimensions after Top/Bottom are filled
             ui.style_mut().override_text_style = Some(TextStyle::Body);
             match self.tab {
                 Tab::About => self.about_show(key, ui),
@@ -237,11 +252,51 @@ mod tests {
     use crate::app::Tab;
     use crate::app::eframe_impl::ProcessStatesGui;
     use crate::app::keys::KeyPressed;
+    use crate::app::panels::tests::app;
     use crate::app::submenu_enum::SubmenuP2pool;
+    use crate::app::submenu_enum::{SubmenuGupax, SubmenuStatus};
     use crate::helper::ProcessState;
     use egui::accesskit::{Role, TreeUpdate};
     use egui::{Context, Event, RawInput};
     use std::time::{Duration, Instant};
+    use strum::IntoEnumIterator;
+
+    #[test]
+    fn each_submenu_has_its_own_page() {
+        let mut app = app();
+        let mut pages = std::collections::HashSet::new();
+        for tab in Tab::iter() {
+            app.tab = tab;
+            pages.insert(app.page());
+        }
+        for submenu in SubmenuStatus::iter() {
+            app.tab = Tab::Status;
+            app.state.status.submenu = submenu;
+            pages.insert(app.page());
+        }
+        for submenu in SubmenuGupax::iter() {
+            app.tab = Tab::Settings;
+            app.state.gupax.submenu = submenu;
+            pages.insert(app.page());
+        }
+        for submenu in SubmenuP2pool::iter() {
+            app.tab = Tab::P2pool;
+            app.state.p2pool.submenu = submenu;
+            pages.insert(app.page());
+        }
+        for simple in [false, true] {
+            app.state.node.simple = simple;
+            app.state.xmrig.simple = simple;
+            app.state.xmrig_proxy.simple = simple;
+            app.state.xvb.simple = simple;
+            for tab in [Tab::Node, Tab::Xmrig, Tab::XmrigProxy, Tab::Xvb] {
+                app.tab = tab;
+                pages.insert(app.page());
+            }
+        }
+        // One page for About, three for each of three tabs, and two for each of four tabs.
+        assert_eq!(pages.len(), 1 + 3 * 3 + 2 * 4);
+    }
 
     #[test]
     fn xmrig_tabs_show_the_stratum_port_of_the_running_p2pool() {

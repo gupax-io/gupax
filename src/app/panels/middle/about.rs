@@ -1,4 +1,6 @@
-use egui::{Image, Label, ScrollArea, TextStyle, Ui, Vec2};
+use crate::miscs::width_txt;
+use egui::RichText;
+use egui::{Image, Label, TextStyle, Ui, Vec2};
 use log::debug;
 
 use crate::{
@@ -11,7 +13,7 @@ use crate::{
 impl crate::app::App {
     #[allow(clippy::too_many_arguments)]
     pub fn about_show(&mut self, key: KeyPressed, ui: &mut Ui) {
-        ScrollArea::vertical().show(ui, |ui|{
+        ui.vertical(|ui|{
          debug!("App | Entering [About] Tab");
         // If [D], show some debug info with [ErrorState]
         if key.is_d() {
@@ -131,7 +133,15 @@ path_log: {:#?}\n
             ui.label(" and participating in");
             ui.hyperlink_to("[XvB Bonus Hashrate Raffle]", "https://xmrvsbeast.com");
             ui.add_space(space);
-            ui.add_sized([ui.available_width(), 0.0], Label::new(KEYBOARD_SHORTCUTS));
+            // A narrow window gets a smaller text, so that its lines stay whole.
+            let border = KEYBOARD_SHORTCUTS.lines().next().unwrap_or_default();
+            let style = if width_txt(ui, border, &TextStyle::Heading) > ui.available_width() {
+                TextStyle::Body
+            } else {
+                TextStyle::Heading
+            };
+            let shortcuts = Label::new(RichText::new(KEYBOARD_SHORTCUTS).text_style(style));
+            ui.add_sized([ui.available_width(), 0.0], shortcuts);
             ui.add_space(space);
 
             if cfg!(debug_assertions) {
@@ -150,8 +160,9 @@ path_log: {:#?}\n
 }
 
 fn title(ui: &mut Ui) {
+    let width = ui.text_style_height(&TextStyle::Heading) * 20.0;
     ui.add_sized(
-        Vec2::new(ui.text_style_height(&TextStyle::Heading) * 20.0, 226.0),
+        Vec2::new(width.min(ui.available_width()), 226.0),
         Image::from_bytes("bytes://icon.png", BYTES_ICON),
     );
     ui.label("Gupax");
