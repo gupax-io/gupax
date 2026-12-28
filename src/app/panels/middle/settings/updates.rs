@@ -15,6 +15,7 @@ use super::changelog::{Changelog, Part};
 #[cfg(not(feature = "distro"))]
 use crate::{
     app::panels::lines::{checkbox_lines, checkboxes_width, group_margin, new_line, next_block},
+    app::panels::sections::fit_list_arrow,
     components::update::BINARIES_NAME,
     miscs::width_txt,
     miscs::{height_txt_before_button, line_width, wrapped},
@@ -250,15 +251,19 @@ impl App {
                 ui.label(INSTALLED_VERSION);
                 ui.label(version);
             });
-            ui.horizontal(|ui| {
+            let versions = ui.horizontal(|ui| {
+                fit_list_arrow(ui);
+                // egui centers a list on its line by this height.
+                ui.spacing_mut().interact_size.y = height_txt_before_button(ui, &TextStyle::Body);
                 self.refresh_versions_button(ui, name);
+                let picked = self.list_versions(ui, name);
                 self.update_binary_button(ui, name);
+                picked
             });
-            let picked = self.list_versions(ui, name);
             ui.spacing_mut().text_edit_width =
                 width + SPACE - (ui.text_style_height(&TextStyle::Body) * 10.0);
             self.source_field(ui, name);
-            picked
+            versions.inner
         });
         group.inner
     }
@@ -317,7 +322,7 @@ impl App {
             .releases_by_name(name)
             .is_empty()
         {
-            ComboBox::new(format!("combo_version_{name}"), "")
+            ComboBox::from_id_salt(format!("combo_version_{name}"))
                 .selected_text(selected_version.to_string())
                 .wrap_mode(egui::TextWrapMode::Extend)
                 .height(
