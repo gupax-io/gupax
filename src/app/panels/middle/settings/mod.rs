@@ -9,6 +9,8 @@ use std::sync::Mutex;
 use strum::IntoEnumIterator;
 
 mod advanced;
+#[cfg(not(feature = "distro"))]
+pub mod changelog;
 mod updates;
 
 impl App {

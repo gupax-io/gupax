@@ -2500,6 +2500,13 @@ const LONG_MESSAGE: &str =
     "The message of an error that happened in the middle of a step, longer than a line.";
 
 #[test]
+fn update_progress_lines_hold_70_characters_at_most() {
+    let app = app_on_settings(SubmenuGupax::Updates);
+    app.update.lock().unwrap().msg = LONG_MESSAGE.to_owned();
+    assert_eq!(tab_long_lines(app), [] as [String; 0]);
+}
+
+#[test]
 fn crawl_and_ping_progress_lines_hold_70_characters_at_most() {
     let app = app_on_p2pool(SubmenuP2pool::Crawler);
     app.crawler.lock().unwrap().msg = LONG_MESSAGE.to_owned();

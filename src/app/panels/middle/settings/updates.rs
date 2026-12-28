@@ -1,22 +1,37 @@
 #[cfg(not(feature = "distro"))]
-use egui::{Checkbox, ComboBox, Label, ProgressBar, ScrollArea, Separator, TextStyle};
+use egui::{Align, ComboBox, Id, Label, ProgressBar, ScrollArea, TextStyle, vec2};
 #[cfg(not(feature = "distro"))]
-use egui_commonmark::CommonMarkViewer;
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 #[cfg(not(feature = "distro"))]
 use log::warn;
 
 use crate::app::App;
+#[cfg(not(feature = "distro"))]
+use egui::Response;
 use egui::{RichText, Ui};
 
 #[cfg(not(feature = "distro"))]
+use super::changelog::{Changelog, Part};
+#[cfg(not(feature = "distro"))]
 use crate::{
+    app::panels::lines::{checkbox_lines, checkboxes_width, group_margin, new_line, next_block},
     components::update::BINARIES_NAME,
-    miscs::height_txt_before_button,
+    miscs::width_txt,
+    miscs::{height_txt_before_button, line_width, wrapped},
     utils::{
         constants::SPACE,
         errors::{ErrorButtons, ErrorFerris, WarnUpdateData},
     },
 };
+
+#[cfg(not(feature = "distro"))]
+const UPDATE_OPTIONS: [&str; 3] = [
+    "Notification for new updates",
+    "Automatic updates",
+    "Automatic restart",
+];
+#[cfg(not(feature = "distro"))]
+const INSTALLED_VERSION: &str = "Currently installed version:    ";
 
 impl App {
     pub fn show_settings_updates(&mut self, ui: &mut Ui) {
@@ -28,55 +43,103 @@ impl App {
                 });
         }
         #[cfg(not(feature = "distro"))]
-        ScrollArea::both().show(ui, |ui| {
+        ui.vertical(|ui| {
             self.update_progress(ui);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 self.update_all_widget(ui);
+                ui.style_mut().override_text_style = Some(TextStyle::Button);
+                let options = checkboxes_width(ui, &UPDATE_OPTIONS) + group_margin(ui);
+                next_block(ui, options);
                 ui.group(|ui| {
-                    self.horizontal_flex_button_update(ui);
+                    self.update_options(ui);
                 });
             });
-            ui.horizontal(|ui| {
+            // The changelog goes below the binaries when less than half of a full line fits
+            // beside them.
+            let versions = BINARIES_NAME.map(|name| {
+                width_txt(
+                    ui,
+                    self.binaries_version.version_by_name(name),
+                    &TextStyle::Body,
+                )
+            });
+            let version = width_txt(ui, INSTALLED_VERSION, &TextStyle::Body)
+                + versions.into_iter().fold(0.0, f32::max)
+                + ui.spacing().item_spacing.x
+                + group_margin(ui);
+            let page = ui.available_width();
+            let half = version.max(page / 2.0);
+            let below = page - half < line_width(ui) / 2.0;
+            let binaries = if below { page } else { half } - group_margin(ui);
+            ui.horizontal_wrapped(|ui| {
+                let mut picked = false;
                 ui.vertical(|ui| {
                     for name in BINARIES_NAME {
-                        self.binary_update_settings_widget(ui, name);
+                        picked |= self.binary_update_settings_widget(ui, name, binaries);
                     }
                 });
-                self.view_changelog(ui);
+                if below {
+                    new_line(ui);
+                }
+                let heading = ui.vertical(|ui| self.view_changelog(ui, below)).inner;
+                if picked {
+                    // The heading can be in view while the lines below it are not.
+                    let mut first_lines = heading.rect;
+                    first_lines.max.y += ui.text_style_height(&TextStyle::Body) * 8.0;
+                    ui.scroll_to_rect(first_lines, below.then_some(Align::TOP));
+                }
             });
         });
     }
 
+    // Returns the heading of the changelog.
     #[cfg(not(feature = "distro"))]
-    fn view_changelog(&mut self, ui: &mut Ui) {
-        ui.group(|ui| {
+    fn view_changelog(&mut self, ui: &mut Ui, below: bool) -> Response {
+        let changelog = ui.group(|ui| {
             ui.vertical_centered(|ui| {
-                if let Some(release) = &self.changelog_selected {
-                    ui.group(|ui| {
+                if let Some(changelog) = &self.changelog_selected {
+                    let heading = ui.group(|ui| {
                         ui.heading("Changelog");
                         ui.label(
                             RichText::new(format!(
                                 "{}\n{}\n{}",
-                                release.1,
-                                release.0.tag_name,
-                                release.0.published_at.date_naive(),
+                                changelog.binary, changelog.version, changelog.date,
                             ))
                             .text_style(TextStyle::Button),
                         );
                     });
-                    ScrollArea::vertical().show(ui, |ui| {
-                        CommonMarkViewer::new().show(ui, &mut self.markdown_cache, &release.0.body);
+                    // A scroll area always starts at the left. This column has the width of the
+                    // changelog, so that the changelog is centered.
+                    let width = line_width(ui).min(ui.available_width());
+                    let column = vec2(width, ui.available_height());
+                    // Each version has its own scroll position: a new one starts at its first line.
+                    let version = Id::new((&changelog.binary, &changelog.version));
+                    ui.allocate_ui(column, |ui| {
+                        let cache = &mut self.markdown_cache;
+                        let mut notes = |ui: &mut Ui| changelog_notes(ui, &changelog.parts, cache);
+                        ui.push_id(version, |ui| {
+                            // Below the binaries, the changelog scrolls with the page.
+                            if below {
+                                notes(ui);
+                            } else {
+                                let area = ScrollArea::vertical();
+                                area.auto_shrink([false, true]).show(ui, notes);
+                            }
+                        });
                     });
+                    heading.response
                 } else {
                     ui.group(|ui| {
                         ui.heading("Changelog");
                         ui.label(
                             "Click on a refresh button and then on a version to see the changelog",
                         );
-                    });
+                    })
+                    .response
                 }
-            });
+            })
         });
+        changelog.inner.inner
     }
     #[cfg(not(feature = "distro"))]
     fn update_progress(&mut self, ui: &mut Ui) {
@@ -86,7 +149,7 @@ impl App {
                 ui.add_enabled_ui(updating, |ui| {
                     let prog = self.update.lock().unwrap().prog;
                     let msg = format!("{}\n{}{}", self.update.lock().unwrap().msg, prog, "%");
-                    ui.label(msg);
+                    ui.label(wrapped(ui, msg));
                     if updating {
                         ui.spinner();
                     } else {
@@ -178,24 +241,26 @@ impl App {
     }
 
     #[cfg(not(feature = "distro"))]
-    fn binary_update_settings_widget(&mut self, ui: &mut Ui, name: &str) {
-        ui.group(|ui| {
-            ui.set_min_width((ui.available_width() / 2.0) - SPACE);
+    fn binary_update_settings_widget(&mut self, ui: &mut Ui, name: &str, width: f32) -> bool {
+        let group = ui.group(|ui| {
+            ui.set_min_width(width);
             ui.heading(name);
             ui.horizontal(|ui| {
                 let version = self.binaries_version.version_by_name(name);
-                ui.label("Currently installed version:    ");
+                ui.label(INSTALLED_VERSION);
                 ui.label(version);
             });
             ui.horizontal(|ui| {
                 self.refresh_versions_button(ui, name);
                 self.update_binary_button(ui, name);
             });
-            self.list_versions(ui, name);
+            let picked = self.list_versions(ui, name);
             ui.spacing_mut().text_edit_width =
-                ui.available_width() / 2.0 - (ui.text_style_height(&TextStyle::Body) * 10.0);
+                width + SPACE - (ui.text_style_height(&TextStyle::Body) * 10.0);
             self.source_field(ui, name);
+            picked
         });
+        group.inner
     }
     #[cfg(not(feature = "distro"))]
     fn refresh_versions_button(&mut self, ui: &mut Ui, name: &str) {
@@ -242,7 +307,8 @@ impl App {
         });
     }
     #[cfg(not(feature = "distro"))]
-    fn list_versions(&mut self, ui: &mut Ui, name: &str) {
+    fn list_versions(&mut self, ui: &mut Ui, name: &str) -> bool {
+        let mut picked = false;
         let selected_version = self.state.gupax.updates.selected_version_by_name_mut(name);
         if !self
             .update
@@ -269,11 +335,13 @@ impl App {
                             )
                             .clicked()
                         {
-                            self.changelog_selected = Some((release.clone(), name.to_owned()));
+                            self.changelog_selected = Some(Changelog::new(name, release));
+                            picked = true;
                         }
                     }
                 });
         }
+        picked
     }
     #[cfg(not(feature = "distro"))]
     fn source_field(&mut self, ui: &mut Ui, name: &str) {
@@ -288,55 +356,54 @@ impl App {
     }
 
     #[cfg(not(feature = "distro"))]
-    pub fn horizontal_flex_button_update(&mut self, ui: &mut Ui) {
-        let notification_button = (
-            Checkbox::new(
-                &mut self.state.gupax.updates.notification_update,
-                "Notification for new updates",
+    pub fn update_options(&mut self, ui: &mut Ui) {
+        let updates = &mut self.state.gupax.updates;
+        let [notify, update, restart] = UPDATE_OPTIONS;
+        let checkboxes = vec![
+            (
+                &mut updates.notification_update,
+                notify.into(),
+                Some(
+                    "Checks for new updates every 24 hours and at each restart.\nDoes not apply them.\nRestart Gupax to apply changes.",
+                ),
             ),
-            "Checks for new updates every 24 hours and at each restart.\nDoes not apply them.\nRestart Gupax to apply changes.",
-        );
-        let auto_update_button = (
-            Checkbox::new(
-                &mut self.state.gupax.updates.automatic_update,
-                "Automatic updates",
+            (
+                &mut updates.automatic_update,
+                update.into(),
+                Some(
+                    "Apply for new updates automatically. It is done every 24h and at each restart\nRestart Gupax to apply changes.",
+                ),
             ),
-            "Apply for new updates automatically. It is done every 24h and at each restart\nRestart Gupax to apply changes.",
-        );
-        let auto_restart_button = (
-            Checkbox::new(
-                &mut self.state.gupax.updates.automatic_restart,
-                "Automatic restart",
+            (
+                &mut updates.automatic_restart,
+                restart.into(),
+                Some(
+                    "Gupax will be restarted at the end of an update.\nRestart Gupax to apply changes.",
+                ),
             ),
-            "Gupax will be restarted at the end of an update.\nRestart Gupax to apply changes.",
-        );
-        let widgets = vec![notification_button, auto_update_button, auto_restart_button];
-        let text_style = TextStyle::Button;
-        ui.style_mut().override_text_style = Some(text_style);
-        let spacing = 2.0;
-        ScrollArea::horizontal().show(ui, |ui| {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                let width = (((ui.available_width()) / widgets.len() as f32)
-                    - ((ui.style().spacing.item_spacing.x * 2.0) + spacing))
-                    .max(0.0);
-                let size = [width, 0.0];
-                let len = widgets.iter().len();
-                for (count, (widget, hover)) in widgets.into_iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.add_sized(size, widget).on_hover_text(hover);
-                            });
-                            // add a space to prevent selectable button to be at the same line as the end of the top bar. Make it the same spacing as separators.
-                            ui.add_space(spacing * 4.0);
-                        });
-                        if count + 1 != len {
-                            ui.add(Separator::default().spacing(spacing).vertical());
-                        }
-                    });
-                }
+        ];
+        checkbox_lines(ui, checkboxes);
+    }
+}
+
+#[cfg(not(feature = "distro"))]
+fn changelog_notes(ui: &mut Ui, parts: &[Part], cache: &mut CommonMarkCache) {
+    // The dark theme forces one color on all texts, links included.
+    let visuals = ui.visuals_mut();
+    visuals.widgets.noninteractive.fg_stroke.color = visuals.text_color();
+    visuals.override_text_color = None;
+    for (nr, part) in parts.iter().enumerate() {
+        // The viewer takes the id of a table from its `Ui`, so each part needs its own.
+        let mut draw = |ui: &mut Ui| {
+            ui.push_id(nr, |ui| {
+                CommonMarkViewer::new().show(ui, cache, &part.notes);
             });
-        });
+        };
+        if part.wide {
+            ScrollArea::horizontal().id_salt(nr).show(ui, draw);
+        } else {
+            draw(ui);
+        }
     }
 }
 
