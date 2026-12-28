@@ -1,4 +1,5 @@
 use crate::app::App;
+use crate::app::panels::lines::checkbox_lines;
 use crate::app::panels::middle::*;
 use crate::app::submenu_enum::SubmenuGupax;
 use crate::components::update::check_binary_path;
@@ -28,7 +29,7 @@ impl App {
                 ))
             });
             ui.separator();
-            self.horizontal_flex_show_processes(ui, ProcessName::having_tab());
+            self.process_options(ui);
         })
         .response
         .on_hover_text(
@@ -44,159 +45,69 @@ impl App {
                 ))
             });
             ui.separator();
-            self.horizontal_flex_auto_start(ui, AutoStart::ALL);
+            self.auto_start_options(ui);
         });
     }
-    /// widget: AutoStart variant and selectable label (true) or checkbox (false)
-    pub fn horizontal_flex_notifications(&mut self, ui: &mut Ui, notifications: Vec<Notification>) {
-        let text_style = TextStyle::Button;
-        ui.style_mut().override_text_style = Some(text_style);
-        let spacing = 2.0;
-        ScrollArea::horizontal().id_salt("notif").show(ui, |ui| {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                let width = (((ui.available_width()) / notifications.len() as f32)
-                    - ((ui.style().spacing.item_spacing.x * 2.0) + spacing))
-                    .max(0.0);
-                // TODO: calculate minimum width needed, if ui.available width is less, show items on two lines, then on 3 etc..
-                // checkbox padding + item spacing + text + separator
-
-                let size = [width, 0.0];
-                let len = notifications.iter().len();
-                for (count, notification) in notifications.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                let mut is_checked =
-                                    self.state.gupax.notifications.contains(notification);
-                                let widget =
-                                    Checkbox::new(&mut is_checked, notification.to_string());
-
-                                if ui
-                                    .add_sized(size, widget)
-                                    .on_hover_text(notification.help_msg())
-                                    .clicked()
-                                {
-                                    if is_checked {
-                                        self.state.gupax.notifications.push(notification.clone());
-                                        // reorganize in case the order was changed
-                                        self.state.gupax.notifications.sort_unstable();
-                                    } else {
-                                        self.state
-                                            .gupax
-                                            .notifications
-                                            .retain(|n| n != notification);
-                                    }
-                                    // apply the settings immediately if they change
-                                    self.notifications_api.lock().unwrap().notifications =
-                                        self.state.gupax.notifications.clone();
-                                }
-                            });
-                            // add a space to prevent selectable button to be at the same line as the end of the top bar. Make it the same spacing as separators.
-                            ui.add_space(spacing * 4.0);
-                        });
-                        if count + 1 != len {
-                            ui.add(Separator::default().spacing(spacing).vertical());
-                        }
-                    });
-                }
-            });
-        });
+    pub fn notification_options(&mut self, ui: &mut Ui) {
+        let enabled = &mut self.state.gupax.notifications;
+        if list_options(ui, enabled, Notification::iter(), |n| Some(n.help_msg())) {
+            // apply the settings immediately if they change
+            self.notifications_api.lock().unwrap().notifications = enabled.clone();
+        }
     }
-    /// widget: AutoStart variant and selectable label (true) or checkbox (false)
-    pub fn horizontal_flex_auto_start(&mut self, ui: &mut Ui, auto_starts: &[AutoStart]) {
-        let text_style = TextStyle::Button;
-        ui.style_mut().override_text_style = Some(text_style);
-        let spacing = 2.0;
-        ScrollArea::horizontal().show(ui, |ui| {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                let width = (((ui.available_width()) / auto_starts.len() as f32)
-                    - ((ui.style().spacing.item_spacing.x * 2.0) + spacing))
-                    .max(0.0);
-                // TODO: calculate minimum width needed, if ui.available width is less, show items on two lines, then on 3 etc..
-                // checkbox padding + item spacing + text + separator
-
-                let size = [width, 0.0];
-                let len = auto_starts.iter().len();
-                for (count, auto) in auto_starts.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                let mut is_checked = self.state.gupax.auto.is_enabled(auto);
-                                let widget = Checkbox::new(&mut is_checked, auto.to_string());
-
-                                if ui
-                                    .add_sized(size, widget)
-                                    .on_hover_text(auto.help_msg())
-                                    .clicked()
-                                {
-                                    self.state.gupax.auto.enable(auto, is_checked);
-                                    // Answers the one-time close question too.
-                                    if *auto == AutoStart::HideToTray {
-                                        self.state.gupax.asked_close_to_tray = true;
-                                    }
-                                }
-                            });
-                            // add a space to prevent selectable button to be at the same line as the end of the top bar. Make it the same spacing as separators.
-                            ui.add_space(spacing * 4.0);
-                        });
-                        if count + 1 != len {
-                            ui.add(Separator::default().spacing(spacing).vertical());
-                        }
-                    });
-                }
-            });
-        });
+    pub fn auto_start_options(&mut self, ui: &mut Ui) {
+        let auto = &mut self.state.gupax.auto;
+        let options = &AutoStart::ALL;
+        let clicked = clicked_option(ui, options, |o| auto.is_enabled(o), |o| Some(o.help_msg()));
+        let Some((option, on)) = clicked else {
+            return;
+        };
+        auto.enable(option, on);
+        // This also answers the question asked at the first close.
+        if *option == AutoStart::HideToTray {
+            self.state.gupax.asked_close_to_tray = true;
+        }
     }
-    /// widget: AutoStart variant and selectable label (true) or checkbox (false)
-    pub fn horizontal_flex_show_processes(&mut self, ui: &mut Ui, processes: Vec<ProcessName>) {
-        let text_style = TextStyle::Button;
-        ui.style_mut().override_text_style = Some(text_style);
-        let spacing = 2.0;
-        ScrollArea::horizontal()
-            .id_salt("show_processes")
-            .show(ui, |ui| {
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    let width = (((ui.available_width()) / processes.len() as f32)
-                        - ((ui.style().spacing.item_spacing.x * 2.0) + spacing))
-                        .max(0.0);
-                    // TODO: calculate minimum width needed, if ui.available width is less, show items on two lines, then on 3 etc..
-                    // checkbox padding + item spacing + text + separator
-
-                    let size = [width, 0.0];
-                    let len = processes.iter().len();
-                    for (count, process) in processes.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    let mut is_checked =
-                                        self.state.gupax.show_processes.contains(process);
-                                    let widget =
-                                        Checkbox::new(&mut is_checked, process.to_string());
-
-                                    if ui.add_sized(size, widget).clicked() {
-                                        if is_checked {
-                                            self.state.gupax.show_processes.push(*process);
-                                            // reorganize in case the order was changed
-                                            self.state.gupax.show_processes.sort_unstable();
-                                        } else {
-                                            self.state
-                                                .gupax
-                                                .show_processes
-                                                .retain(|p| p != process);
-                                        }
-                                    }
-                                });
-                                // add a space to prevent selectable button to be at the same line as the end of the top bar. Make it the same spacing as separators.
-                                ui.add_space(spacing * 4.0);
-                            });
-                            if count + 1 != len {
-                                ui.add(Separator::default().spacing(spacing).vertical());
-                            }
-                        });
-                    }
-                });
-            });
+    pub fn process_options(&mut self, ui: &mut Ui) {
+        let shown = &mut self.state.gupax.show_processes;
+        list_options(ui, shown, ProcessName::having_tab(), |_| None);
     }
+}
+
+// Checkboxes of `entries`, ticked for the ones in `list`. Returns whether a click changed `list`.
+fn list_options<T: Clone + Ord + ToString>(
+    ui: &mut Ui,
+    list: &mut Vec<T>,
+    entries: impl IntoIterator<Item = T>,
+    help: impl Fn(&T) -> Option<&str>,
+) -> bool {
+    let entries: Vec<T> = entries.into_iter().collect();
+    let Some((entry, on)) = clicked_option(ui, &entries, |e| list.contains(e), help) else {
+        return false;
+    };
+    if on {
+        list.push(entry.clone());
+        // reorganize in case the order was changed
+        list.sort_unstable();
+    } else {
+        list.retain(|e| e != entry);
+    }
+    true
+}
+
+// Checkboxes of `options`. Returns the one clicked, with whether it is now ticked.
+fn clicked_option<'a, T: ToString>(
+    ui: &mut Ui,
+    options: &'a [T],
+    checked: impl Fn(&T) -> bool,
+    help: impl Fn(&T) -> Option<&str>,
+) -> Option<(&'a T, bool)> {
+    ui.style_mut().override_text_style = Some(TextStyle::Button);
+    let mut checked: Vec<bool> = options.iter().map(checked).collect();
+    let checkboxes = checked.iter_mut().zip(options);
+    let checkboxes = checkboxes.map(|(c, o)| (c, o.to_string().into(), help(o)));
+    let clicked = checkbox_lines(ui, checkboxes.collect());
+    clicked.map(|nr| (&options[nr], checked[nr]))
 }
 fn path_binary(
     path: &mut String,

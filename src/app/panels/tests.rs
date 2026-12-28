@@ -23,8 +23,10 @@ use crate::app::eframe_impl::ProcessStatesGui;
 use crate::app::keys::KeyPressed;
 use crate::app::panels::middle::common::list_poolnode::PoolNode;
 use crate::app::submenu_enum::{SubmenuGupax, SubmenuP2pool, SubmenuStatus};
+use crate::components::gupax::Ratio;
 use crate::components::node::RemoteNode;
 use crate::disk::node::Node;
+use crate::disk::state::{AutoStart, GupaxTheme, Notification};
 use crate::helper::ProcessName;
 use crate::helper::ProcessState;
 use crate::helper::xvb::algorithm::{ManualDonationLevel, ManualDonationMetric};
@@ -1299,6 +1301,58 @@ fn cut_controls(mut app: App, width: f32) -> Vec<String> {
 }
 
 #[test]
+fn options_of_a_line_stand_level() {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    let screen = Screen::drawn(&mut app, LARGEST, draw_page);
+    let mut tops: Vec<f32> = screen
+        .of_role(Role::CheckBox)
+        .iter()
+        .map(|w| w.2.top())
+        .collect();
+    tops.sort_by(f32::total_cmp);
+    tops.dedup();
+    // One line for the processes, and one for the default behaviour.
+    assert_eq!(tops.len(), 2);
+}
+
+// The number of different places among `edges`.
+fn places(edges: impl Iterator<Item = f32>) -> usize {
+    let mut edges: Vec<f32> = edges.collect();
+    edges.sort_by(f32::total_cmp);
+    edges.dedup_by(|next, edge| *next - *edge < 0.1);
+    edges.len()
+}
+
+// Lines and columns of the default behaviour options in a window of `width`. The boxes of a column
+// have the same left edge.
+fn default_behaviour_grid(width: f32) -> [usize; 2] {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+    let names: Vec<String> = AutoStart::ALL.iter().map(|o| o.to_string()).collect();
+    let boxes = screen.of_role(Role::CheckBox).into_iter();
+    let boxes = boxes.filter(|checkbox| names.contains(&checkbox.1));
+    let corners = boxes.map(|checkbox| checkbox.2.min);
+    [
+        places(corners.clone().map(|corner| corner.y)),
+        places(corners.map(|corner| corner.x)),
+    ]
+}
+
+#[test]
+fn options_on_several_lines_line_up_in_columns() {
+    let grids = [DEFAULT.x, 900.0, 700.0].map(default_behaviour_grid);
+    assert_eq!(grids, [[2, 6], [3, 4], [4, 3]]);
+}
+
+#[test]
+fn controls_of_the_settings_are_whole_in_the_smallest_window() {
+    let simple = app_on_settings(SubmenuGupax::Simple);
+    assert_eq!(cut_controls(simple, SMALLEST.x), [] as [&str; 0]);
+    let advanced = app_on_settings(SubmenuGupax::Advanced);
+    assert_eq!(cut_controls(advanced, SMALLEST.x), [] as [&str; 0]);
+}
+
+#[test]
 fn controls_of_the_p2pool_pages_are_whole_in_the_smallest_window() {
     let status = app_on_status(SubmenuStatus::P2pool);
     assert_eq!(cut_controls(status, SMALLEST.x), [] as [&str; 0]);
@@ -1492,6 +1546,60 @@ fn donation_level_applies_at_once() {
     assert_eq!(app.xvb_api.lock().unwrap().runtime_mode, whale);
 }
 
+#[test]
+fn notification_option_applies_at_once() {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    app.state.gupax.notifications = vec![Notification::FailedService];
+    click(&mut app, "Payout", draw_page);
+    let both = [Notification::Payout, Notification::FailedService];
+    assert_eq!(app.state.gupax.notifications, both);
+    assert_eq!(app.notifications_api.lock().unwrap().notifications, both);
+}
+
+#[test]
+fn unchecked_notification_option_applies_at_once() {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    app.state.gupax.notifications = vec![Notification::Payout, Notification::FailedService];
+    click(&mut app, "Payout", draw_page);
+    let left = [Notification::FailedService];
+    assert_eq!(app.state.gupax.notifications, left);
+    assert_eq!(app.notifications_api.lock().unwrap().notifications, left);
+}
+
+#[test]
+fn close_to_tray_option_answers_the_question_about_the_tray() {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    app.state.gupax.auto.hide_to_tray = false;
+    app.state.gupax.asked_close_to_tray = false;
+    click(&mut app, "Close to tray", draw_page);
+    assert!(app.state.gupax.auto.hide_to_tray);
+    assert!(app.state.gupax.asked_close_to_tray);
+}
+
+#[test]
+fn unchecked_process_leaves_the_tabs() {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    app.state.gupax.show_processes = vec![ProcessName::Node, ProcessName::P2pool];
+    click(&mut app, &ProcessName::P2pool.to_string(), draw_page);
+    assert_eq!(app.state.gupax.show_processes, [ProcessName::Node]);
+}
+
+#[test]
+fn lock_button_locks_the_ratio_of_the_window() {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    app.state.gupax.ratio = Ratio::None;
+    click(&mut app, "Lock to height", draw_page);
+    assert!(app.state.gupax.ratio == Ratio::Height);
+}
+
+#[test]
+fn set_button_applies_the_scale() {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    app.must_resize = false;
+    click(&mut app, "Set", draw_page);
+    assert!(app.must_resize);
+}
+
 // The lines of the settings that change after a click on `name` in the page of `app`.
 fn settings_changed_by(app: App, name: &str) -> Vec<String> {
     settings_changed_in(draw_page, app, name)
@@ -1542,6 +1650,19 @@ fn tls_options_change_their_own_setting() {
     let proxy = || app_on_simple(Tab::XmrigProxy, false);
     let settings = [xmrig, proxy].map(|app| settings_of(app, names));
     assert_eq!(settings, [["tls", "keepalive"]; 2]);
+}
+
+#[test]
+fn checkboxes_react_to_a_click_on_the_free_space_around_them() {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let [node, p2pool] = ["Node", "P2pool"].map(|name| {
+        let mut boxes = screen.of_role(Role::CheckBox).into_iter();
+        boxes.find(|checkbox| checkbox.1 == name).unwrap().2
+    });
+    // The separator and the space on its two sides.
+    let between = p2pool.left() - node.right();
+    assert!((21.0..23.0).contains(&between), "{node:?} {p2pool:?}");
 }
 
 #[test]
@@ -1610,6 +1731,59 @@ fn unit_button_changes_the_unit_of_the_manual_hashrate() {
     let mut app = app_on_status(SubmenuStatus::P2pool);
     app.state.status.manual_hash = true;
     assert_eq!(settings_changed_by(app, "Mega"), ["hash_metric = \"Mega\""]);
+}
+
+#[test]
+fn clicked_default_behaviour_is_unticked() {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    app.state.gupax.auto.ask_before_quit = true;
+    assert_eq!(
+        settings_changed_by(app, "Confirm quit"),
+        ["ask_before_quit = false"]
+    );
+}
+
+fn xmrig_path_text(path: &str) -> String {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    app.state.gupax.xmrig_path = path.to_owned();
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let texts = screen.lines.iter().map(|line| line.trim());
+    let mut text = texts.filter(|line| line.starts_with("XMRig ") && line.contains("Binary Path"));
+    text.next().unwrap().to_owned()
+}
+
+#[test]
+fn path_of_a_binary_shows_whether_it_can_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let xmrig = dir.path().join(ProcessName::Xmrig.binary_name());
+    let other = dir.path().join("other");
+    std::fs::write(&xmrig, "").unwrap();
+    std::fs::write(&other, "").unwrap();
+    #[cfg(unix)]
+    crate::disk::set_unix_750_perms(&xmrig).unwrap();
+    let paths = [
+        "",
+        "missing",
+        other.to_str().unwrap(),
+        xmrig.to_str().unwrap(),
+    ];
+    let marks = paths.map(|path| xmrig_path_text(path).chars().last().unwrap());
+    assert_eq!(marks, ['➖', '❌', '❌', '✔']);
+}
+
+#[test]
+fn default_tab_button_changes_the_settings() {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    app.state.gupax.tab = Tab::About;
+    click(&mut app, "Status", draw_page);
+    assert_eq!(app.state.gupax.tab, Tab::Status);
+}
+
+#[test]
+fn simple_settings_are_reachable_on_a_1366x768_screen_at_scale_2() {
+    let mut app = app_on_settings(SubmenuGupax::Simple);
+    let screen = Screen::tab(&mut app, MAXIMIZED_1366X768_AT_SCALE_2);
+    assert_eq!(screen.out_of_reach(), (0, 0));
 }
 
 #[test]
@@ -1794,6 +1968,13 @@ fn open_list_of_saved_nodes_is_as_wide_as_its_button() {
     let sides = lists.map(|[open, button]| (open.x_range(), button.x_range()));
     assert_eq!(sides[0].0, sides[0].1);
     assert_eq!(sides[1].0, sides[1].1);
+}
+
+#[test]
+fn advanced_settings_fit_the_width_of_a_window_of_1000_pixels_at_scale_2() {
+    let mut app = app_on_settings(SubmenuGupax::Advanced);
+    let screen = Screen::drawn(&mut app, NARROW, draw_page);
+    assert!(!screen.page_scrolls_sideways());
 }
 
 #[test]
