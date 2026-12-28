@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::app::panels::lines::checkbox_lines;
+use crate::app::panels::middle::common::console::ConsolePage;
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
 use crate::app::panels::middle::common::fields::{RPC_IP, RPC_PORT, ZMQ_IP, ZMQ_PORT, text_row};
 use crate::app::panels::middle::common::header_tab::header_tab;
@@ -61,12 +62,15 @@ impl Node {
         // console output for log
         debug!("Node Tab | Rendering [Console]");
         ui.vertical(|ui| {
-            ui.group(|ui| {
+            let mut page = ConsolePage::new(ui, !self.simple);
+            let console_height = page.console_height(&mut self.console_height);
+            page.console.group(|ui| {
                 console(
                     ui,
                     &api.lock().unwrap().output,
-                    &mut self.console_height,
+                    console_height,
                     ProcessName::Node,
+                    !self.simple,
                 );
                 if !self.simple {
                     ui.separator();
@@ -88,9 +92,12 @@ impl Node {
                     .on_disabled_hover_text_in_view(NODE_INPUT_DETECTED);
                 }
             });
+            let page_ui = ui;
+            let ui = page.settings();
             if !self.simple {
                 left_rpc_bind = self.settings(ui, file_window);
             }
+            page.end(page_ui);
         });
         left_rpc_bind
     }

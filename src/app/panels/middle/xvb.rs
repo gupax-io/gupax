@@ -26,6 +26,7 @@ use readable::num::Float;
 use readable::up::Uptime;
 
 use crate::app::panels::lines::{group_margin, item_lines};
+use crate::app::panels::middle::common::console::ConsolePage;
 use crate::app::panels::middle::common::console::console;
 use crate::app::panels::middle::common::header_tab::header_tab;
 use crate::app::panels::sections::{Columns, Section, list_area, row, slider_row, value_buttons};
@@ -79,11 +80,16 @@ impl crate::disk::state::Xvb {
         ui.vertical(|ui| {
             // console output for log
             debug!("XvB Tab | Rendering [Console]");
-            ui.group(|ui| {
+            let mut page = ConsolePage::new(ui, !self.simple);
+            let console_height = page.console_height(&mut self.console_height);
+            page.console.group(|ui| {
                 let text = &api.lock().unwrap().output;
-                console(ui, text, &mut self.console_height, ProcessName::Xvb);
+                console(ui, text, console_height, ProcessName::Xvb, false);
             });
+            let page_ui = ui;
+            let ui = page.settings();
             self.settings_and_statistics(ui, address, api, is_alive);
+            page.end(page_ui);
         });
     }
 
