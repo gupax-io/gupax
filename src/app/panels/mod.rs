@@ -89,6 +89,7 @@ fn fit_hover_texts(ui: &Ui) {
 /// solid one.
 fn floating_bars(solid: ScrollStyle, width: f32, room: f32) -> ScrollStyle {
     ScrollStyle {
+        foreground_color: solid.foreground_color,
         bar_width: width,
         floating_width: width,
         floating_allocated_width: room,

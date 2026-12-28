@@ -31,6 +31,12 @@ pub fn init_passes(ctx: &egui::Context) {
     ctx.options_mut(|options| options.max_passes = NonZeroUsize::new(6).unwrap());
 }
 
+/// In the light theme of egui, the handle of a scroll bar has nearly the same gray as its rail. This
+/// gives it the color of the texts.
+pub fn contrast_scroll_bars(style: &mut egui::Style) {
+    style.spacing.scroll.foreground_color = !style.visuals.dark_mode;
+}
+
 #[cold]
 #[inline(never)]
 // everything is resized from here with the scale.
@@ -55,6 +61,7 @@ pub fn init_text_styles(ctx: &egui::Context, pixels_per_point: f32) {
         };
         style.url_in_tooltip = true;
         style.interaction.selectable_labels = true;
+        contrast_scroll_bars(style);
     });
     // Make sure scale f32 is a regular number.
     let pixels_per_point = clamp_scale(pixels_per_point);

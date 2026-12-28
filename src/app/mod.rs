@@ -54,6 +54,7 @@ use crate::helper::xrig::xmrig_proxy::ImgProxy;
 use crate::helper::xrig::xmrig_proxy::PubXmrigProxyApi;
 use crate::helper::xvb::PubXvbApi;
 use crate::helper::xvb::algorithm::XvbMode;
+use crate::inits::contrast_scroll_bars;
 use crate::inits::init_passes;
 use crate::inits::init_text_styles;
 use crate::miscs::cmp_f64;
@@ -310,6 +311,7 @@ impl App {
                 }
             }
         };
+        ctx.all_styles_mut(contrast_scroll_bars);
     }
 
     #[cold]

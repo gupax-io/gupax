@@ -732,6 +732,45 @@ fn painted(
     draw()
 }
 
+// The difference of gray between the rail and the handle of each scroll bar.
+fn scroll_bar_contrasts(app: &mut App, size: Vec2) -> Vec<u8> {
+    let (shapes, tree) = painted(app, size, draw_tab);
+    let nodes = tree.nodes.iter().map(|(_, node)| node);
+    let bars = nodes.filter(|node| node.role() == Role::ScrollBar);
+    let bars = bars.map(|bar| {
+        let bar = bar.bounds().unwrap();
+        let min = pos2(bar.x0 as f32, bar.y0 as f32);
+        let bar = Rect::from_min_max(min, pos2(bar.x1 as f32, bar.y1 as f32)).expand(1.0);
+        let grays = shapes.iter().filter_map(|shape| match shape {
+            Shape::Rect(rect) if bar.contains_rect(rect.rect) => Some(rect.fill.r()),
+            _ => None,
+        });
+        let grays: Vec<u8> = grays.collect();
+        grays.iter().max().unwrap() - grays.iter().min().unwrap()
+    });
+    bars.collect()
+}
+
+#[test]
+fn scroll_bars_stand_out_in_the_light_theme() {
+    let mut app = app_on_simple(Tab::P2pool, true);
+    app.state.gupax.theme = GupaxTheme::Light;
+    let contrasts = scroll_bar_contrasts(&mut app, SMALLEST_AT_SCALE_2);
+    // The top bar, the page and the bottom bar.
+    assert!(contrasts.len() >= 3, "{contrasts:?}");
+    assert!(contrasts.iter().all(|gray| *gray > 50), "{contrasts:?}");
+}
+
+#[test]
+fn scroll_bars_stand_out_in_the_light_theme_after_a_change_of_scale() {
+    let mut app = app();
+    app.state.gupax.theme = GupaxTheme::Light;
+    let ctx = context();
+    app.set_theme(&ctx);
+    init_text_styles(&ctx, 1.0);
+    assert!(ctx.global_style().spacing.scroll.foreground_color);
+}
+
 // The color of the text that starts with `start`, drawn by `panels` in the dark theme.
 fn text_color(app: &mut App, start: &str, panels: fn(&mut App, &mut Ui)) -> egui::Color32 {
     let (shapes, _) = painted(app, DEFAULT, panels);
