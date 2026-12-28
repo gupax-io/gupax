@@ -2698,9 +2698,24 @@ fn bar_buttons_width(window: Vec2) -> f32 {
 
 #[test]
 fn bottom_bar_buttons_take_the_free_width_of_their_line() {
-    let narrower = bar_buttons_width(vec2(1700.0, 960.0));
-    let wider = bar_buttons_width(vec2(2020.0, 960.0)) - narrower;
+    let narrower = bar_buttons_width(vec2(1400.0, 960.0));
+    let wider = bar_buttons_width(vec2(1720.0, 960.0)) - narrower;
     assert!((wider - 320.0).abs() < 1.0, "{wider}");
+}
+
+#[test]
+fn bottom_bar_of_a_very_wide_window_has_its_buttons_on_the_right() {
+    let screen = fullest_bars(LARGEST);
+    let buttons = screen.named(&BAR_BUTTONS);
+    let widths: Vec<f32> = buttons
+        .iter()
+        .map(|button| button.2.width().round())
+        .collect();
+    assert_eq!(widths, [170.0; 8]);
+    let place = |name| screen.named(&[name])[0].2;
+    // The margins of the bar and of its groups take 14 points.
+    assert!(place("Reset").right() > LARGEST.x - 16.0);
+    assert!(place("⟲").right() < LARGEST.x / 2.0);
 }
 
 // The bottom bar of the tab with the most buttons, too narrow for one line and tall
