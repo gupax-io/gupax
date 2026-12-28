@@ -17,7 +17,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Button, ScrollArea, TextEdit, TextStyle, TextWrapMode, Ui};
+use egui::{Button, TextEdit, TextStyle, TextWrapMode, Ui};
 
 use crate::{
     DARK_GRAY,
@@ -111,39 +111,37 @@ pub fn start_options_field(
                 .desired_width(ui.available_width()),
         )
         .on_hover_text(hover);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
 
-            ScrollArea::horizontal().show(ui, |ui| {
-                if ui
-                    .add_enabled(
-                        default_args_simple != arguments,
-                        Button::new(" Reset to Simple options "),
-                    )
-                    .on_hover_text("Reset the start options to arguments used for simple mode")
-                    .clicked()
-                {
-                    *arguments = default_args_simple.to_string();
-                }
+            if ui
+                .add_enabled(
+                    default_args_simple != arguments,
+                    Button::new(" Reset to Simple options "),
+                )
+                .on_hover_text("Reset the start options to arguments used for simple mode")
+                .clicked()
+            {
+                *arguments = default_args_simple.to_string();
+            }
 
-                if ui
-                    .add_enabled(
-                        default_args_advanced != arguments,
-                        Button::new("Reset to Advanced options"),
-                    )
-                    .on_hover_text("Reset the start options to arguments used for advanced mode")
-                    .clicked()
-                {
-                    *arguments = default_args_advanced.to_string();
-                }
-                if ui
-                    .add_enabled(!arguments.is_empty(), Button::new("Clear"))
-                    .on_hover_text("Clear custom start options to use the advanced settings")
-                    .clicked()
-                {
-                    *arguments = String::new();
-                }
-            });
+            if ui
+                .add_enabled(
+                    default_args_advanced != arguments,
+                    Button::new("Reset to Advanced options"),
+                )
+                .on_hover_text("Reset the start options to arguments used for advanced mode")
+                .clicked()
+            {
+                *arguments = default_args_advanced.to_string();
+            }
+            if ui
+                .add_enabled(!arguments.is_empty(), Button::new("Clear"))
+                .on_hover_text("Clear custom start options to use the advanced settings")
+                .clicked()
+            {
+                *arguments = String::new();
+            }
         });
     });
 }

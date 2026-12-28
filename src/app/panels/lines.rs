@@ -17,6 +17,7 @@
 
 use std::borrow::Cow;
 
+use egui::{Align, Layout, vec2};
 use egui::{Button, Checkbox, Response, Separator, TextStyle, Ui};
 
 use crate::miscs::{height_txt_before_button, width_txt};
@@ -50,6 +51,12 @@ pub fn button_lines<T>(buttons: Vec<(f32, T)>, available: f32, between: f32) -> 
 /// Width of a separator of `size` and of the space on both of its sides.
 pub fn separator_width(ui: &Ui, size: f32) -> f32 {
     ui.spacing().item_spacing.x * 2.0 + size
+}
+
+/// Draws `items` on as few lines as possible. Each item comes with the width it needs, and `add`
+/// gets the width to draw it in.
+pub fn item_lines<T>(ui: &mut Ui, items: Vec<(f32, T)>, add: impl FnMut(&mut Ui, f32, T)) {
+    lines(ui, items, false, add);
 }
 
 fn lines<T>(
@@ -121,6 +128,11 @@ pub fn width_button(ui: &Ui, text: &str, style: &TextStyle) -> f32 {
     width_txt(ui, text, style) + ui.spacing().button_padding.x * 2.0
 }
 
+pub fn width_checkbox(ui: &Ui, text: &str, style: &TextStyle) -> f32 {
+    let icon = ui.spacing().icon_width + ui.spacing().icon_spacing;
+    icon + width_txt(ui, text, style)
+}
+
 /// A button: whether it is selected (`None` if it cannot be), its text and its help.
 pub type Choice<'a> = (Option<bool>, Cow<'a, str>, &'a str);
 
@@ -177,6 +189,76 @@ pub fn choice_lines(ui: &mut Ui, choices: Vec<Choice>, least: f32) -> Option<usi
     })
 }
 
+/// The value, the text and the help of a checkbox.
+pub type Checkable<'a> = (&'a mut bool, Cow<'a, str>, Option<&'a str>);
+
+/// [`column_lines`] of checkboxes.
+pub fn checkbox_lines(ui: &mut Ui, checkboxes: Vec<Checkable>) -> Option<usize> {
+    let style = text_style(ui);
+    let width = |checkbox: &Checkable| width_checkbox(ui, &checkbox.1, &style);
+    let checkboxes = checkboxes.into_iter().map(|c| (width(&c), c)).collect();
+    column_lines(ui, checkboxes, |ui, (checked, text, help)| {
+        let checkbox = ui.add(Checkbox::new(checked, text));
+        match help {
+            Some(help) => checkbox.on_hover_text(help),
+            None => checkbox,
+        }
+    })
+}
+
+/// Draws checkboxes or radio buttons on as few lines as possible, with separators between them.
+/// They line up in columns. Each comes with its width. Returns the number of the one clicked.
+pub fn column_lines<T>(
+    ui: &mut Ui,
+    items: Vec<(f32, T)>,
+    mut add: impl FnMut(&mut Ui, T) -> Response,
+) -> Option<usize> {
+    let height = ui.spacing().icon_width * 1.5;
+    let natural: Vec<f32> = items.iter().map(|item| item.0).collect();
+    let between = separator_width(ui, SEPARATOR);
+    let available = ui.available_size_before_wrap().x;
+    let columns = columns(&natural, available, between);
+    let gaps = between * (columns.len() - 1) as f32;
+    let spare = available - columns.iter().sum::<f32>() - gaps;
+    let spare = (spare / columns.len() as f32).max(0.0);
+    let from_the_left = Layout::left_to_right(Align::Center).with_main_align(Align::Min);
+    let from_the_left = from_the_left.with_main_justify(true);
+    let mut clicked = None;
+    let mut items = items.into_iter().enumerate().peekable();
+    ui.vertical(|ui| {
+        while items.peek().is_some() {
+            ui.horizontal(|ui| {
+                for (column, (nr, (_, item))) in columns.iter().zip(items.by_ref()) {
+                    if nr % columns.len() > 0 {
+                        ui.add(Separator::default().spacing(SEPARATOR));
+                    }
+                    let cell = vec2(column + spare, height);
+                    let item = ui.allocate_ui_with_layout(cell, from_the_left, |ui| add(ui, item));
+                    if item.inner.clicked() {
+                        clicked = Some(nr);
+                    }
+                }
+            });
+        }
+    });
+    clicked
+}
+
+// The width of each column for items of the widths `natural`, `between` apart. There are as few
+// lines as possible, with the same number of items on each but the last.
+fn columns(natural: &[f32], available: f32, between: f32) -> Vec<f32> {
+    let count = natural.len().max(1);
+    let widths = |per_line: usize| -> Vec<f32> {
+        let items = |nr| natural.iter().skip(nr).step_by(per_line).copied();
+        let widest = |nr| items(nr).fold(0.0, f32::max);
+        (0..per_line).map(widest).collect()
+    };
+    let needed = |columns: &[f32]| columns.iter().map(|w| w + between).sum::<f32>() - between;
+    let columns = (1..=count).map(|lines| widths(count.div_ceil(lines)));
+    let mut fitting = columns.filter(|c| c.len() == 1 || needed(c) <= available);
+    fitting.next().unwrap_or_default()
+}
+
 // The style of the texts of buttons and checkboxes.
 fn text_style(ui: &Ui) -> TextStyle {
     let style = ui.style().override_text_style.clone();
@@ -202,12 +284,25 @@ fn clickable_lines<T>(
 #[cfg(test)]
 mod tests {
     use super::button_lines;
+    use super::columns;
 
     // The lines of buttons whose texts have the widths `natural`, 10 points apart. Each button
     // is its number.
     fn lines(natural: &[f32], available: f32) -> Vec<Vec<(f32, usize)>> {
         let buttons = natural.iter().copied().zip(1..).collect();
         button_lines(buttons, available, 10.0)
+    }
+
+    #[test]
+    fn columns_are_as_wide_as_their_widest_item() {
+        let natural = [50.0, 20.0, 30.0, 40.0];
+        assert_eq!(columns(&natural, 200.0, 10.0), natural);
+        assert_eq!(columns(&natural, 100.0, 10.0), [50.0, 40.0]);
+    }
+
+    #[test]
+    fn items_wider_than_the_line_take_one_column() {
+        assert_eq!(columns(&[50.0, 80.0], 60.0, 10.0), [80.0]);
     }
 
     #[test]

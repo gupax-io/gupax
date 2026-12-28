@@ -17,13 +17,18 @@
 
 use crate::app::App;
 use crate::app::Tab;
+use crate::app::click_node;
 use crate::app::click_on;
 use crate::app::eframe_impl::ProcessStatesGui;
 use crate::app::keys::KeyPressed;
+use crate::app::panels::middle::common::list_poolnode::PoolNode;
 use crate::app::submenu_enum::{SubmenuGupax, SubmenuP2pool, SubmenuStatus};
+use crate::components::node::RemoteNode;
 use crate::disk::node::Node;
 use crate::helper::ProcessName;
 use crate::helper::ProcessState;
+use crate::helper::xvb::algorithm::{ManualDonationLevel, ManualDonationMetric};
+use crate::helper::xvb::algorithm::{XvbMode, XvbModeChoice};
 use crate::inits::{init_passes, init_text_styles};
 use crate::utils::errors::{ErrorButtons, ErrorFerris};
 use crate::{APP_MAX_HEIGHT, APP_MAX_SCALE, APP_MAX_WIDTH};
@@ -170,6 +175,31 @@ fn click(app: &mut App, name: &str, mut panels: impl FnMut(&mut App, &mut Ui)) -
     let tree = draw_frame(&ctx, DEFAULT, vec![], |ui| panels(app, ui));
     let click = click_on(&tree, name);
     draw_frame(&ctx, DEFAULT, vec![click], |ui| panels(app, ui))
+}
+
+fn drag(app: &mut App, from: Pos2, by: Vec2, mut panels: impl FnMut(&mut App, &mut Ui)) {
+    let ctx = context();
+    let mut draw = |time, event| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), DEFAULT)),
+            // egui computes the speed of the pointer.
+            time: Some(time),
+            events: vec![event],
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| panels(app, ui));
+        output.drop_without_applying_deltas();
+    };
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    draw(1.0, egui::Event::PointerMoved(from));
+    draw(2.0, press(from, true));
+    draw(3.0, egui::Event::PointerMoved(from + by));
+    draw(4.0, press(from + by, false));
 }
 // The bottom bar under an empty tab.
 fn draw_bottom_bar(app: &mut App, ui: &mut Ui) {
@@ -486,6 +516,11 @@ impl Screen {
     fn lines_in(&self, text: &str) -> usize {
         let part = |line: &&String| !line.trim().is_empty() && text.contains(line.trim());
         self.lines.iter().filter(part).count()
+    }
+
+    fn cut(&self) -> Vec<&str> {
+        let texts = self.widgets.iter().filter(|w| !w.1.is_empty());
+        self.cut_of(&texts.collect::<Vec<_>>())
     }
 }
 
@@ -1252,6 +1287,53 @@ fn status_processes_show_their_sideways_scroll_bar_in_the_smallest_window() {
     assert!(Screen::drawn(&mut app, SMALLEST, draw_page).page_scrolls_sideways());
 }
 
+// Texts of the checkboxes and buttons of `app` that go past the edge of the page. The window has
+// this `width`, and is high enough to show them all.
+fn cut_controls(mut app: App, width: f32) -> Vec<String> {
+    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+    let mut controls = screen.of_role(Role::CheckBox);
+    controls.extend(screen.of_role(Role::Button));
+    assert_ne!(controls.len(), 0);
+    let cut = screen.cut_of(&controls).into_iter();
+    cut.map(str::to_owned).collect()
+}
+
+#[test]
+fn controls_of_the_p2pool_pages_are_whole_in_the_smallest_window() {
+    let status = app_on_status(SubmenuStatus::P2pool);
+    assert_eq!(cut_controls(status, SMALLEST.x), [] as [&str; 0]);
+    let advanced = app_on_p2pool(SubmenuP2pool::Advanced);
+    assert_eq!(cut_controls(advanced, SMALLEST.x), [] as [&str; 0]);
+    let crawler = app_with_found_nodes();
+    assert_eq!(cut_controls(crawler, SMALLEST.x), [] as [&str; 0]);
+}
+
+#[test]
+fn controls_of_the_advanced_tabs_are_whole_in_a_window_of_1000_pixels_at_scale_2() {
+    let node = app_on_simple(Tab::Node, false);
+    assert_eq!(cut_controls(node, NARROW.x), [] as [&str; 0]);
+    let p2pool = app_on_p2pool(SubmenuP2pool::Advanced);
+    assert_eq!(cut_controls(p2pool, NARROW.x), [] as [&str; 0]);
+    let xmrig = app_on_simple(Tab::Xmrig, false);
+    assert_eq!(cut_controls(xmrig, NARROW.x), [] as [&str; 0]);
+    let proxy = app_on_simple(Tab::XmrigProxy, false);
+    assert_eq!(cut_controls(proxy, NARROW.x), [] as [&str; 0]);
+}
+
+fn xvb_texts_cut(mode: XvbModeChoice) -> Vec<String> {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = mode;
+    app.state.xvb.manual_xvb_donation_metric = ManualDonationMetric::Kilo;
+    app.state.xvb.manual_xvb_slider_amount = 999.999;
+    let screen = Screen::drawn(&mut app, vec2(SMALLEST.x, LARGEST.y), draw_page);
+    screen.cut().into_iter().map(str::to_owned).collect()
+}
+
+#[test]
+fn advanced_xvb_tab_is_whole_in_the_smallest_window() {
+    assert_eq!(xvb_texts_cut(XvbModeChoice::Auto), [] as [&str; 0]);
+}
+
 // Texts shown while the pointer rests at `y` on the XvB tab, stopped, in a window 930 high.
 fn xvb_texts_with_pointer_at(y: f32) -> Vec<String> {
     let mut app = app_with_fixed_texts(Tab::Xvb);
@@ -1276,6 +1358,140 @@ fn hover_text_of_a_stopped_xvb_stays_off_the_bottom_bar() {
     assert_eq!(shown, [true, false]);
 }
 
+#[test]
+fn xvb_statistics_stand_level_in_the_default_window() {
+    let screen = Screen::drawn(&mut app_on_simple(Tab::Xvb, true), DEFAULT, draw_page);
+    let titles = [
+        crate::XVB_FAILURE_FIELD,
+        crate::XVB_DONATED_1H_FIELD,
+        crate::XVB_DONATED_24H_FIELD,
+        crate::XVB_ROUND_TYPE_FIELD,
+        crate::XVB_WINNER_FIELD,
+    ];
+    let tops = titles.map(|title| screen.named(&[title])[0].2.top());
+    assert_eq!(tops, [tops[0]; 5]);
+}
+
+fn sliders_beside_the_chains(width: f32) -> bool {
+    let mut app = app_on_p2pool(SubmenuP2pool::Advanced);
+    let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+    let [chain, slider] = ["P2Pool Nano", "Out peers [2-450]:"].map(|t| screen.named(&[t])[0].2);
+    chain.right() < slider.left() && chain.y_range().intersects(slider.y_range())
+}
+
+#[test]
+fn p2pool_sliders_stand_beside_the_chains_at_any_width_near_the_default() {
+    let beside = [DEFAULT.x, 1200.0, 1201.0, 1202.0].map(sliders_beside_the_chains);
+    assert_eq!(beside, [true; 4]);
+}
+
+#[test]
+fn manual_xvb_mode_is_whole_in_the_smallest_window() {
+    assert_eq!(xvb_texts_cut(XvbModeChoice::ManualXvb), [] as [&str; 0]);
+}
+
+#[test]
+fn donation_levels_line_up_in_columns_in_the_smallest_window() {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = XvbModeChoice::ManualDonationLevel;
+    let (shapes, _) = painted(&mut app, vec2(SMALLEST.x, LARGEST.y), draw_page);
+    let levels = ["Donor", "Donor VIP", "Donor Whale", "Donor Mega"];
+    let lefts = levels.map(|level| {
+        let mut texts = shapes.iter().filter_map(|shape| match shape {
+            Shape::Text(text) if text.galley.text() == level => Some(text.pos.x),
+            _ => None,
+        });
+        texts.next().unwrap()
+    });
+    assert_eq!(lefts[..2], lefts[2..]);
+}
+
+#[test]
+fn manual_donation_level_mode_is_whole_in_the_smallest_window() {
+    let cut = xvb_texts_cut(XvbModeChoice::ManualDonationLevel);
+    assert_eq!(cut, [] as [&str; 0]);
+}
+
+#[test]
+fn dragged_amount_of_a_manual_donation_applies_at_once() {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = XvbModeChoice::ManualXvb;
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let sliders = screen.of_role(Role::Slider).into_iter();
+    // The buffer has a shorter slider.
+    let amount = sliders.max_by(|a, b| a.2.width().total_cmp(&b.2.width()));
+    let slider = amount.unwrap().2;
+    drag(&mut app, slider.center(), vec2(50.0, 0.0), draw_page);
+    let amount = app.state.xvb.manual_xvb_slider_amount;
+    assert!(amount > 0.0, "{slider:?}");
+    let mode = XvbMode::ManualXvb(amount);
+    assert_eq!(app.xvb_api.lock().unwrap().runtime_mode, mode);
+}
+#[test]
+fn round_of_xvb_is_disabled_without_a_share() {
+    let mut app = app_on_simple(Tab::Xvb, true);
+    app.xvb.lock().unwrap().state = ProcessState::Alive;
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let round = crate::XVB_ROUND_TYPE_FIELD.to_owned();
+    let winner = crate::XVB_WINNER_FIELD.to_owned();
+    let disabled = [round, winner].map(|field| screen.disabled.contains(&field));
+    assert_eq!(disabled, [true, false]);
+}
+
+fn xvb_mode_after_mega(mode: XvbModeChoice) -> XvbMode {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = mode;
+    app.state.xvb.manual_xvb_slider_amount = 1.0;
+    app.state.xvb.manual_p2pool_slider_amount = 2.0;
+    click(&mut app, "Mega", draw_page);
+    app.xvb_api.lock().unwrap().runtime_mode.clone()
+}
+
+#[test]
+fn unit_of_a_manual_donation_applies_at_once_to_its_own_amount() {
+    let modes = [XvbModeChoice::ManualXvb, XvbModeChoice::ManualP2pool].map(xvb_mode_after_mega);
+    let expected = [
+        XvbMode::ManualXvb(1_000_000.0),
+        XvbMode::ManualP2pool(2_000_000.0),
+    ];
+    assert_eq!(modes, expected);
+}
+
+#[test]
+fn xvb_statistics_fit_the_width_of_the_smallest_window() {
+    let window = vec2(SMALLEST.x, LARGEST.y);
+    let screen = Screen::drawn(&mut app_on_simple(Tab::Xvb, true), window, draw_page);
+    assert!(!screen.page_scrolls_sideways());
+}
+
+#[test]
+fn slider_of_a_manual_donation_stays_short_in_a_large_window() {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = XvbModeChoice::ManualXvb;
+    let screen = Screen::drawn(&mut app, LARGEST, draw_page);
+    let sliders = screen.of_role(Role::Slider).into_iter();
+    let longest = sliders.map(|slider| slider.2.width()).fold(0.0, f32::max);
+    assert!(longest < 400.0, "{longest}");
+}
+
+#[test]
+fn donation_levels_stand_on_one_line_in_the_default_window() {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = XvbModeChoice::ManualDonationLevel;
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let levels = ["Donor", "Donor VIP", "Donor Whale", "Donor Mega"];
+    assert_eq!(screen.lines_of(&levels), 1);
+}
+
+#[test]
+fn donation_level_applies_at_once() {
+    let mut app = app_on_simple(Tab::Xvb, false);
+    app.state.xvb.mode = XvbModeChoice::ManualDonationLevel;
+    click(&mut app, "Donor Whale", draw_page);
+    let whale = XvbMode::ManualDonationLevel(ManualDonationLevel::DonorWhale);
+    assert_eq!(app.xvb_api.lock().unwrap().runtime_mode, whale);
+}
+
 // The lines of the settings that change after a click on `name` in the page of `app`.
 fn settings_changed_by(app: App, name: &str) -> Vec<String> {
     settings_changed_in(draw_page, app, name)
@@ -1289,6 +1505,87 @@ fn settings_changed_in(panels: fn(&mut App, &mut Ui), mut app: App, name: &str) 
     let lines = before.lines().zip(after.lines());
     let changed = lines.filter(|(before, after)| before != after);
     changed.map(|(_, after)| after.to_owned()).collect()
+}
+
+// The setting that each of the options `names` changes.
+fn settings_of<const N: usize>(app: fn() -> App, names: [&str; N]) -> [String; N] {
+    names.map(|name| {
+        let changed = settings_changed_by(app(), name).join(", ");
+        changed.replace(" = true", "").replace(" = false", "")
+    })
+}
+
+#[test]
+fn options_of_the_node_change_their_own_setting() {
+    let names = [
+        "Prunned",
+        "DNS blocklist",
+        "Ban list",
+        "DNS checkpoint",
+        "Full memory",
+    ];
+    let settings = [
+        "pruned",
+        "dns_blocklist",
+        "ban_list",
+        "disable_dns_checkpoint",
+        "full_memory",
+    ];
+    let app = || app_on_simple(Tab::Node, false);
+    assert_eq!(settings_of(app, names), settings);
+}
+
+#[test]
+fn tls_options_change_their_own_setting() {
+    let names = ["TLS Connection", "Keepalive"];
+    let xmrig = || app_on_simple(Tab::Xmrig, false);
+    let proxy = || app_on_simple(Tab::XmrigProxy, false);
+    let settings = [xmrig, proxy].map(|app| settings_of(app, names));
+    assert_eq!(settings, [["tls", "keepalive"]; 2]);
+}
+
+#[test]
+fn tls_options_stand_beside_the_api_fields_in_the_default_window() {
+    let options = ["TLS Connection", "Keepalive"];
+    let shown = [Tab::Xmrig, Tab::XmrigProxy].map(|tab| {
+        let window = vec2(DEFAULT.x, LARGEST.y);
+        let screen = Screen::drawn(&mut app_on_simple(tab, false), window, draw_page);
+        (screen.lines_of(&options), screen.cut_among(&options).len())
+    });
+    assert_eq!(shown, [(1, 0); 2]);
+}
+
+// The numbers of the sliders of `app`, from the top of its page.
+fn slider_numbers(mut app: App) -> Vec<String> {
+    let crawler = &mut app.state.p2pool.crawl_settings;
+    crawler.max_ping_fast = 11;
+    crawler.nb_nodes_fast = 2;
+    crawler.nb_nodes_medium = 3;
+    crawler.timeout = 44;
+    app.state.node.out_peers = 11;
+    app.state.node.in_peers = 22;
+    app.state.node.log_level = 3;
+    app.state.p2pool.out_peers = 11;
+    app.state.p2pool.in_peers = 22;
+    app.state.p2pool.log_level = 3;
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let mut numbers = screen.of_role(Role::SpinButton);
+    numbers.sort_by(|a, b| a.2.top().total_cmp(&b.2.top()));
+    numbers.into_iter().map(|number| number.1.clone()).collect()
+}
+
+#[test]
+fn peers_sliders_show_their_own_setting() {
+    let node = app_on_simple(Tab::Node, false);
+    let p2pool = app_on_p2pool(SubmenuP2pool::Advanced);
+    assert_eq!([node, p2pool].map(slider_numbers), [["11", "22", "3"]; 2]);
+}
+
+#[test]
+fn chain_button_changes_the_chain_of_p2pool() {
+    let app = || app_on_p2pool(SubmenuP2pool::Advanced);
+    let chains = ["P2Pool Main", "P2Pool Mini"].map(|name| settings_changed_by(app(), name));
+    assert_eq!(chains, [["chain = \"Main\""], ["chain = \"Mini\""]]);
 }
 
 #[test]
@@ -1327,6 +1624,22 @@ fn simple_p2pool_tab_is_reachable_in_the_smallest_window_at_scale_2() {
     let mut app = app_on_p2pool(SubmenuP2pool::Simple);
     let screen = Screen::tab(&mut app, SMALLEST_AT_SCALE_2);
     assert_eq!(screen.out_of_reach(), (0, 0));
+}
+
+// The P2Pool crawler once the nodes 10.0.0.1, 10.0.0.2 and 10.0.0.3 answered a ping, with the
+// second selected.
+fn app_with_found_nodes() -> App {
+    let mut app = app_on_p2pool(SubmenuP2pool::Crawler);
+    let nodes = [1, 2, 3].map(|nr| RemoteNode {
+        ip: [10, 0, 0, nr].into(),
+        rpc: 18081,
+        zmq: 18083,
+        ms: 0,
+    });
+    app.state.p2pool.selected_remote_node = Some(nodes[1].clone());
+    app.ping.lock().unwrap().nodes.extend(nodes);
+    app.ping.lock().unwrap().pinged = true;
+    app
 }
 
 #[test]
@@ -1416,6 +1729,74 @@ fn status_p2pool_fits_the_width_of_a_window_of_1000_pixels_at_scale_2() {
 }
 
 #[test]
+fn advanced_node_settings_fit_the_width_of_a_window_of_1000_pixels_at_scale_2() {
+    let screen = Screen::drawn(&mut app_on_simple(Tab::Node, false), NARROW, draw_page);
+    assert!(!screen.page_scrolls_sideways());
+}
+
+#[test]
+fn advanced_p2pool_settings_fit_the_width_of_a_window_of_1000_pixels_at_scale_2() {
+    let mut app = app_on_p2pool(SubmenuP2pool::Advanced);
+    let screen = Screen::drawn(&mut app, NARROW, draw_page);
+    assert!(!screen.page_scrolls_sideways());
+}
+
+#[test]
+fn subtitle_of_a_tab_stands_under_its_links_in_a_window_of_1000_pixels_at_scale_2() {
+    let screen = Screen::drawn(&mut app_on_simple(Tab::P2pool, true), NARROW, draw_page);
+    let [link, subtitle] =
+        ["P2Pool", "Decentralized pool for Monero mining"].map(|text| screen.named(&[text])[0].2);
+    assert!(subtitle.top() >= link.bottom(), "{link:?} {subtitle:?}");
+}
+
+#[test]
+fn advanced_xvb_settings_fit_the_width_of_a_window_of_1000_pixels_at_scale_2() {
+    let screen = Screen::drawn(&mut app_on_simple(Tab::Xvb, false), NARROW, draw_page);
+    assert!(!screen.page_scrolls_sideways());
+}
+
+// Opens the first drop-down list of the page of `app`. Returns the places of the open list and of
+// its button.
+fn open_list(mut app: App, size: Vec2) -> [Rect; 2] {
+    let ctx = context();
+    let mut draw = |events| draw_frame(&ctx, size, events, |ui| draw_page(&mut app, ui));
+    let page = draw(vec![]);
+    let mut nodes = page.nodes.iter();
+    let list = nodes.find(|(_, node)| node.role() == Role::ComboBox);
+    let (id, button) = list.unwrap();
+    draw(vec![click_node(*id)]);
+    draw(vec![]);
+    draw(vec![]);
+    let open = ctx.memory(|memory| {
+        let mut layers = memory.areas().visible_layer_ids().into_iter();
+        let popup = layers.find(|layer| layer.order == egui::Order::Foreground);
+        memory.area_rect(popup.unwrap().id).unwrap()
+    });
+    let button = button.bounds().unwrap();
+    let corner = |x: f64, y: f64| pos2(x as f32, y as f32);
+    let button = Rect::from_min_max(corner(button.x0, button.y0), corner(button.x1, button.y1));
+    [open, button]
+}
+
+#[test]
+fn open_list_of_saved_nodes_is_as_wide_as_its_button() {
+    let app = |host: &str| {
+        let mut app = app_on_p2pool(SubmenuP2pool::Advanced);
+        app.node_vec[0].1 = PoolNode::Node(Node {
+            ip: host.to_owned(),
+            rpc: "18081".to_owned(),
+            zmq: "18083".to_owned(),
+        });
+        app
+    };
+    let long = "a-long-host-name.".repeat(5);
+    let lists = [open_list(app(&long), NARROW), open_list(app("a"), DEFAULT)];
+    let sides = lists.map(|[open, button]| (open.x_range(), button.x_range()));
+    assert_eq!(sides[0].0, sides[0].1);
+    assert_eq!(sides[1].0, sides[1].1);
+}
+
+#[test]
 fn hashrate_slider_takes_the_next_line_where_it_would_be_shorter_than_its_number() {
     let window = vec2(750.0, LARGEST.y);
     let mut app = app_on_status(SubmenuStatus::P2pool);
@@ -1490,6 +1871,48 @@ fn long_message_lines_hold_70_characters_at_most() {
     assert_eq!(long_lines(screen), [] as [String; 0]);
 }
 
+// The lengths of the sliders of `app`. Also checks that their numbers stay in their frames.
+fn slider_lengths(mut app: App) -> Vec<f32> {
+    app.state.gupax.selected_width = APP_MAX_WIDTH as u16;
+    app.state.gupax.selected_height = APP_MAX_HEIGHT as u16;
+    app.state.gupax.selected_scale = APP_MAX_SCALE;
+    let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+    let around = |number: Rect| {
+        screen
+            .frames
+            .iter()
+            .any(|frame| frame.contains_rect(number))
+    };
+    let numbers = screen.of_role(Role::SpinButton).into_iter();
+    assert!(numbers.map(|number| number.2).all(around));
+    let sliders = screen.of_role(Role::Slider).into_iter();
+    sliders.map(|slider| slider.2.width()).collect()
+}
+
+#[test]
+fn group_of_the_peers_keeps_its_width_when_a_number_gets_longer() {
+    let widest = [99, 100].map(|peers| {
+        let mut app = app_on_simple(Tab::Node, false);
+        app.state.node.out_peers = peers;
+        app.state.node.in_peers = 10;
+        let screen = Screen::drawn(&mut app, vec2(DEFAULT.x, LARGEST.y), draw_page);
+        let slider = screen.of_role(Role::Slider)[0].2;
+        let around = screen.frames.iter().filter(|f| f.contains_rect(slider));
+        around.map(|f| f.right()).fold(f32::INFINITY, f32::min)
+    });
+    assert_eq!(widest[0], widest[1]);
+}
+
+#[test]
+fn sliders_of_a_group_have_the_same_length() {
+    let size = slider_lengths(app_on_settings(SubmenuGupax::Advanced));
+    let node = slider_lengths(app_on_simple(Tab::Node, false));
+    let p2pool = slider_lengths(app_on_p2pool(SubmenuP2pool::Advanced));
+    let lengths = [size, node, p2pool];
+    let first = lengths.each_ref().map(|lengths| vec![lengths[0]; 3]);
+    assert_eq!(lengths, first);
+}
+
 fn hover_text_width(size: Vec2) -> f32 {
     let ctx = context();
     draw_frame(&ctx, size, vec![], |ui| draw_page(&mut app(), ui));
@@ -1550,4 +1973,20 @@ fn console_lines_keep_their_length() {
     app.xmrig_api.lock().unwrap().output = line.to_owned();
     let screen = Screen::tab(&mut app, LARGEST);
     assert!(screen.lines.contains(&line.to_owned()));
+}
+
+#[test]
+fn frames_of_the_xvb_statistics_have_the_same_space_on_every_side() {
+    let window = vec2(SMALLEST.x, LARGEST.y);
+    let screen = Screen::drawn(&mut app_on_simple(Tab::Xvb, true), window, draw_page);
+    let around = |field| {
+        let field = screen.named(&[field])[0].2;
+        let frames = screen.frames.iter().filter(|f| f.contains_rect(field));
+        *frames.min_by(|a, b| a.area().total_cmp(&b.area())).unwrap()
+    };
+    let first = around(crate::XVB_FAILURE_FIELD);
+    let beside = around(crate::XVB_DONATED_1H_FIELD);
+    let below = around(crate::XVB_ROUND_TYPE_FIELD);
+    assert_eq!(first.top(), beside.top());
+    assert_eq!(below.top() - first.bottom(), beside.left() - first.right());
 }

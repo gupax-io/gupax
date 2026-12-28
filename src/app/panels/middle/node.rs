@@ -15,9 +15,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::app::panels::lines::{checkbox_lines, next_block};
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
 use crate::app::panels::middle::common::header_tab::header_tab;
-use crate::app::panels::middle::common::state_edit_field::{path_db_field, slider_state_field};
+use crate::app::panels::middle::common::state_edit_field::path_db_field;
+use crate::app::panels::middle::common::state_edit_field::{
+    least_peers_and_log_width, peers_and_log_sliders,
+};
 use crate::app::panels::middle::{rpc_bind_field, rpc_port_field, zmq_bind_field, zmq_port_field};
 use crate::miscs::DisabledHover;
 use crate::utils::constants::BYTES_MONERO;
@@ -34,7 +38,7 @@ use crate::components::gupax::FileWindow;
 use crate::disk::state::{Node, StartOptionsMode};
 use crate::helper::node::PubNodeApi;
 use crate::helper::{Process, ProcessName};
-use crate::{NODE_LOG, NODE_LOG_LEVEL_MAX, P2POOL_IN, P2POOL_OUT, SPACE};
+use crate::{NODE_LOG, NODE_LOG_LEVEL_MAX, SPACE};
 
 impl Node {
     #[inline(always)] // called once
@@ -58,7 +62,7 @@ impl Node {
         );
         // console output for log
         debug!("Node Tab | Rendering [Console]");
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.vertical(|ui| {
             ui.group(|ui| {
                 console(
                     ui,
@@ -106,27 +110,20 @@ impl Node {
                 }
                 ui.add_space(SPACE);
                 debug!("Node Tab | Rendering DNS  and Prunning buttons");
-                ui.horizontal(|ui| {
-                    egui::ScrollArea::horizontal()
-                        .id_salt("checkboxes")
-                        .show(ui, |ui| {
-                            ui.group(|ui| {
-                                ui.checkbox(&mut self.pruned, "Prunned")
-                                    .on_hover_text(NODE_PRUNNING);
-                                ui.separator();
-                                ui.checkbox(&mut self.dns_blocklist, "DNS blocklist")
-                                    .on_hover_text(NODE_DNS_BLOCKLIST);
-                                ui.separator();
-                                ui.checkbox(&mut self.ban_list, "Ban list")
-                                    .on_hover_text(NODE_BAN_LIST);
-                                ui.separator();
-                                ui.checkbox(&mut self.disable_dns_checkpoint, "DNS checkpoint")
-                                    .on_hover_text(NODE_DNS_CHECKPOINT);
-                                ui.separator();
-                                ui.checkbox(&mut self.full_memory, "Full memory")
-                                    .on_hover_text(NODE_FULL_MEM);
-                            });
-                        });
+                ui.group(|ui| {
+                    let options = [
+                        (&mut self.pruned, "Prunned", NODE_PRUNNING),
+                        (&mut self.dns_blocklist, "DNS blocklist", NODE_DNS_BLOCKLIST),
+                        (&mut self.ban_list, "Ban list", NODE_BAN_LIST),
+                        (
+                            &mut self.disable_dns_checkpoint,
+                            "DNS checkpoint",
+                            NODE_DNS_CHECKPOINT,
+                        ),
+                        (&mut self.full_memory, "Full memory", NODE_FULL_MEM),
+                    ];
+                    let options = options.map(|(on, text, help)| (on, text.into(), Some(help)));
+                    checkbox_lines(ui, options.into());
                 });
 
                 ui.add_space(SPACE);
@@ -135,48 +132,31 @@ impl Node {
                 //         // need to warn the user if NAT is blocking port
                 //         // need to show local ip address
                 //         // need to show public ip
-                ui.horizontal(|ui| {
-                    egui::ScrollArea::horizontal().show(ui, |ui| {
-                        ui.group(|ui| {
-                            ui.vertical(|ui| {
-                                left_rpc_bind = rpc_bind_field(&mut self.api_ip, ui).1.lost_focus();
-                                rpc_port_field(&mut self.api_port, ui);
-                                ui.add_space(SPACE);
-                                zmq_bind_field(&mut self.zmq_ip, ui);
-                                zmq_port_field(&mut self.zmq_port, ui);
-                            });
-                        });
-
-                        //---------------------------------------------------------------------------------------------------- In/Out peers
-                        debug!("Node Tab | Rendering sliders elements");
+                ui.horizontal_wrapped(|ui| {
+                    ui.group(|ui| {
                         ui.vertical(|ui| {
-                            ui.group(|ui| {
-                                ui.add_space(SPACE);
-                                slider_state_field(
-                                    ui,
-                                    "Out peers [2-450]:",
-                                    P2POOL_OUT,
-                                    &mut self.out_peers,
-                                    2..=450,
-                                );
-                                ui.add_space(SPACE);
-                                slider_state_field(
-                                    ui,
-                                    "In peers  [2-450]:",
-                                    P2POOL_IN,
-                                    &mut self.in_peers,
-                                    2..=450,
-                                );
-                                ui.add_space(SPACE);
-                                slider_state_field(
-                                    ui,
-                                    "Log level [ 0-4 ]:",
-                                    NODE_LOG,
-                                    &mut self.log_level,
-                                    0..=NODE_LOG_LEVEL_MAX,
-                                );
-                                ui.add_space(SPACE);
-                            });
+                            left_rpc_bind = rpc_bind_field(&mut self.api_ip, ui).1.lost_focus();
+                            rpc_port_field(&mut self.api_port, ui);
+                            ui.add_space(SPACE);
+                            zmq_bind_field(&mut self.zmq_ip, ui);
+                            zmq_port_field(&mut self.zmq_port, ui);
+                        });
+                    });
+
+                    //---------------------------------------------------------------------------------------------------- In/Out peers
+                    debug!("Node Tab | Rendering sliders elements");
+                    next_block(ui, least_peers_and_log_width(ui));
+                    ui.vertical(|ui| {
+                        ui.group(|ui| {
+                            peers_and_log_sliders(
+                                ui,
+                                &mut self.out_peers,
+                                &mut self.in_peers,
+                                &mut self.log_level,
+                                NODE_LOG_LEVEL_MAX,
+                                NODE_LOG,
+                            );
+                            ui.add_space(SPACE);
                         });
                     });
                 });
@@ -203,18 +183,16 @@ mod tests {
     use crate::helper::not_alive;
     use egui::accesskit::Role;
     use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, pos2, vec2};
-    use egui::{MouseWheelUnit, TouchPhase};
 
     struct NodeTab {
         ctx: Context,
-        width: f32,
         node: Node,
         // The middle of each widget of the last frame.
         widgets: Vec<(Role, Option<String>, Pos2)>,
     }
 
     impl NodeTab {
-        fn shown(width: f32) -> Self {
+        fn shown() -> Self {
             let ctx = Context::default();
             ctx.enable_accesskit();
             crate::inits::init_text_styles(&ctx, 1.0);
@@ -224,14 +202,10 @@ mod tests {
             };
             let mut tab = Self {
                 ctx,
-                width,
                 node,
                 widgets: Vec::new(),
             };
-            // A scroll bar takes its place over several frames.
-            for _ in 0..20 {
-                tab.frame(vec![]);
-            }
+            tab.frame(vec![]);
             tab
         }
 
@@ -242,10 +216,7 @@ mod tests {
             );
             let (mut buffer, file_window) = (String::new(), FileWindow::new());
             let input = RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    Pos2::ZERO,
-                    vec2(self.width, 960.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 960.0))),
                 events,
                 ..Default::default()
             };
@@ -285,14 +256,6 @@ mod tests {
             self.widget(Role::Button, label)
         }
 
-        fn top_slider(&self) -> Pos2 {
-            let slider = |(role, _, at): &(Role, _, Pos2)| (*role == Role::Slider).then_some(*at);
-            let sliders = self.widgets.iter().filter_map(slider);
-            sliders
-                .min_by(|a, b| a.y.total_cmp(&b.y))
-                .expect("no slider")
-        }
-
         fn click(&mut self, at: Pos2) {
             let button = |pressed| Event::PointerButton {
                 pos: at,
@@ -303,32 +266,18 @@ mod tests {
             self.frame(vec![Event::PointerMoved(at), button(true)]);
             self.frame(vec![button(false)]);
         }
-
-        fn scroll_right(&mut self, at: Pos2) {
-            let wheel = Event::MouseWheel {
-                unit: MouseWheelUnit::Point,
-                delta: vec2(-self.width, 0.0),
-                phase: TouchPhase::Move,
-                modifiers: Modifiers::NONE,
-            };
-            self.frame(vec![Event::PointerMoved(at), wheel]);
-            // The scroll eases over several frames.
-            for _ in 0..60 {
-                self.frame(vec![]);
-            }
-        }
     }
 
     #[test]
     fn click_on_a_checkbox_changes_its_setting() {
-        let mut tab = NodeTab::shown(1280.0);
+        let mut tab = NodeTab::shown();
         tab.click(tab.checkbox("Prunned"));
         assert!(!tab.node.pruned);
     }
 
     #[test]
     fn reset_to_advanced_options_writes_the_options_of_the_checkboxes() {
-        let mut tab = NodeTab::shown(1280.0);
+        let mut tab = NodeTab::shown();
         tab.click(tab.checkbox("Prunned"));
         tab.click(tab.button("Reset to Advanced options"));
         let options = &tab.node.arguments;
@@ -338,7 +287,7 @@ mod tests {
 
     #[test]
     fn reset_to_simple_options_writes_the_options_of_the_simple_mode() {
-        let mut tab = NodeTab::shown(1280.0);
+        let mut tab = NodeTab::shown();
         tab.click(tab.checkbox("Prunned"));
         tab.click(tab.button(" Reset to Simple options "));
         let options = &tab.node.arguments;
@@ -346,25 +295,8 @@ mod tests {
     }
 
     #[test]
-    fn checkbox_past_the_edge_of_a_narrow_window_is_reached_by_scrolling() {
-        let last = "Full memory";
-        let mut tab = NodeTab::shown(NodeTab::shown(4000.0).checkbox(last).x - 50.0);
-        tab.scroll_right(tab.checkbox("Prunned"));
-        tab.click(tab.checkbox(last));
-        assert!(tab.node.full_memory);
-    }
-
-    #[test]
-    fn scrolling_the_checkboxes_leaves_the_row_below_in_place() {
-        let mut tab = NodeTab::shown(640.0);
-        let slider = tab.top_slider();
-        tab.scroll_right(tab.checkbox("Prunned"));
-        assert_eq!(tab.top_slider(), slider);
-    }
-
-    #[test]
     fn ban_list_checkbox_turns_the_ban_list_off() {
-        let mut tab = NodeTab::shown(1280.0);
+        let mut tab = NodeTab::shown();
         tab.click(tab.checkbox("Ban list"));
         assert!(!tab.node.ban_list);
     }
@@ -373,7 +305,7 @@ mod tests {
 
     #[test]
     fn reset_to_advanced_options_writes_the_ban_list_option_while_its_checkbox_is_ticked() {
-        let mut tab = NodeTab::shown(1280.0);
+        let mut tab = NodeTab::shown();
         tab.click(tab.button("Reset to Advanced options"));
         let options = &tab.node.arguments;
         assert!(options.contains(BAN_LIST_OPTION), "{options}");
@@ -381,7 +313,7 @@ mod tests {
 
     #[test]
     fn reset_to_advanced_options_leaves_the_ban_list_option_out_once_its_checkbox_is_unticked() {
-        let mut tab = NodeTab::shown(1280.0);
+        let mut tab = NodeTab::shown();
         tab.click(tab.checkbox("Ban list"));
         tab.click(tab.button("Reset to Advanced options"));
         let options = &tab.node.arguments;
@@ -391,7 +323,7 @@ mod tests {
 
     #[test]
     fn reset_to_simple_options_writes_the_ban_list_option() {
-        let mut tab = NodeTab::shown(1280.0);
+        let mut tab = NodeTab::shown();
         tab.click(tab.button(" Reset to Simple options "));
         let options = &tab.node.arguments;
         assert!(options.contains(BAN_LIST_OPTION), "{options}");

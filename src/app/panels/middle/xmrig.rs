@@ -18,6 +18,7 @@
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
 use crate::app::panels::middle::common::header_tab::header_tab;
 use crate::app::panels::middle::common::list_poolnode::list_poolnode;
+use crate::app::panels::middle::common::state_edit_field::tls_options;
 use crate::app::panels::middle::common::state_edit_field::{
     monero_address_field, slider_state_field,
 };
@@ -25,9 +26,8 @@ use crate::constants::*;
 use crate::disk::state::{StartOptionsMode, Xmrig};
 use crate::helper::xrig::xmrig::PubXmrigApi;
 use crate::helper::{Process, ProcessName};
-use crate::miscs::height_txt_before_button;
 use crate::regex::{REGEXES, Regexes};
-use egui::{Checkbox, Image, Ui, vec2};
+use egui::{Image, Ui};
 use log::*;
 
 use std::sync::{Arc, Mutex};
@@ -58,7 +58,7 @@ impl Xmrig {
             true,
         );
         debug!("XMRig Tab | Rendering [Console]");
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.vertical(|ui| {
             ui.group(|ui| {
                 console(
                     ui,
@@ -116,78 +116,46 @@ impl Xmrig {
                 if !self.arguments.is_empty() {
                     ui.disable();
                 }
-                egui::ScrollArea::horizontal()
-                    .id_salt("xmrig_horizontal")
-                    .show(ui, |ui| {
-                        debug!("XMRig Tab | Rendering [Pool List] elements");
-                        let mut incorrect_input = false; // This will disable [Add/Save] on bad input
-                        ui.horizontal(|ui| {
-                            ui.group(|ui| {
-                                ui.vertical(|ui| {
-                                    if !self.name_field(ui) {
-                                        incorrect_input = true;
-                                    }
-                                    if !self.ip_field(ui) {
-                                        incorrect_input = true;
-                                    }
-                                    if !self.rpc_port_field(ui) {
-                                        incorrect_input = true;
-                                    }
-                                    // The rig ID is optional.
-                                    self.rig_field(ui);
-                                });
-                                ui.vertical(|ui| {
-                                    list_poolnode(
-                                        ui,
-                                        &mut (
-                                            &mut self.name,
-                                            &mut self.ip,
-                                            &mut self.port,
-                                            &mut self.rig,
-                                        ),
-                                        &mut self.selected_pool,
-                                        pool_vec,
-                                        incorrect_input,
-                                    );
-                                });
-                            });
+                debug!("XMRig Tab | Rendering [Pool List] elements");
+                let mut incorrect_input = false; // This will disable [Add/Save] on bad input
+                ui.horizontal_wrapped(|ui| {
+                    ui.group(|ui| {
+                        ui.vertical(|ui| {
+                            if !self.name_field(ui) {
+                                incorrect_input = true;
+                            }
+                            if !self.ip_field(ui) {
+                                incorrect_input = true;
+                            }
+                            if !self.rpc_port_field(ui) {
+                                incorrect_input = true;
+                            }
+                            // The rig ID is optional.
+                            self.rig_field(ui);
                         });
-                        ui.add_space(5.0);
-                        debug!("XMRig Tab | Rendering [API] TextEdits");
-                        // [HTTP API IP/Port]
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    self.api_ip_field(ui);
-                                    self.api_port_field(ui);
-                                    self.api_token_field(ui);
-                                });
-                                ui.separator();
-                                debug!("XMRig Tab | Rendering [TLS/Keepalive] buttons");
-                                ui.vertical(|ui| {
-                                    // TLS/Keepalive
-                                    ui.horizontal(|ui| {
-                                        let width = (ui.available_width() / 2.0) - 11.0;
-                                        let height =
-                                            height_txt_before_button(ui, &egui::TextStyle::Button)
-                                                * 2.0;
-                                        let size = vec2(width, height);
-                                        ui.add_sized(
-                                            size,
-                                            Checkbox::new(&mut self.tls, "TLS Connection"),
-                                        )
-                                        .on_hover_text(XMRIG_TLS);
-                                        ui.separator();
-                                        ui.add_sized(
-                                            size,
-                                            Checkbox::new(&mut self.keepalive, "Keepalive"),
-                                        )
-                                        .on_hover_text(XMRIG_KEEPALIVE);
-                                    });
-                                });
-                            });
-                        });
+                        list_poolnode(
+                            ui,
+                            &mut (&mut self.name, &mut self.ip, &mut self.port, &mut self.rig),
+                            &mut self.selected_pool,
+                            pool_vec,
+                            incorrect_input,
+                        );
                     });
+                });
+                ui.add_space(5.0);
+                debug!("XMRig Tab | Rendering [API] TextEdits");
+                // [HTTP API IP/Port]
+                ui.group(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.vertical(|ui| {
+                            self.api_ip_field(ui);
+                            self.api_port_field(ui);
+                            self.api_token_field(ui);
+                        });
+                        debug!("XMRig Tab | Rendering [TLS/Keepalive] buttons");
+                        tls_options(ui, &mut self.tls, &mut self.keepalive);
+                    });
+                });
             }
         });
     }
@@ -337,7 +305,7 @@ mod tests {
     use crate::utils::errors::{ErrorButtons, ErrorFerris};
     use egui::accesskit::Role;
     use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2};
-    use egui::{ViewportEvent, ViewportId, ViewportInfo};
+    use egui::{ViewportEvent, ViewportId, ViewportInfo, vec2};
     use std::time::Instant;
 
     struct ThreadsSlider {

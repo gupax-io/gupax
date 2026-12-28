@@ -18,6 +18,8 @@
 use egui::{Button, ComboBox, RichText, TextStyle, Ui};
 use log::{debug, info, warn};
 
+use crate::app::panels::lines::next_block;
+
 use crate::{
     LIST_ADD, LIST_CLEAR, LIST_DELETE, LIST_SAVE,
     disk::{node::Node, pool::Pool, state::SelectedPoolNode},
@@ -88,11 +90,10 @@ pub fn list_poolnode(
     node_vec: &mut Vec<(String, PoolNode)>,
     incorrect_input: bool,
 ) {
+    next_block(ui, ui.text_style_height(&TextStyle::Button) * 28.0);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let width = ui
-            .available_width()
-            .max(ui.text_style_height(&TextStyle::Button) * 28.0);
+        let width = ui.available_width();
         // [Manual node selection]
         // [Ping List]
         debug!("{} List | Rendering", node_vec[0].1.list_name());
@@ -175,6 +176,8 @@ fn menu_list_node(
         .selected_text(text)
         .width(width)
         .show_ui(ui, |ui| {
+            // An entry can be wider than the window.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             for (n, (name, node)) in node_vec.iter().enumerate() {
                 let text = RichText::new(format!(
                     "{}. {}\n     IP: {}\n    RPC: {}\n    {}: {}",

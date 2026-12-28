@@ -21,13 +21,57 @@ use std::sync::{Arc, Mutex};
 use egui::{Color32, Label, RichText, Slider, TextEdit};
 use egui::{Response, TextStyle, Ui};
 
+use crate::app::panels::lines::{
+    checkbox_lines, group_margin, next_separated_block, width_beside_slider, width_checkbox,
+};
 use crate::components::gupax::{FileType, FileWindow};
 use crate::disk::state::Gupax;
 use crate::miscs::height_txt_before_button;
+use crate::miscs::width_txt;
 use crate::regex::Regexes;
 use crate::{
     GREEN, GUPAX_SELECT, LIGHT_GRAY, NODE_DB_DIR, NODE_DB_PATH_EMPTY, NODE_PATH_OK, RED, SPACE,
 };
+use crate::{P2POOL_IN, P2POOL_OUT};
+use crate::{XMRIG_KEEPALIVE, XMRIG_TLS};
+
+pub const LEAST_SLIDER: f32 = 80.0;
+const PEERS: RangeInclusive<u16> = 2..=450;
+
+pub fn peers_and_log_sliders(
+    ui: &mut Ui,
+    out_peers: &mut u16,
+    in_peers: &mut u16,
+    log_level: &mut u16,
+    log_max: u16,
+    log_help: &str,
+) {
+    // The group keeps its width when a number gets longer, and the sliders have the same length.
+    ui.set_min_width(ui.available_width());
+    let longest = PEERS.end().to_string();
+    ui.add_space(SPACE);
+    let slider = Slider::new(out_peers, PEERS);
+    slider_field(ui, &peers_text("Out peers"), P2POOL_OUT, &longest, slider);
+    ui.add_space(SPACE);
+    let slider = Slider::new(in_peers, PEERS);
+    slider_field(ui, &peers_text("In peers "), P2POOL_IN, &longest, slider);
+    ui.add_space(SPACE);
+    let log = format!("Log level [ 0-{log_max} ]:");
+    let slider = Slider::new(log_level, 0..=log_max);
+    slider_field(ui, &log, log_help, &longest, slider);
+}
+
+fn peers_text(name: &str) -> String {
+    format!("{name} [{}-{}]:", PEERS.start(), PEERS.end())
+}
+
+pub fn least_peers_and_log_width(ui: &Ui) -> f32 {
+    width_txt(ui, &peers_text("Out peers"), &TextStyle::Body)
+        + LEAST_SLIDER
+        + ui.spacing().item_spacing.x
+        + width_beside_slider(ui, &PEERS.end().to_string(), "")
+        + group_margin(ui)
+}
 
 pub fn slider_state_field(
     ui: &mut Ui,
@@ -36,25 +80,43 @@ pub fn slider_state_field(
     field: &mut u16,
     range: RangeInclusive<u16>,
 ) -> Response {
+    let longest = range.end().to_string();
+    let slider = Slider::new(field, range);
+    slider_field(ui, description, hover_msg, &longest, slider)
+}
+
+/// A slider that fills the rest of its line. `longest` is the longest number it can show.
+pub fn slider_field(
+    ui: &mut Ui,
+    description: &str,
+    hover_msg: &str,
+    longest: &str,
+    slider: Slider,
+) -> Response {
     ui.horizontal(|ui| {
         ui.add_sized(
             [0.0, height_txt_before_button(ui, &TextStyle::Body)],
             Label::new(description),
         );
-        // not sure what's the right calculation to make
-        ui.style_mut().spacing.slider_width = (ui.available_width()
-            - ui.spacing().item_spacing.x * 4.0
-            - ui.spacing().scroll.bar_width
-            - SPACE * 1.0
-            + 2.0)
-            .max(80.0);
+        let number = width_beside_slider(ui, longest, "");
+        ui.spacing_mut().slider_width = (ui.available_width() - number).max(LEAST_SLIDER);
         ui.add_sized(
             [0.0, height_txt_before_button(ui, &TextStyle::Body)],
-            Slider::new(field, range),
+            slider,
         )
         .on_hover_text(hover_msg)
     })
     .inner
+}
+
+/// The TLS and Keepalive options of a miner, after the fields of a wrapping row.
+pub fn tls_options(ui: &mut Ui, tls: &mut bool, keepalive: &mut bool) {
+    const TLS: &str = "TLS Connection";
+    let widest = width_checkbox(ui, TLS, &TextStyle::Body);
+    next_separated_block(ui, widest);
+    let tls = (tls, TLS.into(), Some(XMRIG_TLS));
+    let keepalive = (keepalive, "Keepalive".into(), Some(XMRIG_KEEPALIVE));
+    checkbox_lines(ui, vec![tls, keepalive]);
 }
 
 pub struct StateTextEdit<'a> {
