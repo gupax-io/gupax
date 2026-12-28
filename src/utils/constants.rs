@@ -384,7 +384,7 @@ pub const GUPAX_LOCK_WIDTH: &str =
 pub const GUPAX_LOCK_HEIGHT: &str =
     "Automatically match the WIDTH against the HEIGHT in a 4:3 ratio";
 pub const GUPAX_NO_LOCK: &str = "Allow individual selection of width and height";
-pub const GUPAX_SET: &str = "Set the width/height of the Gupax window to the current values";
+pub const GUPAX_SET: &str = "Set the width/height of the Gupax window to the current values, or to the room the screen leaves";
 pub const GUPAX_TAB: &str = "Set the default tab Gupax starts on";
 pub const GUPAX_TAB_ABOUT: &str = "Set the tab Gupax starts on to: About";
 pub const GUPAX_TAB_STATUS: &str = "Set the tab Gupax starts on to: Status";

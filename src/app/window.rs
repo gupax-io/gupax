@@ -62,6 +62,17 @@ impl App {
         Some(place.map_or(Vec2::splat(64.0), Place::centered))
     }
 
+    /// Resize the window to the size of the settings, or to the room its screen leaves.
+    pub fn apply_window_size(&mut self, ctx: &Context) {
+        let gupax = &self.state.gupax;
+        let mut size = vec2(gupax.selected_width.into(), gupax.selected_height.into());
+        if let Some(monitor) = monitor(ctx) {
+            size = fit_screen(size, monitor);
+        }
+        self.resize_window(ctx, size);
+        self.must_resize = true;
+    }
+
     /// Resize the window to `size`, in logical pixels.
     fn resize_window(&mut self, ctx: &Context, size: Vec2) {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size / ctx.zoom_factor()));
@@ -395,10 +406,83 @@ mod tests {
         assert_eq!(place.centered(), ORIGIN + vec2(460.0, 290.0));
     }
 
+    // New corner of a window at `corner` of a 1366x768 screen, after the Set button gave it the
+    // default size.
+    fn corner_after_set(corner: Vec2) -> Option<Vec2> {
+        let mut app = app();
+        let ctx = Context::default();
+        let set = |ui: &mut egui::Ui| app.apply_window_size(ui.ctx());
+        ctx.run_ui(RawInput::default(), set)
+            .drop_without_applying_deltas();
+        let place = Place {
+            corner,
+            window: SMALLEST,
+            origin: Vec2::ZERO,
+            screen: vec2(1366.0, 768.0),
+            scale: 1.0,
+        };
+        app.corner_after_resize(&ctx, || Some(place))
+    }
+
+    #[test]
+    fn set_button_keeps_the_end_of_the_window_on_the_screen() {
+        let end = vec2(86.0, APP_SCREEN_RESERVE_HEIGHT - APP_SCREEN_RESERVE_BELOW);
+        assert_eq!(corner_after_set(vec2(600.0, 250.0)), Some(end));
+    }
+
+    #[test]
+    fn set_button_leaves_a_window_with_the_room_for_its_size_in_its_place() {
+        assert_eq!(corner_after_set(vec2(10.0, 10.0)), None);
+        // The invisible border of a window at the left edge.
+        assert_eq!(corner_after_set(vec2(-8.0, 0.0)), None);
+    }
+
     #[test]
     fn new_window_that_fits_its_screen_keeps_its_size() {
         let asked = sizes_asked(DEFAULT, monitor(vec2(2560.0, 1440.0)));
         assert_eq!(asked, []);
+    }
+
+    // Size the Set button gives a window at `zoom`, on a screen of `screen` logical pixels.
+    fn size_set(zoom: f32, screen: Vec2) -> Vec2 {
+        let ctx = Context::default();
+        ctx.set_zoom_factor(zoom);
+        let mut app = app();
+        let input = || RawInput {
+            viewports: [(ViewportId::ROOT, monitor(screen / zoom))]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        ctx.run_ui(input(), |_| {}).drop_without_applying_deltas();
+        let output = ctx.run_ui(input(), |ui| app.apply_window_size(ui.ctx()));
+        let commands = &output.viewport_output[&ViewportId::ROOT].commands;
+        let size = commands.iter().find_map(inner_size).unwrap();
+        output.drop_without_applying_deltas();
+        size
+    }
+
+    #[test]
+    fn set_button_gives_the_window_the_size_of_the_settings() {
+        assert_eq!(size_set(1.0, vec2(2560.0, 1440.0)), DEFAULT);
+    }
+
+    #[test]
+    fn set_button_counts_the_size_in_the_points_of_the_scale() {
+        assert_eq!(size_set(2.0, vec2(2560.0, 1440.0)), DEFAULT / 2.0);
+    }
+
+    #[test]
+    fn set_button_leaves_the_room_of_the_screen() {
+        let size = size_set(1.0, vec2(1366.0, 768.0));
+        assert_eq!(size, vec2(1280.0, ROOM_OF_768));
+    }
+
+    #[test]
+    fn set_button_leaves_the_room_of_a_screen_under_the_smallest_size() {
+        // A screen of 1920x1080 at 250%.
+        let size = size_set(1.0, vec2(768.0, 432.0));
+        assert_eq!(size, vec2(688.0, SMALLEST.y));
     }
 
     #[test]
