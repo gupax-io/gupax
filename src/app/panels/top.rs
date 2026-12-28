@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::app::Tab;
+use crate::app::panels::lines::{button_lines, separator_width, width_button};
 use egui::{Button, Panel, TextStyle};
 use egui::{ScrollArea, Separator, Ui};
 use log::debug;
@@ -25,59 +26,84 @@ impl crate::app::App {
         debug!("App | Rendering TOP tabs");
         let tabs = Tab::from_show_processes(&self.state.gupax.show_processes);
         Panel::top("top").show_separator_line(true).show(ui, |ui| {
-            // low spacing to shrink and be able to show all tabs on one line on 640x480
+            // low spacing to fit more tabs on a line
             ui.style_mut().spacing.item_spacing.x = 4.0;
+            ui.style_mut().spacing.button_padding.x = 4.0;
             // spacing of separator, will reduce width size of the button. Low value so that tabs can be selected easily.
             let spacing_separator = 2.0;
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                ui.style_mut().override_text_style = Some(TextStyle::Heading);
-                let height = ui
-                    .style()
-                    .text_styles
-                    .get(&TextStyle::Heading)
-                    .unwrap()
-                    .size
-                    * 2.75;
-                // width = (width - / number of tab) - (space between widget * 2.0 + space of separator / 2.0)
-                let width = (((self.size.x) / tabs.len() as f32)
-                    - ((ui.style().spacing.item_spacing.x * 2.0) + (spacing_separator / 2.0)))
-                    .max(0.0);
-                // height of tab menu relative to size of text. coeff 2.75 is arbitrary but good enough to be easily clickable.
-                self.tabs(ui, [width, height], spacing_separator, tabs);
+            ui.style_mut().override_text_style = Some(TextStyle::Heading);
+            // height of tab menu relative to size of text. coeff 2.75 is arbitrary but good enough to be easily clickable.
+            let height = ui
+                .style()
+                .text_styles
+                .get(&TextStyle::Heading)
+                .unwrap()
+                .size
+                * 2.75;
+            let between = separator_width(ui, spacing_separator);
+            let text = |tab: Tab| width_button(ui, &tab.to_string(), &TextStyle::Heading);
+            let widest = tabs.iter().map(|tab| text(*tab)).fold(0.0, f32::max);
+            let tabs: Vec<_> = tabs.into_iter().map(|tab| (widest, tab)).collect();
+            let third = ui.ctx().viewport_rect().height() / 3.0;
+            let space = ui.spacing().item_spacing.y;
+            let line_height = height + spacing_separator * 2.0 + space;
+            let width = ui.available_width();
+            let mut lines = button_lines(tabs.clone(), width, between);
+            // When the lines are higher than the area, a scroll bar takes some of its width.
+            if line_height * lines.len() as f32 - space > third {
+                let width = width - ui.spacing().scroll.allocated_width();
+                lines = button_lines(tabs, width, between);
+            }
+            // Scroll to the selected tab when a key or a smaller window put it out of view.
+            let last = egui::Id::new("last tab");
+            let shown = (self.tab, width as u32, third as u32);
+            let scrolls = ui.data(|data| data.get_temp(last)) != Some(shown);
+            ui.data_mut(|data| data.insert_temp(last, shown));
+            let area = ScrollArea::vertical().max_height(third);
+            area.min_scrolled_height(third).show(ui, |ui| {
+                for line in lines {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                        self.tabs(ui, height, spacing_separator, line, scrolls)
+                    });
+                }
             });
         });
     }
 
-    fn tabs(&mut self, ui: &mut Ui, size: [f32; 2], spacing_separator: f32, tabs: Vec<Tab>) {
-        ScrollArea::horizontal()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                let nb_tabs = tabs.len();
-                for (count, tab) in tabs.into_iter().enumerate() {
+    // One line of tabs, each with its width. It `scrolls` to the selected one.
+    fn tabs(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
+        spacing_separator: f32,
+        tabs: Vec<(f32, Tab)>,
+        scrolls: bool,
+    ) {
+        let nb_tabs = tabs.len();
+        for (count, (width, tab)) in tabs.into_iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    // we don't want y item spacing to influence the added space
+                    ui.style_mut().spacing.item_spacing.y = 0.0;
+                    ui.add_space(spacing_separator);
                     ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            // we don't want y item spacing to influence the added space
-                            ui.style_mut().spacing.item_spacing.y = 0.0;
-                            ui.add_space(spacing_separator);
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_sized(
-                                        size,
-                                        Button::selectable(self.tab == tab, tab.to_string()),
-                                    )
-                                    .clicked()
-                                {
-                                    self.tab = tab
-                                }
-                            });
-                            // add a space to prevent selectable button to be at the same line as the end of the top bar. Make it the same spacing as separators.
-                            ui.add_space(spacing_separator);
-                        });
-                        if count + 1 != nb_tabs {
-                            ui.add(Separator::default().spacing(spacing_separator).vertical());
+                        let selected = Button::selectable(self.tab == tab, tab.to_string());
+                        let button = ui.add_sized([width, height], selected);
+                        if scrolls && self.tab == tab {
+                            let at_once = egui::style::ScrollAnimation::none();
+                            button.scroll_to_me_animation(None, at_once);
+                        }
+                        if button.clicked() {
+                            self.tab = tab
                         }
                     });
+                    // add a space to prevent selectable button to be at the same line as the end of the top bar. Make it the same spacing as separators.
+                    ui.add_space(spacing_separator);
+                });
+                if count + 1 != nb_tabs {
+                    ui.add(Separator::default().spacing(spacing_separator).vertical());
                 }
             });
+        }
     }
 }

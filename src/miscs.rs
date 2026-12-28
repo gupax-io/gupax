@@ -203,6 +203,13 @@ pub fn client_with(client: reqwest::Client) -> ClientWithMiddleware {
 pub fn height_txt_before_button(ui: &Ui, style: &TextStyle) -> f32 {
     ui.style().spacing.button_padding.y * 2.0 + ui.text_style_height(style)
 }
+pub fn width_txt(ui: &Ui, text: &str, style: &TextStyle) -> f32 {
+    let font = style.resolve(ui.style());
+    let color = egui::Color32::PLACEHOLDER;
+    let text = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    text.size().x
+}
+
 pub trait DisabledHover {
     /// Shows `text` when the pointer is on the visible part of a disabled widget. egui also shows
     /// it on the hidden part, over what covers it.

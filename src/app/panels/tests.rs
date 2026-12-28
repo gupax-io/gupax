@@ -154,6 +154,16 @@ fn draw_later(ctx: &Context, size: Vec2, mut panels: impl FnMut(&mut Ui)) -> Tre
     quarter()
 }
 
+fn wheel_at(at: Pos2, delta: f32) -> Vec<egui::Event> {
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, delta),
+        phase: egui::TouchPhase::Move,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(at), wheel]
+}
+
 // The frame where the button `name` of `panels` is clicked, in the default window.
 fn click(app: &mut App, name: &str, mut panels: impl FnMut(&mut App, &mut Ui)) -> TreeUpdate {
     let ctx = context();
@@ -161,6 +171,13 @@ fn click(app: &mut App, name: &str, mut panels: impl FnMut(&mut App, &mut Ui)) -
     let click = click_on(&tree, name);
     draw_frame(&ctx, DEFAULT, vec![click], |ui| panels(app, ui))
 }
+// The bottom bar under an empty tab.
+fn draw_bottom_bar(app: &mut App, ui: &mut Ui) {
+    let states = ProcessStatesGui::new(app);
+    app.bottom_panel(ui, &KeyPressed::None, false, &states);
+    egui::CentralPanel::default().show(ui, |_| {});
+}
+
 impl Screen {
     fn drawn(app: &mut App, size: Vec2, panels: impl FnMut(&mut App, &mut Ui)) -> Self {
         // Sizes settle after the first frames.
@@ -336,6 +353,14 @@ impl Screen {
         Self::page_resized(size, size, page)
     }
 
+    // The top and bottom bars around an empty tab.
+    fn bars(app: &mut App, size: Vec2) -> Self {
+        Self::drawn(app, size, |app, ui| {
+            app.top_panel(ui);
+            draw_bottom_bar(app, ui);
+        })
+    }
+
     fn tab(app: &mut App, size: Vec2) -> Self {
         Self::drawn(app, size, draw_tab)
     }
@@ -388,6 +413,18 @@ impl Screen {
     fn content_top(&self) -> f32 {
         let content = self.widgets.iter().filter(|w| w.0 != Role::ScrollBar);
         content.map(|w| w.2.top()).fold(f32::INFINITY, f32::min)
+    }
+
+    fn cut_among(&self, names: &[&str]) -> Vec<&str> {
+        self.cut_of(&self.named(names))
+    }
+
+    // Widgets whose tops are less than 10 points apart share a line.
+    fn lines_of(&self, names: &[&str]) -> usize {
+        let mut tops: Vec<f32> = self.named(names).iter().map(|w| w.2.top()).collect();
+        tops.sort_by(f32::total_cmp);
+        tops.dedup_by(|below, above| *below - *above < 10.0);
+        tops.len()
     }
 
     fn lines_in(&self, text: &str) -> usize {
@@ -781,6 +818,10 @@ fn page_shows_its_scroll_bar_in_the_frame_where_it_passes_the_window() {
     assert_eq!(Screen::page(LOW, page).scroll_bars(), 1);
 }
 
+const TABS: [&str; 8] = [
+    "About", "Status", "Settings", "Node", "P2pool", "Xmrig", "Proxy", "Xvb",
+];
+
 fn app_with_every_process() -> App {
     let mut app = app();
     app.state.gupax.show_processes = vec![
@@ -791,6 +832,139 @@ fn app_with_every_process() -> App {
         ProcessName::Xvb,
     ];
     app
+}
+
+#[test]
+fn top_bar_keeps_its_eight_tabs_in_the_smallest_window() {
+    let screen = Screen::bars(&mut app_with_every_process(), SMALLEST);
+    assert_eq!(screen.named(&TABS).len(), 8);
+    assert_eq!(screen.cut_among(&TABS), [] as [&str; 0]);
+}
+
+#[test]
+fn top_bar_keeps_its_five_default_tabs_on_one_line_in_the_smallest_window() {
+    let screen = Screen::bars(&mut app(), SMALLEST);
+    assert_eq!(screen.named(&TABS).len(), 5);
+    assert_eq!(screen.cut_among(&TABS), [] as [&str; 0]);
+    assert_eq!(screen.lines_of(&TABS), 1);
+}
+
+#[test]
+fn top_bar_keeps_its_eight_tabs_on_one_line_in_the_default_window() {
+    let screen = Screen::bars(&mut app_with_every_process(), DEFAULT);
+    assert_eq!(screen.cut_among(&TABS), [] as [&str; 0]);
+    assert_eq!(screen.lines_of(&TABS), 1);
+}
+
+// The difference between the widest and the narrowest tab of `app` in a window of `width`.
+fn difference_of_the_tabs(app: &mut App, width: f32) -> f32 {
+    let screen = Screen::bars(app, vec2(width, DEFAULT.y));
+    let widths = screen.named(&TABS).into_iter().map(|tab| tab.2.width());
+    let widest = widths.clone().fold(0.0, f32::max);
+    widest - widths.fold(f32::INFINITY, f32::min)
+}
+
+#[test]
+fn tabs_have_the_same_width_at_every_window_width() {
+    let windows = (0..12).map(|nr| 320.0 + nr as f32 * 70.0);
+    let differences = windows.map(|width| {
+        let every = difference_of_the_tabs(&mut app_with_every_process(), width);
+        every.max(difference_of_the_tabs(&mut app(), width))
+    });
+    assert!(differences.fold(0.0, f32::max) < 0.1);
+}
+
+#[test]
+fn tab_selected_with_a_key_comes_into_view_in_the_smallest_window_at_scale_2() {
+    let mut app = app_with_every_process();
+    let screen = Screen::drawn_over(6, &mut app, SMALLEST_AT_SCALE_2, |app, ui| {
+        app.tab = [Tab::About, Tab::Xvb][usize::from(frame(ui) > 3)];
+        app.top_panel(ui);
+        draw_bottom_bar(app, ui);
+    });
+    let bar = Rect::from_min_size(Pos2::ZERO, vec2(SMALLEST_AT_SCALE_2.x, 80.0));
+    assert!(bar.contains_rect(screen.named(&["Xvb"])[0].2));
+}
+
+#[test]
+fn default_tab_is_in_view_from_the_start_in_the_smallest_window() {
+    let tabs = [Tab::Settings, Tab::Node, Tab::P2pool, Tab::Xmrig, Tab::Xvb];
+    let shown = [2.0, 1.8, 1.5].map(|scale| {
+        let window = SMALLEST / scale;
+        tabs.map(|tab| {
+            let screen = Screen::drawn(&mut app_on(tab), window, |app, ui| {
+                app.top_panel(ui);
+                draw_bottom_bar(app, ui);
+            });
+            let button = screen.named(&[tab.to_string().as_str()])[0].2;
+            button.top() >= 0.0 && button.bottom() <= window.y / 3.0 + 4.0
+        })
+    });
+    assert_eq!(shown, [[true; 5]; 3]);
+}
+
+#[test]
+fn click_on_a_tab_opens_it() {
+    let mut app = app_on(Tab::About);
+    click(&mut app, "Node", App::top_panel);
+    assert_eq!(app.tab, Tab::Node);
+}
+
+#[test]
+fn clicked_tab_stays_in_its_place_in_a_scrolled_top_bar() {
+    let mut app = app_on(Tab::About);
+    let ctx = context();
+    let window = SMALLEST / 1.5;
+    let mut draw = |events| draw_frame(&ctx, window, events, |ui| draw_tab(&mut app, ui));
+    let top = |tree: &TreeUpdate| {
+        let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+        let node = nodes.find(|node| node.label() == Some("Node"));
+        node.unwrap().bounds().unwrap().y0
+    };
+    draw(vec![]);
+    draw(wheel_at(pos2(100.0, 40.0), -60.0));
+    (0..30).for_each(|_| drop(draw(vec![])));
+    let scrolled = draw(vec![]);
+    draw(vec![click_on(&scrolled, "Node")]);
+    draw(vec![]);
+    let clicked = draw(vec![]);
+    // The line of the tab is whole in view.
+    assert!((0.0..40.0).contains(&top(&scrolled)), "{}", top(&scrolled));
+    assert_eq!(top(&clicked), top(&scrolled));
+}
+
+#[test]
+fn selected_tab_stays_in_view_once_the_window_shrinks() {
+    let mut app = app_on(Tab::Xvb);
+    let screen = Screen::drawn_over(6, &mut app, vec2(1000.0, 240.0), |app, ui| {
+        let widths = [320.0, 1000.0];
+        ui.set_max_width(widths[usize::from(frame(ui) <= 3)]);
+        app.top_panel(ui);
+        draw_bottom_bar(app, ui);
+    });
+    // The bar shows 80 points of its tabs.
+    assert!(screen.named(&["Xvb"])[0].2.bottom() <= 80.0);
+}
+
+#[test]
+fn widened_top_bar_returns_to_one_line_as_soon_as_its_tabs_fit() {
+    // In a window this low, two lines of tabs take more than a third of the height.
+    let screen = Screen::drawn_over(6, &mut app(), vec2(632.0, 380.0), |app, ui| {
+        let widths = [632.0, 600.0];
+        ui.set_max_width(widths[usize::from(frame(ui) <= 3)]);
+        app.top_panel(ui);
+        draw_bottom_bar(app, ui);
+    });
+    assert_eq!(screen.lines_of(&TABS), 1);
+}
+
+// Scale 2 is the largest of the settings.
+const SMALLEST_AT_SCALE_2: Vec2 = vec2(320.0, 240.0);
+#[test]
+fn top_bar_is_reachable_in_the_smallest_window_at_scale_2() {
+    let screen = Screen::bars(&mut app_with_every_process(), SMALLEST_AT_SCALE_2);
+    assert_eq!(screen.named(&TABS).len(), 8);
+    assert_eq!(screen.out_of_reach(), (0, 0));
 }
 
 fn app_on(tab: Tab) -> App {
