@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 pub mod bottom;
+pub mod lines;
 pub mod middle;
 pub mod quit_error;
 #[cfg(test)]
