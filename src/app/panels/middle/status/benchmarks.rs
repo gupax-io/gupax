@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::miscs::wrapped;
 use std::sync::{Arc, Mutex};
 
 use crate::{app::Benchmark, disk::state::Status, helper::xrig::xmrig::PubXmrigApi};
@@ -85,10 +86,10 @@ impl Status {
                 if percent > 100.0 {
                     ui.add_sized(
                         [width, double],
-                        Label::new(format!(
+                        Label::new(wrapped(ui, format!(
                         "Your CPU's is faster than the highest benchmark! It is [{}] faster @ {}!",
                         human, api.hashrate
-                    )),
+                    ))),
                     );
                     ui.add(ProgressBar::new(1.0));
                 } else if api.hashrate_raw == 0.0 {
@@ -98,9 +99,12 @@ impl Status {
                 } else {
                     ui.add_sized(
                         [width, double],
-                        Label::new(format!(
-                            "Your CPU's hashrate is [{}] of the highest benchmark @ {}",
-                            human, api.hashrate
+                        Label::new(wrapped(
+                            ui,
+                            format!(
+                                "Your CPU's hashrate is [{}] of the highest benchmark @ {}",
+                                human, api.hashrate
+                            ),
                         )),
                     );
                     ui.add(ProgressBar::new(percent / 100.0));
