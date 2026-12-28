@@ -85,7 +85,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Instant;
 use std::time::SystemTime;
-use strum::EnumCount;
 use strum::EnumIter;
 
 pub mod eframe_impl;
@@ -1065,9 +1064,7 @@ fn default_if_not_utf8<T>(
 }
 //---------------------------------------------------------------------------------------------------- [Tab] Enum + Impl
 // The tabs inside [App].
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Display, EnumIter, EnumCount, Default,
-)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Display, EnumIter, Default)]
 pub enum Tab {
     #[default]
     About,
