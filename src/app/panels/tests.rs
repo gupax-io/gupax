@@ -1287,6 +1287,19 @@ fn tabs_have_the_same_width_at_every_window_width() {
 }
 
 #[test]
+fn tabs_stay_grouped_in_the_middle_of_a_very_wide_window() {
+    let screen = Screen::bars(&mut app(), LARGEST);
+    let tabs = screen.named(&TABS);
+    let widths: Vec<f32> = tabs.iter().map(|tab| tab.2.width().round()).collect();
+    assert_eq!(widths, [300.0; 5]);
+    let place = tabs.iter().fold(Rect::NOTHING, |all, tab| all.union(tab.2));
+    assert!(
+        (place.center().x - LARGEST.x / 2.0).abs() < 1.0,
+        "{place:?}"
+    );
+}
+
+#[test]
 fn tab_selected_with_a_key_comes_into_view_in_the_smallest_window_at_scale_2() {
     let mut app = app_with_every_process();
     let screen = Screen::drawn_over(6, &mut app, SMALLEST_AT_SCALE_2, |app, ui| {
