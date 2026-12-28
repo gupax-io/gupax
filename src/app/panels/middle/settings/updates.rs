@@ -407,6 +407,7 @@ fn changelog_notes(ui: &mut Ui, parts: &[Part], cache: &mut CommonMarkCache) {
     }
 }
 
+#[cfg(any(test, not(feature = "distro")))]
 fn parse_version(version: &str) -> Vec<u32> {
     let version = version.trim_start_matches('v');
     let (base, prerelease) = match version.split_once("-rc") {
