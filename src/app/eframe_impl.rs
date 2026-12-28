@@ -2,6 +2,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use crate::app::submenu_enum::SubmenuP2pool;
+use crate::app::window::{FirstWindow, Place, move_window};
 use crate::app::{App, AppEgui, Tab, WindowState};
 use crate::components::node::RemoteNodes;
 #[cfg(any(target_os = "windows", not(feature = "distro")))]
@@ -91,26 +92,20 @@ impl GuiApp {
         }
     }
 
-    fn show_window(&self, ctx: &egui::Context) {
+    fn show_window(&self, ctx: &egui::Context, frame: &eframe::Frame) {
         use egui::viewport::ViewportCommand;
         let mut app = self.app.inner.lock();
         app.window_state = WindowState::Visible;
         // [--tray] keeps a tray icon until the first show; from then on the
         // settings decide.
         app.start_in_tray_flag = false;
-        let parked = std::mem::take(&mut app.window_parked);
-        drop(app);
         if !crate::tray::HIDE_BY_CLOSING {
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         }
-        if parked {
-            let monitor = ctx.input(|i| i.viewport().monitor_size);
-            let size = ctx.viewport_rect().size();
-            let corner = monitor
-                .map(|m| ((m - size) / 2.0).max(egui::Vec2::ZERO))
-                .unwrap_or(egui::Vec2::splat(64.0));
-            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(corner.to_pos2()));
-        }
+        let window = frame.winit_window();
+        let corner = app.unpark_window(window.and_then(|window| Place::on_primary(window)));
+        move_to(frame, corner);
+        drop(app);
         // winit counts a minimized window as visible, so showing it also
         // un-minimizes it.
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -284,14 +279,15 @@ pub fn run_gui(
     resolution: egui::Vec2,
     name_version: &str,
 ) {
-    let starting_in_tray = app.inner.lock().window_state == WindowState::StartingInTray;
+    let last = app.inner.lock().first_window;
     // Built for each run: `NativeOptions::clone` drops the builder hooks.
     let options = |renderer| {
-        let mut options = crate::inits::init_options(initial_window_size);
+        let mut app = app.inner.lock();
+        app.first_window = FirstWindow::of_creation(last, app.window_state);
+        let mut options = crate::inits::init_options(initial_window_size, app.first_window);
         options.renderer = renderer;
-        if starting_in_tray {
+        if app.first_window == FirstWindow::Parked {
             crate::tray::start_as_background_app(&mut options);
-            app.inner.lock().window_parked = true;
         }
         options
     };
@@ -367,6 +363,12 @@ fn app_creator(
     })
 }
 
+fn move_to(frame: &eframe::Frame, corner: Option<egui::Vec2>) {
+    if let (Some(window), Some(corner)) = (frame.winit_window(), corner) {
+        move_window(window, corner);
+    }
+}
+
 impl eframe::App for GuiApp {
     /// eframe can also exit by itself: macOS Cmd+Q and the Dock's Quit send
     /// no close request for [`App::quit`] to route. Gupax quits then, unless
@@ -381,20 +383,24 @@ impl eframe::App for GuiApp {
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let mut app = self.app.inner.lock();
+        let place = || Place::of(frame.winit_window()?);
+        move_to(frame, app.new_corner(ctx, place));
+        drop(app);
         self.remember_window_size(ctx);
         self.app.inner.lock().refresh_remote_nodes();
         let tray_active = self.tray_sync();
         // With no tray icon, a [--tray] start shows its off-screen window.
         if !tray_active && self.app.inner.lock().window_state == WindowState::StartingInTray {
-            self.show_window(ctx);
+            self.show_window(ctx, frame);
         }
         let drained = crate::tray::drain(&self.tray_channel.rx);
         let quitting = self.app.inner.lock().quit_phase != crate::app::QuitPhase::None;
         match crate::tray::settle(&drained, quitting, &self.app, &self.tray_slot) {
             Some(QuitRequest::Now) => self.begin_quit(ctx),
             Some(QuitRequest::Ask) => {
-                self.show_window(ctx);
+                self.show_window(ctx, frame);
                 self.app.inner.lock().ask_quit_confirmation();
             }
             None => {}
@@ -409,7 +415,7 @@ impl eframe::App for GuiApp {
             // show a hidden one again.
             if drained.show || hidden || minimized || !tray_active {
                 debug!("Tray | showing the window");
-                self.show_window(ctx);
+                self.show_window(ctx, frame);
             } else {
                 debug!("Tray | hiding the window to the tray");
                 self.app.inner.lock().hide_to_tray(ctx, true);

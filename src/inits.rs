@@ -1,4 +1,4 @@
-use crate::app::App;
+use crate::app::{App, window::FirstWindow};
 use crate::components::update::{BINARIES_NAME, check_binary_path};
 use crate::helper::crawler::Crawler;
 use crate::helper::{Helper, ProcessName};
@@ -126,11 +126,20 @@ static ICON: Lazy<Arc<egui::viewport::IconData>> = Lazy::new(|| {
 
 #[cold]
 #[inline(never)]
-pub fn init_options(initial_window_size: Option<Vec2>) -> NativeOptions {
+pub fn init_options(initial_window_size: Option<Vec2>, stage: FirstWindow) -> NativeOptions {
     let mut options = eframe::NativeOptions::default();
     options.viewport.min_inner_size = Some(Vec2::new(APP_MIN_WIDTH, APP_MIN_HEIGHT));
     options.viewport.max_inner_size = Some(Vec2::new(APP_MAX_WIDTH, APP_MAX_HEIGHT));
     options.viewport.inner_size = initial_window_size;
+    if stage != FirstWindow::Fitted
+        && let Some(requested) = initial_window_size
+    {
+        // Runs after eframe limited the size to the largest monitor. The size must be right
+        // before the window opens: on Wayland, the window cannot move itself afterwards.
+        options.window_builder = Some(Box::new(move |builder| {
+            crate::app::window::fit_new_window(builder, requested)
+        }));
+    }
     options.viewport.icon = Some(ICON.clone());
     info!("init_options() ... OK");
     options

@@ -94,6 +94,9 @@ pub mod keys;
 pub mod panels;
 pub mod quit;
 pub mod submenu_enum;
+pub mod window;
+
+use window::{FirstWindow, place_new_window};
 
 pub type BackupNodes = Arc<Mutex<Vec<PoolNode>>>;
 //---------------------------------------------------------------------------------------------------- Struct + Impl
@@ -208,8 +211,11 @@ pub struct App {
     /// Size of the window, for a window re-created from the tray.
     pub last_window_size: Option<Vec2>,
     pub quit_phase: QuitPhase,
-    /// The first window is off-screen, see [`crate::tray::start_as_background_app`].
-    pub window_parked: bool,
+    pub first_window: FirstWindow,
+    /// The scale of the window, and the frame that set it.
+    pub scale_set: (f32, u64),
+    /// The last size given to the window, and the frame that set it.
+    pub size_set: Option<(Vec2, u64)>,
     // Gupax-P2Pool API
     // Gupax's P2Pool API (e.g: ~/.local/share/gupax/p2pool/)
     // This is a file-based API that contains data for permanent stats.
@@ -288,6 +294,12 @@ impl AppEgui {
     #[inline(never)]
     pub fn cc(cc: &CreationContext<'_>, resolution: Vec2, app: Self) -> Self {
         init_passes(&cc.egui_ctx);
+        if cfg!(windows)
+            && app.inner.lock().first_window == FirstWindow::New
+            && let Some(window) = cc.winit_window()
+        {
+            place_new_window(window);
+        }
         init_text_styles(
             &cc.egui_ctx,
             crate::miscs::clamp_scale(app.inner.lock().state.gupax.selected_scale),
@@ -459,7 +471,9 @@ impl App {
             hide_close_pending: false,
             last_window_size: None,
             quit_phase: QuitPhase::default(),
-            window_parked: false,
+            first_window: FirstWindow::default(),
+            scale_set: (0.0, 0),
+            size_set: None,
             gupax_p2pool_api: Arc::new(Mutex::new(GupaxP2poolApi::new())),
             pub_sys,
             benchmarks,
