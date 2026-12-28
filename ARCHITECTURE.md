@@ -11,6 +11,7 @@
 |cli.rs| Command line arguments.
 |app| Directory with everything related to displaying the UI.
 |app/keys.rs| Handle keys input.
+|app/window.rs| Size and place of the window.
 |app/mod.rs| Define App struct, used by egui.
 |app/eframe_impl.rs| First entry to the UI.
 |app/panels| All the different parts of the UI.
@@ -65,14 +66,20 @@ This is how Gupax works internally when starting up:
 	- Kill processes, kill connections, exit
 
 ## Scale
-Every frame, the max available `[width, height]` are calculated, and those are used as a baseline for the Top/Bottom bars, containing the tabs and status bar. After that, all available space is given to the middle ui elements. The scale is calculated every frame so that all elements can scale immediately as the user adjusts it; this doesn't take as much CPU as you might think since frames are only rendered on user interaction. Some elements are subtracted a fixed number because the `ui.separator()`'s add some fixed space which needs to be accounted for.
+Every frame, the layout follows the space the window gives, down to the minimum window of 640x480:
 
-```
-Main [App] outer frame (default: [1280.0, 960.0], 4:3 aspect ratio)
-   ├─ TopPanel     = height: 1/15
-   ├─ BottomPanel  = height: 1/22
-   ├─ CentralPanel = height: the rest
-```
+- The top bar puts the tabs on as few lines as they fit, the same count on each line but the last. All the tabs have the same width. The bar takes at most a third of the window height, and scrolls past it.
+- The bottom bar (`egui_flex`) has three groups: the app info, the process status with start/stop/restart, and the submenu with save/reset. They stay on one line when their widths fit, measured on the previous pass. Else each takes a line across the full width, a group without buttons centered in it. The bar takes at most half of the height under the top bar, and scrolls past it; it scrolls sideways when a group is wider than it. Each tab has its own bar (`bottom_bar_id`): a page keeps its scroll position when the user comes back from a tab with a lower bar.
+- The start/stop/restart, submenu and save/reset buttons share the free width of their line.
+- Rows of buttons and checkboxes (`src/app/panels/lines.rs`) go on as few lines as they fit. Checkboxes and radio buttons on several lines line up in columns. A block that does not fit beside another goes below it (`next_block`).
+- The middle panel takes the rest and scrolls the page that passes it, in both directions. Its scroll bars stand in the margin of the page, which keeps its size when they come or go. Each page (a tab and its submenu) keeps its own scroll position. The three statistics blocks of the P2Pool status go one below the other in a narrow window.
+- A question screen keeps its buttons at the bottom; its picture and text scroll above them. The picture shrinks where the text needs its room, and the question of a reset stands just above the buttons. Each question keeps its own scroll position.
+- A frame is laid out again until the bottom bar of a new tab stands in its place: up to six passes (`max_passes`), for the answer of a question after a resize.
+- Long texts go through `wrapped` (`src/miscs.rs`): their lines hold `TEXT_LINE_CHARS` (70) characters at most, fewer where they wrap at the edge of their area. The changelog is as wide as such a line. `settings/changelog.rs` parses its Markdown with `pulldown-cmark`, in the version `egui_commonmark` uses, before the viewer draws it: bare links can be clicked, which lets the viewer wrap them, and the blocks the viewer draws wider than the line scroll on their own. Console output, the start options and the debug info wrap at the edge of their area only.
+- The hover text of a disabled widget goes through `DisabledHover` (`src/miscs.rs`), which shows it on the part of the widget in view. `clippy.toml` rejects the one of egui, which also shows it over what hides the widget.
+- The first window (`src/app/window.rs`), when larger than its screen less `APP_SCREEN_RESERVE_WIDTH`x`APP_SCREEN_RESERVE_HEIGHT` for the title bar and the desktop panels, is reduced before it opens, so the compositor places it where it fits. A dimension eframe did not cap to the monitor is reduced once the window has the focus: on X11, winit knows the monitor of the window from then on. The size saved in the settings is unchanged. On Windows, it moves before it shows, where the place Windows gave it puts its end under the taskbar or past the edge of its screen. A window started in the tray is centered once it is shown on Windows or macOS, or placed higher where the panels below it need the room. A window created again from the tray keeps its size, up to the size of the largest monitor. A frame after Gupax changed its size, with the Set button or to reduce the first window, the window moves where it passes the edge of its screen.
+
+`src/app/panels/tests.rs` draws whole screens at a chosen window size: nothing may be out of reach in the smallest window, and no line may pass 70 characters in the largest one.
 
 ## Naming Scheme
 This is the internal naming scheme used by Gupax when updating/creating default folders/etc:
