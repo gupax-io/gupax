@@ -37,6 +37,7 @@ egui_extras = {version="0.36.2", features = ["image", "datepicker"] }
 egui_commonmark = {version="0.25.0", features=["better_syntax_highlighting"]}
 # must match the version egui_commonmark uses, see settings/changelog.rs
 pulldown-cmark = {version="0.13.6", default-features = false}
+egui_flex = "0.8.0"
 # winit must match the version eframe links
 winit = {version="0.30", default-features=false}
 
