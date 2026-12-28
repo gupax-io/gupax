@@ -15,6 +15,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use crate::app::panels::floating_bars;
+use crate::miscs::width_txt;
 use crate::miscs::wrapped;
 use std::sync::{Arc, Mutex};
 
@@ -127,23 +129,47 @@ impl Status {
         });
 
         // Comparison
-        let width_column = width / 20.0;
-        let (cpu, bar, high, average, low, rank, bench) = (
-            width_column * 6.0,
-            width_column * 3.0,
-            width_column * 2.0,
-            width_column * 2.0,
-            width_column * 2.0,
-            width_column,
-            width_column * 2.0,
-        );
+        // Each column is at least as wide as its longest text: a wider text covers the columns on
+        // both sides. The columns share the remaining width.
+        let hashrate = "100,000 H/s";
+        let columns = [
+            ("Relative", 6.0),
+            (hashrate, 1.0),
+            (hashrate, 1.0),
+            (hashrate, 1.0),
+            ("1,000", 1.0),
+            ("Benchmarks", 2.0),
+        ];
+        let text_width = |text: &str| width_txt(ui, text, &egui::TextStyle::Body);
+        let texts = columns.map(|column| text_width(column.0));
+        let solid = ui.spacing().scroll;
+        let gaps = ui.spacing().item_spacing.x * (columns.len() + 1) as f32;
+        let left = width - texts.iter().sum::<f32>() - gaps - solid.allocated_width();
+        // Most names of processors have 40 characters at most. A longer one ends with an ellipsis.
+        let [least, most] = [32, 40].map(|chars| text_width(&"0".repeat(chars)));
+        let name = left.clamp(least, most);
+        const NAME_SHARE: f32 = 3.0;
+        let shares = NAME_SHARE + columns.iter().map(|column| column.1).sum::<f32>();
+        let share = (left - name).max(0.0) / shares;
+        let cpu = name + NAME_SHARE * share;
+        let [bar, high, average, low, rank, bench] =
+            std::array::from_fn(|nr| texts[nr] + columns[nr].1 * share);
         ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
         ScrollArea::horizontal().show(ui, |ui| {
+            // The table can be wider than the page.
+            ui.spacing_mut().scroll =
+                floating_bars(solid, solid.bar_width, solid.allocated_width());
             TableBuilder::new(ui)
-                .columns(Column::auto(), 7)
+                .column(Column::exact(cpu))
+                .column(Column::exact(bar))
+                .column(Column::exact(high))
+                .column(Column::exact(average))
+                .column(Column::exact(low))
+                .column(Column::exact(rank))
+                .column(Column::exact(bench))
                 .header(double, |mut header| {
                     header.col(|ui| {
-                        ui.add_sized([bar, text], Label::new("CPU"))
+                        ui.add_sized([cpu, text], Label::new("CPU"))
                             .on_hover_text(STATUS_SUBMENU_OTHER_CPU);
                     });
                     header.col(|ui| {
@@ -175,10 +201,12 @@ impl Status {
                     body.rows(text, benchmarks.len(), |mut row| {
                         let benchmark = &benchmarks[row.index()];
                         row.col(|ui| {
+                            ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
                             ui.add_sized([cpu, text], Label::new(benchmark.cpu.as_str()));
                         });
                         row.col(|ui| {
-                            ui.add_sized([bar, text], ProgressBar::new(benchmark.percent / 100.0))
+                            let share = ProgressBar::new(benchmark.percent / 100.0);
+                            ui.add_sized([bar, text], share.desired_width(bar))
                                 .on_hover_text(Percent::from(benchmark.percent).as_str());
                         });
                         row.col(|ui| {
