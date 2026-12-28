@@ -693,6 +693,23 @@ fn text_color(app: &mut App, start: &str, panels: fn(&mut App, &mut Ui)) -> egui
 }
 
 #[test]
+fn date_picker_keeps_its_buttons_in_a_low_window() {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    let ctx = context();
+    let window = SMALLEST / 1.5;
+    let mut draw = |events| draw_frame(&ctx, window, events, |ui| draw_page(&mut app, ui));
+    let page = draw(vec![]);
+    draw(vec![click_on(&page, "📅")]);
+    draw(vec![]);
+    draw(vec![]);
+    let picker = draw(vec![]);
+    let nodes = picker.nodes.iter().map(|(_, node)| node);
+    let mut save = nodes.filter(|node| node.label() == Some("Save"));
+    let end = save.next().unwrap().bounds().unwrap().y1;
+    assert!(end <= f64::from(window.y), "{end}");
+}
+
+#[test]
 fn link_of_the_administrator_warning_has_the_color_of_a_link() {
     let mut app = app();
     app.error_state
@@ -1167,6 +1184,7 @@ macro_rules! pages {
 pages! {
     about_tab: app_on(Tab::About);
     status_processes: app_on_status(SubmenuStatus::Processes);
+    status_p2pool: app_on_status(SubmenuStatus::P2pool);
     status_benchmarks: app_on_benchmarks();
     simple_settings: app_on_settings(SubmenuGupax::Simple);
     advanced_settings: app_on_settings(SubmenuGupax::Advanced);
@@ -1182,6 +1200,39 @@ pages! {
     simple_xvb_tab: app_on_simple(Tab::Xvb, true);
     advanced_xvb_tab: app_on_simple(Tab::Xvb, false);
 }
+
+// The first window on a screen of 1024x768.
+const FIRST_ON_1024X768: Vec2 = vec2(944.0, 668.0);
+
+fn default_status_p2pool(size: Vec2) -> Screen {
+    let mut app = app();
+    app.tab = Tab::Status;
+    app.state.status.submenu = SubmenuStatus::P2pool;
+    // The longest name of a system.
+    app.os = " Windows";
+    app.name_version = "Gupax v2.0.1".to_owned();
+    Screen::tab(&mut app, size)
+}
+
+#[test]
+fn payouts_take_one_line_in_the_first_window_on_a_1024x768_screen() {
+    let screen = default_status_p2pool(FIRST_ON_1024X768);
+    let payouts = ["Total Payouts: 0", "Latest", "Smallest"];
+    assert_eq!(screen.lines_of(&payouts), 1);
+}
+
+#[test]
+fn units_of_the_hashrate_wait_for_the_manual_mode() {
+    let disabled = [false, true].map(|manual| {
+        let mut app = app_on_status(SubmenuStatus::P2pool);
+        app.state.status.manual_hash = manual;
+        let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+        let units = ["Hash", "Kilo", "Mega", "Giga"].map(str::to_owned);
+        units.map(|unit| screen.disabled.contains(&unit))
+    });
+    assert_eq!(disabled, [[true; 4], [false; 4]]);
+}
+
 #[test]
 fn keyboard_shortcuts_keep_their_lines_in_a_window_of_1000_pixels_at_scale_2() {
     let screen = Screen::drawn(&mut app_on(Tab::About), NARROW, draw_page);
@@ -1225,6 +1276,45 @@ fn hover_text_of_a_stopped_xvb_stays_off_the_bottom_bar() {
     assert_eq!(shown, [true, false]);
 }
 
+// The lines of the settings that change after a click on `name` in the page of `app`.
+fn settings_changed_by(app: App, name: &str) -> Vec<String> {
+    settings_changed_in(draw_page, app, name)
+}
+
+// The same for a click in `panels`.
+fn settings_changed_in(panels: fn(&mut App, &mut Ui), mut app: App, name: &str) -> Vec<String> {
+    let before = app.state.to_string().unwrap();
+    click(&mut app, name, panels);
+    let after = app.state.to_string().unwrap();
+    let lines = before.lines().zip(after.lines());
+    let changed = lines.filter(|(before, after)| before != after);
+    changed.map(|(_, after)| after.to_owned()).collect()
+}
+
+#[test]
+fn payout_button_changes_the_order_of_the_payouts() {
+    let app = app_on_status(SubmenuStatus::P2pool);
+    let changed = settings_changed_by(app, "Biggest");
+    assert_eq!(changed, ["payout_view = \"Biggest\""]);
+}
+
+#[test]
+fn hashrate_buttons_choose_between_the_manual_and_the_automatic_hashrate() {
+    let changed = [(false, "Manual"), (true, "Automatic")].map(|(manual, name)| {
+        let mut app = app_on_status(SubmenuStatus::P2pool);
+        app.state.status.manual_hash = manual;
+        settings_changed_by(app, name)
+    });
+    assert_eq!(changed, [["manual_hash = true"], ["manual_hash = false"]]);
+}
+
+#[test]
+fn unit_button_changes_the_unit_of_the_manual_hashrate() {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    app.state.status.manual_hash = true;
+    assert_eq!(settings_changed_by(app, "Mega"), ["hash_metric = \"Mega\""]);
+}
+
 #[test]
 fn simple_p2pool_tab_is_reachable_on_a_1366x768_screen_at_scale_2() {
     let mut app = app_on_p2pool(SubmenuP2pool::Simple);
@@ -1252,8 +1342,125 @@ fn status_p2pool_long_values_stay_inside_their_column() {
     assert!(value.width() < window.x / 3.0, "{value:?}");
 }
 
+// The P2Pool status of `app` in a window of the smallest width, high enough to show it all.
+fn narrow_status_p2pool(mut app: App) -> Screen {
+    Screen::tab(&mut app, vec2(SMALLEST.x, LARGEST.y))
+}
+
+#[test]
+fn status_p2pool_with_the_longest_hashrate_fits_the_width_of_the_smallest_window() {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    app.state.status.hashrate = 999.99;
+    assert!(!narrow_status_p2pool(app).page_scrolls_sideways());
+}
+
+#[test]
+fn status_p2pool_with_a_view_key_file_error_fits_the_width_of_the_smallest_window() {
+    let app = app_on_status(SubmenuStatus::P2pool);
+    app.file_window.lock().unwrap().view_key = Some(Err(LONG_MESSAGE.to_owned()));
+    assert!(!narrow_status_p2pool(app).page_scrolls_sideways());
+}
+
+#[test]
+fn status_p2pool_with_a_hashrate_of_three_decimals_fits_a_wide_window() {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    app.state.status.manual_hash = true;
+    app.state.status.hash_metric = crate::disk::status::Hash::Kilo;
+    app.state.status.hashrate = 123.456;
+    let screen = Screen::drawn(&mut app, vec2(1920.0, LARGEST.y), draw_page);
+    assert_eq!(screen.named(&["123.456 KH/s"]).len(), 1);
+    assert!(!screen.page_scrolls_sideways());
+}
+
+#[test]
+fn status_p2pool_statistics_keep_their_places_with_a_manual_hashrate() {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    let window = vec2(760.0, LARGEST.y);
+    let lines = |app: &mut App| {
+        let screen = Screen::drawn(app, window, draw_page);
+        screen.lines_of(&["Monero Difficulty", "P2Pool Block Mean", "P2Pool Miners"])
+    };
+    let automatic = lines(&mut app);
+    app.state.status.manual_hash = true;
+    assert_eq!(lines(&mut app), automatic);
+}
+
+const PAYOUT_VIEWS: [&str; 4] = ["Latest", "Oldest", "Biggest", "Smallest"];
+
+#[test]
+fn payout_views_are_whole_in_the_smallest_window() {
+    let screen = narrow_status_p2pool(app_on_status(SubmenuStatus::P2pool));
+    assert_eq!(screen.cut_among(&PAYOUT_VIEWS), [] as [&str; 0]);
+}
+
+#[test]
+fn payout_views_share_the_line_of_the_totals_in_the_default_window() {
+    let line = ["Total Payouts: 0", "Latest", "Smallest"];
+    assert_eq!(status_p2pool(DEFAULT).lines_of(&line), 1);
+}
+
+#[test]
+fn view_key_buttons_share_the_line_of_the_key_in_the_smallest_window() {
+    let screen = narrow_status_p2pool(app_on_status(SubmenuStatus::P2pool));
+    assert_eq!(screen.lines_of(&["👁 Show", "🗊 Paste", "🗁 File"]), 1);
+}
+
 // A window of 1000 pixels at scale 2.
 const NARROW: Vec2 = vec2(500.0, LARGEST.y);
+
+#[test]
+fn status_p2pool_fits_the_width_of_a_window_of_1000_pixels_at_scale_2() {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    let screen = Screen::drawn(&mut app, NARROW, draw_page);
+    assert!(!screen.page_scrolls_sideways());
+}
+
+#[test]
+fn hashrate_slider_takes_the_next_line_where_it_would_be_shorter_than_its_number() {
+    let window = vec2(750.0, LARGEST.y);
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    let screen = Screen::drawn(&mut app, window, draw_page);
+    let [slider, unit] = [
+        screen.of_role(Role::Slider)[0].2,
+        screen.named(&["Hash"])[0].2,
+    ];
+    assert!(slider.top() > unit.bottom(), "{slider:?} {unit:?}");
+    assert!(slider.width() > 130.0, "{slider:?}");
+}
+
+// The first title of each statistics block of the P2Pool status.
+const P2POOL_STATISTICS: [&str; 3] = ["Monero Difficulty", "Your P2Pool Hashrate", "P2Pool Miners"];
+
+fn status_p2pool(size: Vec2) -> Screen {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    Screen::tab(&mut app, size)
+}
+
+#[test]
+fn status_p2pool_statistics_stand_side_by_side_in_the_default_window() {
+    let screen = status_p2pool(DEFAULT);
+    assert_eq!(screen.lines_of(&P2POOL_STATISTICS), 1);
+}
+
+#[test]
+fn status_p2pool_statistics_stand_one_below_the_other_in_the_smallest_window() {
+    let screen = status_p2pool(SMALLEST);
+    assert_eq!(screen.lines_of(&P2POOL_STATISTICS), 3);
+}
+
+#[test]
+fn status_p2pool_statistics_stand_one_below_the_other_on_a_1366x768_screen_at_scale_2() {
+    let screen = status_p2pool(MAXIMIZED_1366X768_AT_SCALE_2);
+    assert_eq!(screen.lines_of(&P2POOL_STATISTICS), 3);
+}
+
+#[test]
+fn status_p2pool_statistics_one_below_the_other_leave_no_empty_space() {
+    let screen = status_p2pool(vec2(SMALLEST.x, LARGEST.y));
+    let end_of_first = screen.named(&["P2Pool Hashrate"])[0].2.bottom();
+    let start_of_second = screen.named(&["Your P2Pool Hashrate"])[0].2.top();
+    assert!(start_of_second - end_of_first < 200.0);
+}
 
 // An app on `tab` whose bottom bar shows the same texts on every system and in every
 // version.
