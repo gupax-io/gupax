@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "egui::Response::on_disabled_hover_text", reason = "use `miscs::DisabledHover`" },
+]

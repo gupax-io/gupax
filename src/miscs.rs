@@ -217,6 +217,7 @@ pub trait DisabledHover {
 }
 
 impl DisabledHover for egui::Response {
+    #[allow(clippy::disallowed_methods)]
     fn on_disabled_hover_text_in_view(self, text: impl Into<egui::WidgetText>) -> Self {
         if self
             .ctx
