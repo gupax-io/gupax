@@ -254,6 +254,7 @@ impl Screen {
                 // The root rect ends at the window. The part of a bar outside it is added here.
                 let bar = |id| egui::PanelState::load(ui.ctx(), id);
                 let bars = ["top", "question_buttons"].map(egui::Id::new).into_iter();
+                let bars = bars.chain([App::bottom_bar_id(app.tab)]);
                 let bars = bars.filter_map(bar).map(|bar| bar.outer_rect);
                 screen.taken = bars.fold(ui.min_rect(), Rect::union);
             });
@@ -404,6 +405,54 @@ impl Screen {
         Self::drawn(app, size, draw_tab)
     }
 
+    fn bottom_bar(app: &mut App, size: Vec2) -> Self {
+        Self::drawn(app, size, draw_bottom_bar)
+    }
+
+    // The bottom bar in the frame where `key` is pressed. The bar is stacked, and its
+    // buttons need the width of one more button to fit on one line.
+    fn bottom_bar_on_key(app: &mut App, key: KeyPressed) -> Self {
+        Self::drawn(app, vec2(1255.0, DEFAULT.y), |app, ui| {
+            let key = key_in(ui, &key);
+            let states = ProcessStatesGui::new(app);
+            app.bottom_panel(ui, &key, false, &states);
+        })
+    }
+
+    // The bottom bar under an empty tab in a window `size`, after two frames of a window
+    // `first`.
+    fn bottom_bar_resized(app: &mut App, first: Vec2, size: Vec2) -> Self {
+        Self::drawn_over(5, app, size, |app, ui| {
+            if frame(ui) < 3 {
+                ui.set_max_size(first);
+            }
+            draw_bottom_bar(app, ui);
+        })
+    }
+
+    // The update settings between the bars, half a second after they opened in a window
+    // `size`, with the animations of the app.
+    fn update_settings_after_half_a_second(size: Vec2) -> Self {
+        let mut app = app_with_fixed_texts(Tab::Settings);
+        app.state.gupax.submenu = SubmenuGupax::Updates;
+        Self::drawn_over(30, &mut app, size, |app, ui| {
+            let pace = egui::Style::default().animation_time;
+            ui.ctx().all_styles_mut(|style| style.animation_time = pace);
+            draw_tab(app, ui);
+        })
+    }
+
+    // The `frames`th frame of the tab `to`, after three frames of the tab `from`.
+    fn tab_switched(from: Tab, to: Tab, frames: usize, size: Vec2) -> Self {
+        let mut app = app_with_fixed_texts(from);
+        Self::drawn_over(3 + frames, &mut app, size, |app, ui| {
+            if frame(ui) == 4 {
+                app.tab = to;
+            }
+            draw_tab(app, ui);
+        })
+    }
+
     fn inside(&self, rect: Rect) -> bool {
         self.window.expand(0.5).contains_rect(rect)
     }
@@ -542,6 +591,27 @@ impl Screen {
         self.separators.iter().filter(after).count()
     }
 
+    fn lefts(&self, names: &[&str]) -> Vec<f32> {
+        let left = |name: &&str| self.named(&[*name])[0].2.left();
+        names.iter().map(left).collect()
+    }
+
+    fn separators_out_of_frames(&self) -> usize {
+        let framed = |line: &[Pos2; 2], frame: &Rect| {
+            line.iter().all(|end| frame.expand(0.5).contains(*end))
+        };
+        let inside = |line: &&[Pos2; 2]| self.frames.iter().any(|frame| framed(line, frame));
+        self.separators.iter().filter(|line| !inside(line)).count()
+    }
+
+    // The number of frames that go into the margin of 8 points at the sides of the window.
+    fn frames_in_the_margin(&self) -> usize {
+        let sides = self.window.x_range().shrink(7.5);
+        let passes =
+            |frame: &&Rect| !(sides.contains(frame.left()) && sides.contains(frame.right()));
+        self.frames.iter().filter(passes).count()
+    }
+
     fn cut(&self) -> Vec<&str> {
         let texts = self.widgets.iter().filter(|w| !w.1.is_empty());
         self.cut_of(&texts.collect::<Vec<_>>())
@@ -606,6 +676,45 @@ fn click_on_stay_shows_the_tabs_at_once() {
     });
     let mut texts = tree.nodes.iter().filter_map(|(_, node)| node.label());
     assert!(texts.any(|text| text == "Save"));
+}
+
+fn button_places(tree: &TreeUpdate) -> Vec<String> {
+    let buttons = tree.nodes.iter().map(|(_, node)| node);
+    let buttons = buttons.filter(|node| node.role() == Role::Button);
+    let places = buttons.map(|node| format!("{:?} {:?}", node.label(), node.bounds()));
+    let mut places: Vec<String> = places.collect();
+    places.sort_unstable();
+    places
+}
+
+#[test]
+fn bottom_bar_stands_in_its_place_after_a_question_during_which_the_window_shrank() {
+    let mut app = app_with_fixed_texts(Tab::Node);
+    let ctx = context();
+    // A window of 640x540 at scale 1.1.
+    let (large, small) = (DEFAULT / 1.1, vec2(640.0, 540.0) / 1.1);
+    let draw = |app: &mut App, size, events| {
+        draw_frame(&ctx, size, events, |ui| {
+            draw_question_or_tab(app, ui, &KeyPressed::None)
+        })
+    };
+    draw(&mut app, large, vec![]);
+    draw(&mut app, large, vec![]);
+    app.ask_quit_confirmation();
+    draw(&mut app, large, vec![]);
+    draw(&mut app, small, vec![]);
+    let question = draw(&mut app, small, vec![]);
+    let answered = draw(&mut app, small, vec![click_on(&question, "Stay")]);
+    let next = draw(&mut app, small, vec![]);
+    assert_eq!(button_places(&answered), button_places(&next));
+}
+
+#[test]
+fn tabs_that_replace_a_first_question_show_their_bottom_bar_at_once() {
+    let screen = Screen::quit_question_after_escape();
+    let tabs = Screen::tab(&mut app(), SMALLEST);
+    assert_ne!(tabs.frames.len(), 0);
+    assert_eq!(screen.frames.len(), tabs.frames.len());
 }
 
 #[test]
@@ -1114,6 +1223,12 @@ fn page_shows_its_scroll_bar_in_the_frame_where_it_passes_the_window() {
     assert_eq!(Screen::page(LOW, page).scroll_bars(), 1);
 }
 
+#[test]
+fn update_settings_higher_than_the_window_stop_redrawing() {
+    let screen = Screen::update_settings_after_half_a_second(vec2(496.0, 300.0));
+    assert_eq!((screen.passes, screen.repaints), (1, false));
+}
+
 const TABS: [&str; 8] = [
     "About", "Status", "Settings", "Node", "P2pool", "Xmrig", "Proxy", "Xvb",
 ];
@@ -1412,6 +1527,13 @@ fn default_status_p2pool(size: Vec2) -> Screen {
 }
 
 #[test]
+fn bottom_bar_of_the_status_takes_one_line_in_a_window_1024_wide() {
+    let screen = default_status_p2pool(vec2(1024.0, 668.0));
+    let bar = ["Gupax v2.0.1", "Processes", "Benchmarks", "Save"];
+    assert_eq!(screen.lines_of(&bar), 1);
+}
+
+#[test]
 fn payouts_take_one_line_in_the_first_window_on_a_1024x768_screen() {
     let screen = default_status_p2pool(FIRST_ON_1024X768);
     let payouts = ["Total Payouts: 0", "Latest", "Smallest"];
@@ -1614,6 +1736,35 @@ fn hover_text_of_a_stopped_xvb_stays_off_the_bottom_bar() {
     // The pointer is on the visible part of the stopped block, then on the bottom bar that hides
     // the rest of it.
     let shown = [820.0, 885.0].map(|y| xvb_texts_with_pointer_at(y).contains(&text));
+    assert_eq!(shown, [true, false]);
+}
+
+// Whether the hover text of the disabled start button shows when the pointer is where that button
+// is. The window has this `height`, and its bottom bar is scrolled to the end.
+fn start_text_shown_in_a_window_of(height: f32) -> bool {
+    let mut app = app_with_p2pool_alive();
+    let ctx = context();
+    ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let window = vec2(600.0, height);
+    let mut draw = |ui: &mut Ui| draw_tab(&mut app, ui);
+    let wheel = wheel_at(pos2(20.0, height - 5.0), -1000.0);
+    draw_frame(&ctx, window, wheel, &mut draw);
+    let tree = draw_later(&ctx, window, &mut draw);
+    let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+    let start = nodes.find(|node| node.label() == Some("▶")).unwrap();
+    let start = start.bounds().unwrap();
+    let (x, y) = (start.x0 + start.x1, start.y0 + start.y1);
+    let pointer = egui::Event::PointerMoved(pos2(x as f32 / 2.0, y as f32 / 2.0));
+    draw_frame(&ctx, window, vec![pointer], &mut draw);
+    let tree = draw_later(&ctx, window, draw);
+    let mut texts = tree.nodes.iter().filter_map(|(_, node)| node.value());
+    texts.any(|text| text == "Start P2pool")
+}
+
+#[test]
+fn hover_text_of_a_disabled_button_stays_in_the_bottom_bar() {
+    // The start button is in view in the first window. In the second one, it is scrolled out.
+    let shown = [700.0, 160.0].map(start_text_shown_in_a_window_of);
     assert_eq!(shown, [true, false]);
 }
 
@@ -2434,6 +2585,199 @@ fn status_p2pool_statistics_one_below_the_other_leave_no_empty_space() {
     assert!(start_of_second - end_of_first < 200.0);
 }
 
+const BAR_BUTTONS: [&str; 8] = [
+    "▶", "⏹", "⟲", "Simple", "Advanced", "Crawler", "Save", "Reset",
+];
+
+// The bars of the tab with the most buttons, with every process shown.
+fn fullest_bars(size: Vec2) -> Screen {
+    Screen::bars(&mut app_on(Tab::P2pool), size)
+}
+
+#[test]
+fn bottom_bar_is_reachable_in_the_smallest_window() {
+    let screen = fullest_bars(SMALLEST);
+    assert_eq!(screen.named(&BAR_BUTTONS).len(), 8);
+    assert_eq!(screen.out_of_reach(), (0, 0));
+}
+
+#[test]
+fn bottom_bar_is_reachable_on_a_1366x768_screen_at_scale_2() {
+    let screen = fullest_bars(MAXIMIZED_1366X768_AT_SCALE_2);
+    assert_eq!(screen.named(&BAR_BUTTONS).len(), 8);
+    assert_eq!(screen.out_of_reach(), (0, 0));
+}
+
+#[test]
+fn bottom_bar_scrolls_sideways_in_the_smallest_window_at_scale_2() {
+    let screen = Screen::bottom_bar(&mut app_on(Tab::P2pool), SMALLEST_AT_SCALE_2);
+    // One for each direction.
+    assert_eq!(screen.scroll_bars(), 2);
+    assert_eq!(screen.out_of_reach(), (0, 0));
+}
+
+#[test]
+fn bottom_bar_scrolls_on_a_1366x768_screen_at_scale_2() {
+    let screen = fullest_bars(MAXIMIZED_1366X768_AT_SCALE_2);
+    assert_eq!(screen.cut_among(&["Save"]), ["Save"]);
+}
+
+#[test]
+fn bottom_bar_is_whole_on_a_1366x768_screen() {
+    let screen = fullest_bars(MAXIMIZED_1366X768);
+    assert_eq!(screen.named(&BAR_BUTTONS).len(), 8);
+    assert_eq!(screen.cut(), [] as [&str; 0]);
+}
+
+#[test]
+fn bottom_bar_is_whole_in_the_default_window() {
+    let screen = fullest_bars(DEFAULT);
+    assert_eq!(screen.named(&BAR_BUTTONS).len(), 8);
+    assert_eq!(screen.cut(), [] as [&str; 0]);
+}
+
+#[test]
+fn bottom_bar_of_the_status_tab_is_reachable_in_the_smallest_window() {
+    let screen = Screen::bars(&mut app_on(Tab::Status), SMALLEST);
+    assert_eq!(screen.out_of_reach(), (0, 0));
+}
+
+#[test]
+fn bottom_bar_with_the_default_processes_stays_on_one_line_in_the_default_window() {
+    let mut app = app();
+    app.tab = Tab::P2pool;
+    let screen = Screen::bars(&mut app, DEFAULT);
+    assert_eq!(screen.cut(), [] as [&str; 0]);
+    assert_eq!(screen.lines_of(&BAR_BUTTONS), 1);
+}
+
+#[test]
+fn bottom_bar_separators_stay_inside_their_group() {
+    let screen = Screen::bottom_bar(&mut app_on(Tab::P2pool), DEFAULT);
+    assert_ne!(screen.separators.len(), 0);
+    assert_eq!(screen.separators_out_of_frames(), 0);
+}
+
+#[test]
+fn stopped_process_has_no_separator_after_its_restart_button() {
+    let screen = Screen::bottom_bar(&mut app_on(Tab::P2pool), DEFAULT);
+    assert_eq!(screen.separators_after("⟲"), 0);
+}
+
+#[test]
+fn bottom_bar_shows_the_app_info_then_the_processes_then_the_submenu_and_save() {
+    let mut app = app();
+    app.tab = Tab::P2pool;
+    let screen = Screen::bottom_bar(&mut app, DEFAULT);
+    let version = app.name_version.as_str();
+    let lefts = screen.lefts(&[version, "P2pool ⏺", "▶", "⟲", "Simple", "Reset"]);
+    assert!(lefts.is_sorted(), "{lefts:?}");
+}
+
+fn bar_buttons_width(window: Vec2) -> f32 {
+    let mut app = app();
+    app.tab = Tab::P2pool;
+    let screen = Screen::bottom_bar(&mut app, window);
+    let buttons = screen.named(&BAR_BUTTONS);
+    buttons.iter().map(|button| button.2.width()).sum()
+}
+
+#[test]
+fn bottom_bar_buttons_take_the_free_width_of_their_line() {
+    let narrower = bar_buttons_width(vec2(1700.0, 960.0));
+    let wider = bar_buttons_width(vec2(2020.0, 960.0)) - narrower;
+    assert!((wider - 320.0).abs() < 1.0, "{wider}");
+}
+
+// The bottom bar of the tab with the most buttons, too narrow for one line and tall
+// enough to show all its groups.
+fn stacked_bottom_bar() -> (Screen, String) {
+    let mut app = app_on(Tab::P2pool);
+    let screen = Screen::bottom_bar(&mut app, vec2(SMALLEST.x, DEFAULT.y));
+    (screen, app.name_version)
+}
+
+#[test]
+fn narrow_bottom_bar_puts_each_group_on_its_own_line() {
+    let (screen, version) = stacked_bottom_bar();
+    assert_eq!(screen.lines_of(&[version.as_str(), "Node ⏺", "Simple"]), 3);
+    assert_eq!(screen.lines_of(&["Node ⏺", "▶"]), 1);
+    assert_eq!(screen.lines_of(&["Simple", "Save"]), 1);
+}
+
+#[test]
+fn stacked_bottom_bar_groups_take_the_full_width() {
+    let (screen, _) = stacked_bottom_bar();
+    let full = |frame: &&Rect| frame.width() > SMALLEST.x - 20.0;
+    assert_eq!(screen.frames.iter().filter(full).count(), 3);
+}
+
+#[test]
+fn stacked_bottom_bar_centers_the_process_status_of_a_tab_without_start_button() {
+    let screen = Screen::bottom_bar(&mut app_on(Tab::Status), vec2(SMALLEST.x, DEFAULT.y));
+    let left = screen.named(&["Node ⏺"])[0].2.left();
+    let right = SMALLEST.x - screen.named(&["Xvb ⏺"])[0].2.right();
+    assert!((left - right).abs() < 1.0, "{left} {right}");
+}
+
+#[test]
+fn stacked_bottom_bar_buttons_fill_their_line() {
+    let (screen, _) = stacked_bottom_bar();
+    assert!(screen.named(&["⟲"])[0].2.right() > SMALLEST.x - 20.0);
+    assert!(screen.named(&["Simple"])[0].2.left() < 20.0);
+    assert!(screen.named(&["Reset"])[0].2.right() > SMALLEST.x - 20.0);
+}
+
+#[test]
+fn save_and_reset_are_disabled_until_a_setting_changes() {
+    let screen = Screen::bottom_bar(&mut app(), DEFAULT);
+    assert_eq!(screen.disabled, ["Reset", "Save"]);
+}
+
+#[test]
+fn save_and_reset_are_enabled_after_a_setting_changed() {
+    let mut app = app();
+    app.diff = true;
+    let screen = Screen::bottom_bar(&mut app, DEFAULT);
+    assert_eq!(screen.disabled, [] as [&str; 0]);
+}
+
+#[test]
+fn bottom_bar_keeps_its_lines_when_a_key_saves_the_settings() {
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    app.diff = true;
+    let screen = Screen::bottom_bar_on_key(&mut app, KeyPressed::S);
+    assert_eq!(screen.lines_of(&BAR_BUTTONS), 2);
+}
+
+#[test]
+fn bottom_bar_keeps_its_lines_when_a_key_resets_the_settings() {
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    app.diff = true;
+    let screen = Screen::bottom_bar_on_key(&mut app, KeyPressed::R);
+    assert_eq!(screen.lines_of(&BAR_BUTTONS), 2);
+}
+
+#[test]
+fn reset_key_typed_in_a_text_field_keeps_the_changes() {
+    let mut app = app();
+    app.diff = true;
+    app.state.xvb.simple = !app.state.xvb.simple;
+    Screen::drawn(&mut app, DEFAULT, |app, ui| {
+        let states = ProcessStatesGui::new(app);
+        app.bottom_panel(ui, &KeyPressed::R, true, &states);
+    });
+    assert_ne!(app.state.xvb.simple, app.og.lock().unwrap().xvb.simple);
+}
+
+#[test]
+fn bottom_bar_keeps_its_lines_when_a_key_stops_the_process() {
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    app.p2pool.lock().unwrap().state = ProcessState::Alive;
+    let screen = Screen::bottom_bar_on_key(&mut app, KeyPressed::Down);
+    assert_eq!(screen.lines_of(&BAR_BUTTONS), 2);
+}
+
 // An app on `tab` whose bottom bar shows the same texts on every system and in every
 // version.
 fn app_with_fixed_texts(tab: Tab) -> App {
@@ -2441,6 +2785,57 @@ fn app_with_fixed_texts(tab: Tab) -> App {
     app.os = "System";
     app.name_version = "Gupax".to_owned();
     app
+}
+
+// The widths of the bottom bar of the P2Pool tab on one line, and of its widest group. Both include
+// the margins of the bar.
+const BAR_LINE: f32 = 1282.0;
+const BAR_WIDEST_GROUP: f32 = 606.0;
+
+#[test]
+fn bottom_bar_whose_line_nearly_fits_stays_out_of_its_margin() {
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    let screen = Screen::bottom_bar(&mut app, vec2(BAR_LINE - 3.0, 300.0));
+    assert_eq!(screen.frames_in_the_margin(), 0);
+}
+
+#[test]
+fn widened_bottom_bar_returns_to_one_line_as_soon_as_its_line_fits() {
+    // Short enough for the stacked bar to scroll.
+    let [narrower, window] = [-31.0, 4.0].map(|more| vec2(BAR_LINE + more, 300.0));
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    let screen = Screen::bottom_bar_resized(&mut app, narrower, window);
+    assert_eq!(screen.lines_of(&BAR_BUTTONS), 1);
+}
+
+#[test]
+fn bottom_bar_drops_its_scroll_bars_once_the_window_fits_it() {
+    // The groups take 166 of the 175 points of height. A scroll bar takes 16 points: with one in a
+    // direction, the other direction needs one too.
+    let [lower, window] = [300.0, 350.0].map(|height| vec2(BAR_WIDEST_GROUP + 9.0, height));
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    let screen = Screen::bottom_bar_resized(&mut app, lower, window);
+    assert_eq!(screen.scroll_bars(), 0);
+}
+
+#[test]
+fn bottom_bar_scrolls_sideways_when_its_vertical_scroll_bar_covers_a_group() {
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    let screen = Screen::bottom_bar(&mut app, vec2(BAR_WIDEST_GROUP + 9.0, 300.0));
+    assert_eq!(screen.scroll_bars(), 2);
+}
+
+#[test]
+fn bottom_bar_on_one_line_shows_no_scroll_bar() {
+    // At this width, the groups are wider than the bar by a fraction of a point.
+    let mut app = app_with_fixed_texts(Tab::About);
+    let screen = Screen::bottom_bar(&mut app, vec2(845.0, DEFAULT.y));
+    assert_eq!(screen.scroll_bars(), 0);
+}
+
+#[test]
+fn stacked_bottom_bar_that_fits_its_window_shows_no_scroll_bar() {
+    assert_eq!(stacked_bottom_bar().0.scroll_bars(), 0);
 }
 
 const LARGEST: Vec2 = vec2(crate::APP_MAX_WIDTH, crate::APP_MAX_HEIGHT);
@@ -2587,6 +2982,181 @@ fn console_lines_keep_their_length() {
     app.xmrig_api.lock().unwrap().output = line.to_owned();
     let screen = Screen::tab(&mut app, LARGEST);
     assert!(screen.lines.contains(&line.to_owned()));
+}
+
+fn click_bar_button(app: &mut App, name: &str) {
+    click(app, name, draw_bottom_bar);
+}
+
+// Clicks `name` in the bottom bar of the Node, XMRig, XMRig-Proxy and XvB tabs, one at a time.
+// Returns after each click whether each of these tabs shows its simple settings.
+fn simple_after_click(simple: bool, name: &str) -> [[bool; 4]; 4] {
+    [Tab::Node, Tab::Xmrig, Tab::XmrigProxy, Tab::Xvb].map(|tab| {
+        let mut app = app_on_simple(tab, simple);
+        click_bar_button(&mut app, name);
+        let state = &app.state;
+        let (node, xmrig) = (state.node.simple, state.xmrig.simple);
+        [node, xmrig, state.xmrig_proxy.simple, state.xvb.simple]
+    })
+}
+
+#[test]
+fn advanced_button_opens_the_advanced_settings_of_its_tab() {
+    let expected = [
+        [false, true, true, true],
+        [true, false, true, true],
+        [true, true, false, true],
+        [true, true, true, false],
+    ];
+    assert_eq!(simple_after_click(true, "Advanced"), expected);
+}
+
+#[test]
+fn simple_button_opens_the_simple_settings_of_its_tab() {
+    let expected = [
+        [true, false, false, false],
+        [false, true, false, false],
+        [false, false, true, false],
+        [false, false, false, true],
+    ];
+    assert_eq!(simple_after_click(false, "Simple"), expected);
+}
+
+#[test]
+fn submenu_button_opens_its_submenu() {
+    let status = app_on_status(SubmenuStatus::Processes);
+    let changed = settings_changed_in(draw_bottom_bar, status, "Benchmarks");
+    assert_eq!(changed, ["submenu = \"Benchmarks\""]);
+    let settings = app_on_settings(SubmenuGupax::Simple);
+    let changed = settings_changed_in(draw_bottom_bar, settings, "Advanced");
+    assert_eq!(changed, ["submenu = \"Advanced\""]);
+    let p2pool = app_on_p2pool(SubmenuP2pool::Simple);
+    let changed = settings_changed_in(draw_bottom_bar, p2pool, "Crawler");
+    assert_eq!(changed, ["submenu = \"Crawler\""]);
+}
+
+#[test]
+fn advanced_button_of_the_xvb_tab_gives_the_advanced_mode_to_xvb() {
+    let mut app = app_on(Tab::Xvb);
+    app.state.xvb.mode = XvbModeChoice::Hero;
+    click_bar_button(&mut app, "Advanced");
+    assert_eq!(app.xvb_api.lock().unwrap().runtime_mode, XvbMode::Hero);
+}
+
+#[test]
+fn simple_button_of_the_xvb_tab_gives_the_simple_mode_to_xvb() {
+    let mut app = app_on(Tab::Xvb);
+    app.state.xvb.simple = false;
+    app.xvb_api.lock().unwrap().runtime_mode = XvbMode::Hero;
+    click_bar_button(&mut app, "Simple");
+    assert_eq!(app.xvb_api.lock().unwrap().runtime_mode, XvbMode::Auto);
+}
+
+// An app with an unsaved change: the XvB tab was switched to Advanced. It saves to `dir`.
+fn app_with_a_change(dir: &std::path::Path) -> App {
+    let mut app = app();
+    app.state_path = dir.join("state.toml");
+    app.node_path = dir.join("node.toml");
+    app.pool_path = dir.join("pool.toml");
+    app.state.xvb.simple = false;
+    app.diff = true;
+    app
+}
+
+#[test]
+fn reset_key_brings_the_saved_settings_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_a_change(dir.path());
+    Screen::bottom_bar_on_key(&mut app, KeyPressed::R);
+    assert!(app.state.xvb.simple);
+}
+
+#[test]
+fn reset_button_brings_the_saved_settings_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_a_change(dir.path());
+    click_bar_button(&mut app, "Reset");
+    assert!(app.state.xvb.simple);
+}
+
+#[test]
+fn save_key_saves_the_changed_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_a_change(dir.path());
+    Screen::bottom_bar_on_key(&mut app, KeyPressed::S);
+    assert!(!app.og.lock().unwrap().xvb.simple);
+}
+
+#[test]
+fn save_button_saves_the_changed_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_a_change(dir.path());
+    click_bar_button(&mut app, "Save");
+    assert!(!app.og.lock().unwrap().xvb.simple);
+}
+
+fn app_with_p2pool_alive() -> App {
+    let app = app_on(Tab::P2pool);
+    app.p2pool.lock().unwrap().state = ProcessState::Alive;
+    app
+}
+
+#[test]
+fn bottom_bar_that_stacks_for_another_tab_shows_its_buttons_at_once() {
+    // The bar of the About tab fits one line of this window, the bar of the P2Pool tab
+    // takes three.
+    let screen = Screen::tab_switched(Tab::About, Tab::P2pool, 1, vec2(1250.0, 960.0));
+    assert_eq!(screen.lines_of(&BAR_BUTTONS), 2);
+    assert_eq!(screen.cut_among(&BAR_BUTTONS), [] as [&str; 0]);
+}
+
+// Checks that the button `name` is at its final place from the first frame of the tab `to`.
+#[track_caller]
+fn assert_in_place_at_once(name: &str, from: Tab, to: Tab, size: Vec2) {
+    let button = |frames| Screen::tab_switched(from, to, frames, size).named(&[name])[0].2;
+    assert_eq!(button(1), button(5));
+}
+
+#[test]
+fn bottom_bar_higher_than_the_one_of_the_last_tab_is_in_place_at_once() {
+    let window = vec2(485.0, 960.0);
+    assert_in_place_at_once("Benchmarks", Tab::About, Tab::Status, window);
+}
+
+#[test]
+fn bottom_bar_shows_no_needless_scroll_bar_for_another_tab_at_once() {
+    let bars = |frames| {
+        let window = vec2(555.0, 480.0);
+        Screen::tab_switched(Tab::P2pool, Tab::Status, frames, window).scroll_bars()
+    };
+    assert_eq!(bars(1), bars(5));
+}
+
+#[test]
+fn bottom_bar_that_scrolls_for_another_tab_is_in_place_at_once() {
+    let window = vec2(568.0, 480.0);
+    assert_in_place_at_once("Save", Tab::About, Tab::P2pool, window);
+}
+
+#[test]
+fn page_scrolled_to_its_end_stays_there_after_a_visit_to_a_tab_with_a_lower_bottom_bar() {
+    let mut app = app_with_fixed_texts(Tab::P2pool);
+    app.state.p2pool.submenu = SubmenuP2pool::Advanced;
+    let ctx = context();
+    // Shows `tab` for a second. Returns the end of the page.
+    let mut show = |tab, events| {
+        app.tab = tab;
+        draw_frame(&ctx, DEFAULT, events, |ui| draw_tab(&mut app, ui));
+        let tree = draw_later(&ctx, DEFAULT, |ui| draw_tab(&mut app, ui));
+        let sliders = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Slider);
+        let ends = sliders.map(|(_, slider)| slider.bounds().unwrap().y1);
+        ends.fold(0.0, f64::max)
+    };
+    let top = show(Tab::P2pool, vec![]);
+    let end = show(Tab::P2pool, wheel_at(pos2(20.0, 120.0), -5000.0));
+    assert!(end < top);
+    show(Tab::About, vec![]);
+    assert_eq!(show(Tab::P2pool, vec![]), end);
 }
 
 #[test]

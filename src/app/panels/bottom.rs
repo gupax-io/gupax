@@ -2,7 +2,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::app::eframe_impl::{ProcessStateGui, ProcessStatesGui};
 use crate::app::keys::KeyPressed;
-use crate::app::submenu_enum::{Submenu, SubmenuGupax, SubmenuP2pool, SubmenuStatus};
+use crate::app::panels::lines::group_margin;
+use crate::app::submenu_enum::Submenu;
 use crate::disk::node::Node;
 use crate::disk::pool::Pool;
 use crate::disk::state::{Gupax, GupaxTheme, State};
@@ -10,13 +11,14 @@ use crate::helper::node::{CheckLocalOutsideNode, spawn_local_outside_checker};
 use crate::helper::xvb::algorithm::XvbMode;
 use crate::helper::{Helper, ProcessName, ProcessState};
 use crate::miscs::DisabledHover;
+use crate::miscs::height_txt_before_button;
 use crate::utils::constants::*;
 use crate::utils::errors::{ErrorButtons, ErrorFerris, NodeLaunch};
 use crate::utils::macros::sleep;
 use crate::utils::regex::Regexes;
 use egui::*;
+use egui_flex::{Flex, FlexInstance, FlexItem};
 use log::{debug, error, warn};
-use strum::IntoEnumIterator;
 
 use crate::app::Tab;
 use crate::helper::ProcessState::*;
@@ -31,95 +33,100 @@ impl crate::app::App {
     ) {
         // Bottom: app info + state/process buttons
         debug!("App | Rendering BOTTOM bar");
-        Panel::bottom("bottom")
-            .show_separator_line(true)
-            .show(ui, |ui| {
-                ui.style_mut().override_text_style = Some(TextStyle::Button);
-                let size_font = ui
-                    .style()
-                    .text_styles
-                    .get(&TextStyle::Monospace)
-                    .expect("Monospace should be defined at startup")
-                    .size;
-                let extra_separator = size_font * 0.7;
-                let bar_height = size_font * 1.7;
-                let tiny_width = ui.available_width() < APP_DEFAULT_WIDTH;
-                // [(status group)(run)(2 submenus)(save/reset)]
-                // [(status group)(3 submenus)(save/reset)]
-                // [(status group)(space)(save/reset)]
-                ScrollArea::horizontal()
-                    .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.style_mut().spacing.item_spacing.x = if !tiny_width {
-                            ui.available_width() / 200.0
-                        } else {
-                            ui.style_mut().spacing.window_margin.left = 0;
-                            ui.style_mut().spacing.window_margin.right = 0;
-                            ui.style_mut().spacing.window_margin.top = 0;
-                            ui.style_mut().spacing.window_margin.bottom = 0;
-                            // let a minimum space between widget
-                            3.0
-                        };
-                        // ui.style_mut().spacing.item_spacing.y = 0.0;
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.group(|ui| {
-                                self.version(ui, bar_height);
-                                ui.add(Separator::default().grow(extra_separator));
-                                ui.label(self.os);
-                                ui.add(Separator::default().grow(extra_separator));
-                                self.theme_show(ui);
-                                // width of each status
-                                let width_status = if !tiny_width {
-                                    ((ui.available_width()
-                                        / 3.0
-                                        / states
-                                            .iter()
-                                            .filter(|s| {
-                                                self.state.gupax.show_processes.contains(&s.name)
-                                            })
-                                            .count()
-                                            as f32)
-                                        - spacing(ui))
-                                    .max(0.0)
-                                } else {
-                                    0.0
-                                };
-                                states
-                                    .iter()
-                                    .filter(|s| self.state.gupax.show_processes.contains(&s.name))
-                                    .for_each(|p| {
-                                        ui.add(Separator::default().grow(extra_separator));
-                                        // width must be minimum if less than 16px is available.
-                                        Self::status_process(p, ui, width_status);
-                                    });
-                            });
-
-                            if let Some(name) = self.tab.linked_process() {
-                                // add space, smaller when run actions
-                                let width = ui.available_width() / 16.0;
-                                if !tiny_width {
-                                    ui.add_space(width);
-                                }
-                                self.run_actions(ui, states.find(name), key, wants_input);
-                            } else if self.tab != Tab::About {
-                                // bigger space for other tab
-                                let width = ui.available_width() / 8.0;
-                                if !tiny_width {
-                                    ui.add_space(width);
-                                }
-                            } else {
-                                // even bigger for about tab
-                                let width = ui.available_width() / 2.0;
-                                if !tiny_width {
-                                    ui.add_space(width);
-                                }
-                            }
-
-                            self.submenu(ui);
-                            self.save_reset_ui(ui, key, wants_input);
-                        });
-                    });
+        // Height left under the top bar.
+        let room = ui.available_height();
+        super::bottom_panel(ui, Self::bottom_bar_id(self.tab), true, |ui| {
+            // The width of the bar when it shows no scroll bar.
+            let available = ui.available_width();
+            // Whether a group was wider than the bar on the previous pass.
+            let sideways_id = ui.id().with("sideways");
+            let sideways = ui.data(|d| d.get_temp(sideways_id)).unwrap_or_default();
+            // A horizontal scroll bar takes this from the height, a vertical one from the width.
+            let bar = ui.spacing().scroll.allocated_width();
+            let under = if sideways { bar } else { 0.0 };
+            let area = ScrollArea::vertical().hscroll(sideways);
+            let area = area.max_height(room / 2.0);
+            let area = area.min_scrolled_height(room / 2.0 - under);
+            let groups = area.show(ui, |ui| {
+                self.bar_groups(ui, available, key, wants_input, states)
             });
+            let higher = groups.content_size.y > room / 2.0;
+            let beside = if higher { bar } else { 0.0 };
+            let wider = groups.inner > available - beside;
+            ui.data_mut(|d| d.insert_temp(sideways_id, wider));
+            if wider != sideways {
+                ui.ctx().request_discard("sideways scroll bar");
+            }
+        });
+    }
+
+    // egui remembers the height of the bar of each tab. A page keeps its scroll position when the
+    // user comes back from a tab with a lower bar.
+    pub(super) fn bottom_bar_id(tab: Tab) -> Id {
+        Id::new(("bottom", tab as u8))
+    }
+
+    // Returns the width of the widest group.
+    fn bar_groups(
+        &mut self,
+        ui: &mut Ui,
+        available: f32,
+        key: &KeyPressed,
+        wants_input: bool,
+        states: &ProcessStatesGui,
+    ) -> f32 {
+        ui.style_mut().override_text_style = Some(TextStyle::Button);
+        // A small space between the widgets lets the bar keep one line in a narrow window.
+        ui.spacing_mut().item_spacing.x = 3.0;
+        let height = height_txt_before_button(ui, &TextStyle::Button);
+        // A text field takes the keys typed in it.
+        let key = if wants_input { &KeyPressed::None } else { key };
+        // Width of the groups on one line, measured on the previous pass. egui_flex asks for
+        // another pass when a width changes.
+        let one_line_id = ui.id().with("one_line_width");
+        let one_line = ui.data(|d| d.get_temp::<f32>(one_line_id));
+        let one_line = one_line.unwrap_or_default() <= available;
+        let flex = if one_line {
+            Flex::horizontal()
+        } else {
+            Flex::vertical()
+        };
+        let flex = flex.w_full();
+        let shown = &self.state.gupax.show_processes;
+        let shown: Vec<_> = states.iter().filter(|s| shown.contains(&s.name)).collect();
+        let widths = flex.show(ui, |flex| {
+            let mut widths = vec![bar_group(flex, |ui| self.app_info(ui, height))];
+            if let Some(name) = self.tab.linked_process() {
+                let process = states.find(name);
+                widths.push(self.run_actions(flex, &shown, process, key, height, one_line));
+            } else if !shown.is_empty() {
+                widths.push(bar_group(flex, |ui| Self::statuses(ui, &shown, height)));
+            }
+            widths.push(self.submenu_save_reset(flex, key, height, one_line));
+            widths
+        });
+        let widths = widths.inner;
+        let gaps = (widths.len() - 1) as f32 * ui.spacing().item_spacing.x;
+        let one_line_width = widths.iter().sum::<f32>() + gaps;
+        ui.data_mut(|d| d.insert_temp(one_line_id, one_line_width));
+        widths.into_iter().fold(0.0, f32::max)
+    }
+
+    fn app_info(&mut self, ui: &mut Ui, height: f32) {
+        self.version(ui, height);
+        ui.add(Separator::default());
+        ui.add_sized([0.0, height], Label::new(self.os));
+        ui.add(Separator::default());
+        self.theme_show(ui);
+    }
+
+    fn statuses(ui: &mut Ui, shown: &[&ProcessStateGui], height: f32) {
+        for (count, process) in shown.iter().enumerate() {
+            if count > 0 {
+                ui.add(Separator::default());
+            }
+            Self::status_process(process, ui, height);
+        }
     }
 
     fn version(&self, ui: &mut Ui, height: f32) {
@@ -217,59 +224,52 @@ impl crate::app::App {
         };
         (color, hover_text)
     }
-    fn status_process(process: &ProcessStateGui, ui: &mut Ui, width: f32) {
+    fn status_process(process: &ProcessStateGui, ui: &mut Ui, height: f32) {
         let (color, hover_text) = Self::status_look(process);
         let text = format!("{} ⏺", process.name);
-        ui.add_sized(
-            [width, ui.available_height()],
-            Label::new(RichText::new(text).color(color)),
-        )
-        .on_hover_text(hover_text);
+        ui.add_sized([0.0, height], Label::new(RichText::new(text).color(color)))
+            .on_hover_text(hover_text);
     }
     fn run_actions(
         &mut self,
-        ui: &mut Ui,
+        flex: &mut FlexInstance,
+        shown: &[&ProcessStateGui],
         process: &ProcessStateGui,
         key: &KeyPressed,
-        wants_input: bool,
-    ) {
-        ui.group(|ui| {
-            // width is left available width divided by 5 (5 widgets) and 3 (3 buttons) less spacing between widget.
-            let spacing = spacing(ui);
-            let size = [
-                ((ui.available_width() / 5.0 / 3.0) - spacing).max(0.0),
-                ui.available_height(),
-            ];
+        height: f32,
+        one_line: bool,
+    ) -> f32 {
+        let size = [height * 1.2, height];
+        let (group, margin) = group_frame(flex, one_line);
+        let row = flex.add_flex(group, Flex::horizontal().w_full(), |flex| {
+            let mut actions = BarButtons::new(flex, size);
+            if !shown.is_empty() {
+                actions.fixed(|ui| Self::statuses(ui, shown, height));
+                actions.separator();
+            }
             let name = process.name;
             let stop_msg = format!("Stop {name}");
             let start_msg = format!("Start {name}");
             let restart_msg = format!("Restart {name}");
             if process.waiting {
-                waiting_actions(ui, process, size, key.is_down() && !wants_input, || {
+                waiting_actions(&mut actions, process, key.is_down(), || {
                     process.stop(&self.helper)
                 });
             } else if process.alive {
-                ui.add_enabled_ui(false, |ui| {
-                    ui.add_sized(size, Button::new("▶"))
-                        .on_disabled_hover_text_in_view(start_msg)
-                });
-                ui.add(Separator::default().grow(0.0));
-                if key.is_down() && !wants_input
-                    || ui
-                        .add_sized(size, Button::new("⏹"))
-                        .on_hover_text(stop_msg)
-                        .clicked()
-                {
+                actions.button(false, Button::new("▶")).on_disabled_hover_text_in_view(start_msg);
+                actions.separator();
+                // The button is drawn even when its key is pressed: the bar needs its width.
+                let stop = actions.button(true, Button::new("⏹")).on_hover_text(stop_msg);
+                if stop.clicked() || key.is_down() {
                     process.stop(&self.helper);
                 }
-                ui.add(Separator::default().grow(0.0));
+                actions.separator();
                 let restartable = !process.external;
-                let restart = ui.add_enabled_ui(restartable, |ui| {
-                    let button = ui.add_sized(size, Button::new("⟲"));
-                    let button = button.on_hover_text(restart_msg);
-                    button.on_disabled_hover_text_in_view(NODE_RESTART_DETECTED).clicked()
-                });
-                if restart.inner || restartable && key.is_up() && !wants_input {
+                let restart = actions
+                    .button(restartable, Button::new("⟲"))
+                    .on_hover_text(restart_msg)
+                    .on_disabled_hover_text_in_view(NODE_RESTART_DETECTED);
+                if restart.clicked() || restartable && key.is_up() {
                     let _ = self.og.lock().unwrap().update_absolute_path();
                     let _ = self.state.update_absolute_path();
                     // could improve this code with helper
@@ -322,15 +322,14 @@ impl crate::app::App {
             } else {
                 let text_err = self.start_ready(process).err().unwrap_or_default();
                 let ui_enabled = text_err.is_empty();
-                ui.add_enabled_ui(ui_enabled, |ui| {
+                'start: {
                     let color = if ui_enabled { GREEN } else { RED };
-                    if (ui_enabled && key.is_up() && !wants_input)
-                        || ui
-                            .add_sized(size, Button::new(RichText::new("▶").color(color)))
-                            .on_hover_text(start_msg)
-                            .on_disabled_hover_text_in_view(text_err)
-                            .clicked()
-                    {
+                    let start = Button::new(RichText::new("▶").color(color));
+                    let start = actions
+                        .button(ui_enabled, start)
+                        .on_hover_text(start_msg)
+                        .on_disabled_hover_text_in_view(text_err);
+                    if start.clicked() || (ui_enabled && key.is_up()) {
                         // check if process is running outside of Gupax, warn about it and do not start it.
                         // Except for Node which will be treated differently.
                         if name != ProcessName::Node && name.is_process_running(&mut self.helper.lock().unwrap().sys_info.lock().unwrap())   {
@@ -340,7 +339,7 @@ impl crate::app::App {
                                 ErrorFerris::Error,
                                 ErrorButtons::Okay,
                             );
-                            return;
+                            break 'start;
                         }
                         let _ = self.og.lock().unwrap().update_absolute_path();
                         let _ = self.state.update_absolute_path();
@@ -408,7 +407,7 @@ impl crate::app::App {
                                     ErrorFerris::Cute,
                                     ErrorButtons::UseNonSyncedNode,
                                 );
-                                return;
+                                break 'start;
                             }
                             else if self.state.p2pool.uses_local_node() && self.node.lock().unwrap().state != ProcessState::Alive {
                                 error!("P2Pool needs {node} to start because the button \"{P2POOL_USE_LOCAL_NODE_BUTTON}\" is checked, but {node} was not ready", node = ProcessName::Node);
@@ -417,7 +416,7 @@ impl crate::app::App {
                                     ErrorFerris::Error,
                                     ErrorButtons::Okay,
                                 );
-                                return;
+                                break 'start;
                             }
                             Helper::start_p2pool(
                                 &self.helper,
@@ -459,261 +458,163 @@ impl crate::app::App {
                             ),
                         }
                     }
-                });
-                    ui.add(Separator::default().grow(0.0));
-                ui.add_enabled_ui(false, |ui| {
-                    ui.add_sized(size, Button::new("⏹"))
-                        .on_disabled_hover_text_in_view(stop_msg);
-                    ui.add(Separator::default().grow(0.0));
-                    ui.add_sized(size, Button::new("⟲"))
-                        .on_disabled_hover_text_in_view(restart_msg);
-                    ui.add(Separator::default().grow(0.0));
-                });
+                }
+                actions.separator();
+                actions.button(false, Button::new("⏹")).on_disabled_hover_text_in_view(stop_msg);
+                actions.separator();
+                actions.button(false, Button::new("⟲")).on_disabled_hover_text_in_view(restart_msg);
             }
+            actions.width
         });
+        row.inner + margin
     }
-    fn submenu(&mut self, ui: &mut Ui) {
-        match self.tab {
-            Tab::About => {}
-            Tab::Settings => Self::gupax_submenu(&mut self.state.gupax.submenu, ui),
-            Tab::Status => Self::status_submenu(&mut self.state.status.submenu, ui),
-            Tab::Node => self.node_submenu(ui),
-            Tab::P2pool => Self::p2pool_submenu(&mut self.state.p2pool.submenu, ui),
-            Tab::Xmrig => self.xmrig_submenu(ui),
-            Tab::XmrigProxy => self.xp_submenu(ui),
-            Tab::Xvb => self.xvb_submenu(ui),
+    fn submenu(&mut self, buttons: &mut BarButtons) {
+        let state = &mut self.state;
+        let (simple, hover_text) = match self.tab {
+            Tab::About => return,
+            Tab::Settings => return Self::enum_submenu(&mut state.gupax.submenu, buttons),
+            Tab::Status => return Self::enum_submenu(&mut state.status.submenu, buttons),
+            Tab::P2pool => return Self::enum_submenu(&mut state.p2pool.submenu, buttons),
+            Tab::Node => (&mut state.node.simple, (NODE_SIMPLE, NODE_ADVANCED)),
+            Tab::Xmrig => (&mut state.xmrig.simple, (XMRIG_SIMPLE, XMRIG_ADVANCED)),
+            Tab::XmrigProxy => {
+                let hover_text = (XMRIG_PROXY_SIMPLE, XMRIG_PROXY_ADVANCED);
+                (&mut state.xmrig_proxy.simple, hover_text)
+            }
+            Tab::Xvb => (&mut state.xvb.simple, (XVB_SIMPLE, XVB_ADVANCED)),
+        };
+        let clicked = Self::simple_advanced_submenu(buttons, simple, hover_text);
+        if clicked && self.tab == Tab::Xvb {
+            self.xvb_api.lock().unwrap().runtime_mode = XvbMode::from(&self.state.xvb);
         }
     }
-    fn node_submenu(&mut self, ui: &mut Ui) {
-        Self::simple_advanced_submenu(
-            ui,
-            &mut self.state.node.simple,
-            (NODE_SIMPLE, NODE_ADVANCED),
-        );
-    }
-    fn xmrig_submenu(&mut self, ui: &mut Ui) {
-        Self::simple_advanced_submenu(
-            ui,
-            &mut self.state.xmrig.simple,
-            (XMRIG_SIMPLE, XMRIG_ADVANCED),
-        );
-    }
-    fn xp_submenu(&mut self, ui: &mut Ui) {
-        Self::simple_advanced_submenu(
-            ui,
-            &mut self.state.xmrig_proxy.simple,
-            (XMRIG_PROXY_SIMPLE, XMRIG_PROXY_ADVANCED),
-        );
-    }
-    fn xvb_submenu(&mut self, ui: &mut Ui) {
-        self.simple_advanced_submenu_xvb(ui, (XVB_SIMPLE, XVB_ADVANCED));
-    }
-    fn status_submenu(state_submenu: &mut SubmenuStatus, ui: &mut Ui) {
-        ui.group(|ui| {
-            let spacing = spacing(ui);
-            // should be calculated from the len of variants and their name
-            let width = ((ui.available_width() / 1.5 / 3.0) - spacing).max(0.0);
-            let variants = SubmenuStatus::iter();
-            let nb_variants = variants.len();
-            for (nb, variant) in variants.enumerate() {
-                if ui
-                    .add_sized(
-                        [width, ui.available_height()],
-                        Button::selectable(*state_submenu == variant, variant.to_string()),
-                    )
-                    .on_hover_text(variant.hover_text())
-                    .clicked()
-                {
-                    *state_submenu = variant;
-                }
-                if nb != nb_variants - 1 {
-                    ui.separator();
-                }
+    fn enum_submenu<S: Submenu>(state_submenu: &mut S, buttons: &mut BarButtons) {
+        let variants = S::iter();
+        let nb_variants = variants.len();
+        for (nb, variant) in variants.enumerate() {
+            let selected = *state_submenu == variant;
+            if buttons
+                .button(true, Button::selectable(selected, variant.to_string()))
+                .on_hover_text(variant.hover_text())
+                .clicked()
+            {
+                *state_submenu = variant;
             }
-        });
-    }
-    fn p2pool_submenu(state_submenu: &mut SubmenuP2pool, ui: &mut Ui) {
-        ui.group(|ui| {
-            let spacing = spacing(ui);
-            // should be calculated from the len of variants and their name
-            let width = ((ui.available_width() / 1.5 / 3.0) - spacing).max(0.0);
-            let variants = SubmenuP2pool::iter();
-            let nb_variants = variants.len();
-            for (nb, variant) in variants.enumerate() {
-                if ui
-                    .add_sized(
-                        [width, ui.available_height()],
-                        Button::selectable(*state_submenu == variant, variant.to_string()),
-                    )
-                    .on_hover_text(variant.hover_text())
-                    .clicked()
-                {
-                    *state_submenu = variant;
-                }
-                if nb != nb_variants - 1 {
-                    ui.separator();
-                }
+            if nb != nb_variants - 1 {
+                buttons.separator();
             }
-        });
-    }
-    fn gupax_submenu(state_submenu: &mut SubmenuGupax, ui: &mut Ui) {
-        ui.group(|ui| {
-            let spacing = spacing(ui);
-            // should be calculated from the len of variants and their name
-            let width = ((ui.available_width() / 1.5 / 3.0) - spacing).max(0.0);
-            let variants = SubmenuGupax::iter();
-            let nb_variants = variants.len();
-            for (nb, variant) in variants.enumerate() {
-                if ui
-                    .add_sized(
-                        [width, ui.available_height()],
-                        Button::selectable(*state_submenu == variant, variant.to_string()),
-                    )
-                    .on_hover_text(variant.hover_text())
-                    .clicked()
-                {
-                    *state_submenu = variant;
-                }
-                if nb != nb_variants - 1 {
-                    ui.separator();
-                }
-            }
-        });
+        }
     }
 
-    fn simple_advanced_submenu_xvb(&mut self, ui: &mut Ui, hover_text: (&str, &str)) {
-        let spacing = spacing(ui);
-        let width = ((ui.available_width() - spacing) / 4.0).max(0.0);
+    fn simple_advanced_submenu(
+        buttons: &mut BarButtons,
+        simple: &mut bool,
+        hover_text: (&str, &str),
+    ) -> bool {
+        let mut clicked = false;
+        if buttons
+            .button(true, Button::selectable(*simple, "Simple"))
+            // .selectable_label(*value, "Simple")
+            .on_hover_text(hover_text.0)
+            .clicked()
+        {
+            *simple = true;
+            clicked = true;
+        }
+        buttons.separator();
+        if buttons
+            .button(true, Button::selectable(!*simple, "Advanced"))
+            // .selectable_label(*value, "Advanced")
+            .on_hover_text(hover_text.1)
+            .clicked()
+        {
+            *simple = false;
+            clicked = true;
+        }
+        clicked
+    }
+    fn submenu_save_reset(
+        &mut self,
+        flex: &mut FlexInstance,
+        key: &KeyPressed,
+        height: f32,
+        one_line: bool,
+    ) -> f32 {
+        // Buttons with short texts get the same width.
+        let size = [height * 2.2, height];
+        let (group, margin) = group_frame(flex, one_line);
+        let row = flex.add_flex(group, Flex::horizontal().w_full(), |flex| {
+            let mut buttons = BarButtons::new(flex, size);
+            if self.tab != Tab::About {
+                self.submenu(&mut buttons);
+                buttons.separator();
+            }
+            self.save_reset_ui(&mut buttons, key);
+            buttons.width
+        });
+        row.inner + margin
+    }
 
-        ui.group(|ui| {
-            if ui
-                .add_sized(
-                    [width, ui.available_height()],
-                    Button::selectable(self.state.xvb.simple, "Simple"),
-                )
-                // .selectable_label(*value, "Simple")
-                .on_hover_text(hover_text.0)
-                .clicked()
-            {
-                self.state.xvb.simple = true;
-                self.xvb_api.lock().unwrap().runtime_mode = XvbMode::from(&self.state.xvb);
-            }
-            ui.separator();
-            if ui
-                .add_sized(
-                    [width, ui.available_height()],
-                    Button::selectable(!self.state.xvb.simple, "Advanced"),
-                )
-                // .selectable_label(*value, "Advanced")
-                .on_hover_text(hover_text.1)
-                .clicked()
-            {
-                self.state.xvb.simple = false;
-                self.xvb_api.lock().unwrap().runtime_mode = XvbMode::from(&self.state.xvb);
-            }
-        });
-    }
-    fn simple_advanced_submenu(ui: &mut Ui, simple: &mut bool, hover_text: (&str, &str)) {
-        let spacing = spacing(ui);
-        let width = ((ui.available_width() - spacing) / 4.0).max(0.0);
-        ui.group(|ui| {
-            if ui
-                .add_sized(
-                    [width, ui.available_height()],
-                    Button::selectable(*simple, "Simple"),
-                )
-                // .selectable_label(*value, "Simple")
-                .on_hover_text(hover_text.0)
-                .clicked()
-            {
-                *simple = true;
-            }
-            ui.separator();
-            if ui
-                .add_sized(
-                    [width, ui.available_height()],
-                    Button::selectable(!*simple, "Advanced"),
-                )
-                // .selectable_label(*value, "Advanced")
-                .on_hover_text(hover_text.1)
-                .clicked()
-            {
-                *simple = false;
-            }
-        });
-    }
-    fn save_reset_ui(&mut self, ui: &mut Ui, key: &KeyPressed, wants_input: bool) {
-        ui.add_enabled_ui(self.diff, |ui| {
-            ui.group(|ui| {
-                let spacing = spacing(ui);
-                let width = ((ui.available_width() - spacing) / 2.0).max(0.0);
-                if key.is_s() && !wants_input && self.diff
-                    || ui
-                        .add_sized([width, ui.available_height()], Button::new("Save"))
-                        .on_hover_text("Save changes")
-                        .clicked()
-                {
-                    match State::save(&mut self.state, &self.state_path) {
-                        Ok(_) => {
-                            let mut og = self.og.lock().unwrap();
-                            og.status = self.state.status.clone();
-                            og.gupax = self.state.gupax.clone();
-                            og.node = self.state.node.clone();
-                            og.p2pool = self.state.p2pool.clone();
-                            og.xmrig = self.state.xmrig.clone();
-                            og.xmrig_proxy = self.state.xmrig_proxy.clone();
-                            og.xvb = self.state.xvb.clone();
-                        }
-                        Err(e) => {
-                            self.error_state.set(
-                                format!("State file: {e}"),
-                                ErrorFerris::Error,
-                                ErrorButtons::Okay,
-                            );
-                        }
-                    };
-                    match Node::save(&self.node_vec, &self.node_path) {
-                        Ok(_) => self.og_node_vec.clone_from(&self.node_vec),
-                        Err(e) => self.error_state.set(
-                            format!("Node list: {e}"),
-                            ErrorFerris::Error,
-                            ErrorButtons::Okay,
-                        ),
-                    };
-                    match Pool::save(&self.pool_vec, &self.pool_path) {
-                        Ok(_) => self.og_pool_vec.clone_from(&self.pool_vec),
-                        Err(e) => self.error_state.set(
-                            format!("Pool list: {e}"),
-                            ErrorFerris::Error,
-                            ErrorButtons::Okay,
-                        ),
-                    };
+    fn save_reset_ui(&mut self, buttons: &mut BarButtons, key: &KeyPressed) {
+        let save = buttons.button(self.diff, Button::new("Save"));
+        let save = save.on_hover_text("Save changes");
+        if save.clicked() || key.is_s() && self.diff {
+            match State::save(&mut self.state, &self.state_path) {
+                Ok(_) => {
+                    let mut og = self.og.lock().unwrap();
+                    og.status = self.state.status.clone();
+                    og.gupax = self.state.gupax.clone();
+                    og.node = self.state.node.clone();
+                    og.p2pool = self.state.p2pool.clone();
+                    og.xmrig = self.state.xmrig.clone();
+                    og.xmrig_proxy = self.state.xmrig_proxy.clone();
+                    og.xvb = self.state.xvb.clone();
                 }
-                ui.add(Separator::default().grow(0.0));
-                if key.is_r() && !wants_input && self.diff
-                    || ui
-                        .add_sized([width, ui.available_height()], Button::new("Reset"))
-                        .on_hover_text("Reset changes")
-                        .clicked()
-                {
-                    let og = self.og.lock().unwrap().clone();
-                    self.state.status = og.status;
-                    self.state.gupax = og.gupax;
-                    self.state.node = og.node;
-                    self.state.p2pool = og.p2pool;
-                    self.state.xmrig = og.xmrig;
-                    self.state.xmrig_proxy = og.xmrig_proxy;
-                    self.state.xvb = og.xvb;
-                    self.gupax_p2pool_api
-                        .lock()
-                        .unwrap()
-                        .observers
-                        .clone_from(&self.state.p2pool.observers);
-                    self.node_vec.clone_from(&self.og_node_vec);
-                    self.pool_vec.clone_from(&self.og_pool_vec);
+                Err(e) => {
+                    self.error_state.set(
+                        format!("State file: {e}"),
+                        ErrorFerris::Error,
+                        ErrorButtons::Okay,
+                    );
                 }
-            })
-        });
+            };
+            match Node::save(&self.node_vec, &self.node_path) {
+                Ok(_) => self.og_node_vec.clone_from(&self.node_vec),
+                Err(e) => self.error_state.set(
+                    format!("Node list: {e}"),
+                    ErrorFerris::Error,
+                    ErrorButtons::Okay,
+                ),
+            };
+            match Pool::save(&self.pool_vec, &self.pool_path) {
+                Ok(_) => self.og_pool_vec.clone_from(&self.pool_vec),
+                Err(e) => self.error_state.set(
+                    format!("Pool list: {e}"),
+                    ErrorFerris::Error,
+                    ErrorButtons::Okay,
+                ),
+            };
+        }
+        buttons.separator();
+        let reset = buttons.button(self.diff, Button::new("Reset"));
+        let reset = reset.on_hover_text("Reset changes");
+        if reset.clicked() || key.is_r() && self.diff {
+            let og = self.og.lock().unwrap().clone();
+            self.state.status = og.status;
+            self.state.gupax = og.gupax;
+            self.state.node = og.node;
+            self.state.p2pool = og.p2pool;
+            self.state.xmrig = og.xmrig;
+            self.state.xmrig_proxy = og.xmrig_proxy;
+            self.state.xvb = og.xvb;
+            self.gupax_p2pool_api
+                .lock()
+                .unwrap()
+                .observers
+                .clone_from(&self.state.p2pool.observers);
+            self.node_vec.clone_from(&self.og_node_vec);
+            self.pool_vec.clone_from(&self.og_pool_vec);
+        }
     }
     pub fn start_ready(&self, state: &ProcessStateGui) -> Result<(), String> {
         // custom check and var
@@ -770,56 +671,117 @@ impl crate::app::App {
 
 // While a process starts or stops, only a cancelable start takes a Stop.
 fn waiting_actions(
-    ui: &mut Ui,
+    actions: &mut BarButtons,
     process: &ProcessStateGui,
-    size: [f32; 2],
     stop_key: bool,
     stop: impl FnOnce(),
 ) {
-    ui.add_enabled_ui(false, |ui| {
-        ui.add_sized(size, Button::new("▶"))
-            .on_disabled_hover_text_in_view(process.run_middle_msg());
-    });
-    ui.add(Separator::default().grow(0.0));
-    ui.add_enabled_ui(process.cancelable, |ui| {
-        if process.cancelable && stop_key
-            || ui
-                .add_sized(size, Button::new("⏹"))
-                .on_hover_text(format!("Stop {}", process.name))
-                .on_disabled_hover_text_in_view(process.run_middle_msg())
-                .clicked()
-        {
-            stop();
-        }
-    });
-    ui.add(Separator::default().grow(0.0));
-    ui.add_enabled_ui(false, |ui| {
-        ui.add_sized(size, Button::new("⟲"))
-            .on_disabled_hover_text_in_view(process.run_middle_msg());
-    });
+    actions
+        .button(false, Button::new("▶"))
+        .on_disabled_hover_text_in_view(process.run_middle_msg());
+    actions.separator();
+    let button = actions
+        .button(process.cancelable, Button::new("⏹"))
+        .on_hover_text(format!("Stop {}", process.name))
+        .on_disabled_hover_text_in_view(process.run_middle_msg());
+    if button.clicked() || process.cancelable && stop_key {
+        stop();
+    }
+    actions.separator();
+    actions
+        .button(false, Button::new("⟲"))
+        .on_disabled_hover_text_in_view(process.run_middle_msg());
 }
 
-fn spacing(ui: &Ui) -> f32 {
-    (ui.style().spacing.item_spacing.x + ui.style().spacing.button_padding.x) * 2.0
+// Buttons that stretch over the free width of their line. `width` is what the line needs.
+struct BarButtons<'f, 'a> {
+    flex: &'f mut FlexInstance<'a>,
+    // Smallest size of a button.
+    size: [f32; 2],
+    width: f32,
+}
+
+impl<'f, 'a> BarButtons<'f, 'a> {
+    fn new(flex: &'f mut FlexInstance<'a>, size: [f32; 2]) -> Self {
+        let width = 0.0;
+        Self { flex, size, width }
+    }
+
+    fn button(&mut self, enabled: bool, button: Button) -> Response {
+        let item = FlexItem::new().grow(1.0).min_size(self.size);
+        let response = self.flex.add(item.enabled(enabled), button);
+        let width = response.intrinsic_size().map_or(0.0, |size| size.x);
+        // egui_flex lays a widget out one point wider than its own width.
+        self.add_width((width + 1.0).max(self.size[0]));
+        response
+    }
+
+    fn separator(&mut self) {
+        let size = [0.0, self.size[1]];
+        let separator = |ui: &mut Ui| ui.add_sized(size, Separator::default());
+        let separator = self.flex.add_ui(FlexItem::new(), separator);
+        self.add_width(separator.inner.rect.width());
+    }
+
+    // Content that keeps its width.
+    fn fixed(&mut self, content: impl FnOnce(&mut Ui)) {
+        let row = |ui: &mut Ui| ui.horizontal(content).response;
+        let row = self.flex.add_ui(FlexItem::new(), row);
+        self.add_width(row.inner.rect.width());
+    }
+
+    fn add_width(&mut self, width: f32) {
+        if self.width > 0.0 {
+            self.width += self.flex.ui().spacing().item_spacing.x;
+        }
+        self.width += width;
+    }
+}
+
+// A group of the bar in its frame. Returns its width on one line.
+fn bar_group(flex: &mut FlexInstance, content: impl FnOnce(&mut Ui)) -> f32 {
+    let (group, margin) = group_frame(flex, false);
+    let group = flex.add_ui(group, |ui| ui.horizontal(content).response);
+    group.inner.rect.width() + margin
+}
+
+// The frame of a group, and the width of its margins. Groups that grow share the free width of
+// the line.
+fn group_frame(flex: &mut FlexInstance, grows: bool) -> (FlexItem<'static>, f32) {
+    let margin = group_margin(flex.ui());
+    let group = FlexItem::new().frame(Frame::group(flex.ui().style()));
+    let group = if grows { group.grow(1.0) } else { group };
+    (group, margin)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::panels::tests::{app, context};
     use crate::helper::{Process, ProcessSignal};
     use std::cell::Cell;
     use std::path::PathBuf;
 
-    // Whether the Stop key stops `process` while it waits.
-    fn stopped_by_key(process: &Process) -> bool {
+    // Draws the buttons of a waiting `process`, with the Stop key pressed or not. Returns whether
+    // the process was stopped, and the width of the buttons.
+    fn waiting(process: &Process, stop_key: bool) -> (bool, f32) {
         let process = ProcessStateGui::new(process);
         let stopped = Cell::new(false);
+        let width = Cell::new(0.0);
         Context::default()
             .run_ui(RawInput::default(), |ui| {
-                waiting_actions(ui, &process, [10.0, 10.0], true, || stopped.set(true));
+                Flex::horizontal().show(ui, |flex| {
+                    let mut actions = BarButtons::new(flex, [10.0, 10.0]);
+                    waiting_actions(&mut actions, &process, stop_key, || stopped.set(true));
+                    width.set(actions.width);
+                });
             })
             .drop_without_applying_deltas();
-        stopped.get()
+        (stopped.get(), width.get())
+    }
+
+    fn stopped_by_key(process: &Process) -> bool {
+        waiting(process, true).0
     }
 
     fn starting(name: ProcessName) -> Process {
@@ -859,6 +821,12 @@ mod tests {
     }
 
     #[test]
+    fn the_stop_key_keeps_the_buttons_of_a_starting_xmrig() {
+        let xmrig = starting(ProcessName::Xmrig);
+        assert_eq!(waiting(&xmrig, true).1, waiting(&xmrig, false).1);
+    }
+
+    #[test]
     fn a_stop_waits_for_the_start_of_another_process() {
         assert!(!stopped_by_key(&starting(ProcessName::P2pool)));
     }
@@ -872,17 +840,13 @@ mod tests {
 
     #[test]
     fn restart_of_a_node_bound_outside_this_machine_waits_for_the_warning() {
-        use crate::app::App;
-        use std::time::Instant;
-
-        let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
+        let mut app = app();
         app.tab = Tab::Node;
         app.state.node.simple = false;
         app.state.node.api_ip = "192.168.1.6".to_string();
         app.node.lock().unwrap().state = ProcessState::Alive;
-        let ctx = Context::default();
-        ctx.enable_accesskit();
-        let bottom = |app: &mut App, events| {
+        let ctx = context();
+        let bottom = |app: &mut crate::app::App, events| {
             let states = ProcessStatesGui::new(app);
             let input = RawInput {
                 events,
@@ -904,8 +868,7 @@ mod tests {
 
     // Whether the Restart button of the Node is enabled, in a frame where `key` is pressed.
     fn restart_enabled(app: &mut crate::app::App, key: KeyPressed) -> bool {
-        let ctx = Context::default();
-        ctx.enable_accesskit();
+        let ctx = context();
         let states = ProcessStatesGui::new(app);
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
             app.bottom_panel(ui, &key, false, &states)
@@ -922,8 +885,7 @@ mod tests {
 
     #[test]
     fn restart_is_disabled_for_a_node_that_gupax_did_not_start() {
-        let now = std::time::Instant::now();
-        let mut app = crate::app::App::in_memory(now, sysinfo::System::new(), vec![]);
+        let mut app = app();
         app.tab = Tab::Node;
         app.state.node.simple = false;
         app.state.node.api_ip = "192.168.1.6".to_string();
