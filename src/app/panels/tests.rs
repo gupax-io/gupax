@@ -1774,19 +1774,12 @@ fn advanced_xvb_tab_is_whole_in_the_smallest_window() {
     assert_eq!(xvb_texts_cut(XvbModeChoice::Auto), [] as [&str; 0]);
 }
 
-// Texts shown while the pointer rests at `y` on the XvB tab, stopped, in a window 930 high.
+// Texts shown while the pointer rests at `y` on the XvB tab, stopped, in a window 820 high.
 fn xvb_texts_with_pointer_at(y: f32) -> Vec<String> {
     let mut app = app_with_fixed_texts(Tab::Xvb);
     app.state.xvb.simple = true;
-    let ctx = context();
-    ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
-    let window = vec2(DEFAULT.x, 930.0);
-    let mut draw = |ui: &mut Ui| draw_tab(&mut app, ui);
-    let pointer = egui::Event::PointerMoved(pos2(30.0, y));
-    draw_frame(&ctx, window, vec![pointer], &mut draw);
-    let tree = draw_later(&ctx, window, draw);
-    let texts = tree.nodes.iter().filter_map(|(_, node)| node.value());
-    texts.map(str::to_owned).collect()
+    let window = vec2(DEFAULT.x, 820.0);
+    texts_with_pointer_at(&mut app, window, pos2(1150.0, y), draw_tab)
 }
 
 #[test]
@@ -1794,7 +1787,7 @@ fn hover_text_of_a_stopped_xvb_stays_off_the_bottom_bar() {
     let text = "Algorithm is not running.".to_owned();
     // The pointer is on the visible part of the stopped block, then on the bottom bar that hides
     // the rest of it.
-    let shown = [820.0, 885.0].map(|y| xvb_texts_with_pointer_at(y).contains(&text));
+    let shown = [740.0, 790.0].map(|y| xvb_texts_with_pointer_at(y).contains(&text));
     assert_eq!(shown, [true, false]);
 }
 
@@ -1839,6 +1832,20 @@ fn xvb_statistics_stand_level_in_the_default_window() {
     ];
     let tops = titles.map(|title| screen.named(&[title])[0].2.top());
     assert_eq!(tops, [tops[0]; 5]);
+    let mining_on = screen.named(&[crate::XVB_MINING_ON_FIELD])[0].2;
+    assert!(mining_on.y_range().contains(tops[0]), "{mining_on:?}");
+}
+
+#[test]
+fn boxes_of_the_xvb_statistics_end_with_the_other_frames() {
+    let ends = [700.0, DEFAULT.x, 1900.0].map(|width| {
+        let mut app = app_on_simple(Tab::Xvb, false);
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        let first = screen.named(&[crate::XVB_FAILURE_FIELD])[0].2.top();
+        let boxes = screen.frames.iter().filter(|frame| frame.bottom() > first);
+        width - boxes.map(|frame| frame.right()).fold(0.0, f32::max)
+    });
+    assert!(ends.iter().all(|end| (end - 8.0).abs() < 1.0), "{ends:?}");
 }
 
 fn pages_of_settings() -> [App; 4] {
@@ -2229,6 +2236,17 @@ fn name_too_long_for_its_list_is_whole_in_its_hover_text() {
     let repeated = ["", "--help"].map(|options| list_repeats_its_name(1220.0, options));
     assert_eq!(repeated, [true; 2]);
     assert!(!list_repeats_its_name(DEFAULT.x, ""));
+}
+
+#[test]
+fn text_of_the_pool_xvb_mines_on_explains_itself_on_hover() {
+    let mut app = app_on_simple(Tab::Xvb, true);
+    app.xvb.lock().unwrap().state = ProcessState::Alive;
+    app.xvb_api.lock().unwrap().stats_priv.msg_indicator = "Explanation".to_owned();
+    let screen = Screen::drawn(&mut app, DEFAULT, draw_page);
+    let text = screen.named(&[crate::XVB_MINING_ON_FIELD])[0].2.center();
+    let texts = texts_with_pointer_at(&mut app, DEFAULT, text, draw_page);
+    assert!(texts.contains(&"Explanation".to_owned()));
 }
 
 #[test]
