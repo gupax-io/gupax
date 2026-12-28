@@ -60,8 +60,6 @@ impl crate::app::App {
         // Middle panel, contents of the [Tab]
         debug!("App | Rendering CENTRAL_PANEL (tab contents)");
         super::page_panel(ui, self.page(), |ui| {
-            self.size.x = ui.available_width();
-            self.size.y = ui.available_height();
             ui.style_mut().override_text_style = Some(TextStyle::Body);
             match self.tab {
                 Tab::About => self.about_show(key, ui),

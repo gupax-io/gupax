@@ -13,6 +13,7 @@ use crate::{
 impl crate::app::App {
     #[allow(clippy::too_many_arguments)]
     pub fn about_show(&mut self, key: KeyPressed, ui: &mut Ui) {
+        let size = ui.available_size();
         ui.vertical(|ui|{
          debug!("App | Entering [About] Tab");
         // If [D], show some debug info with [ErrorState]
@@ -77,8 +78,8 @@ path_log: {:#?}\n
 							self.now.elapsed().as_secs_f32(),
 							self.state.gupax.selected_width,
 							self.state.gupax.selected_height,
-							self.size.x,
-							self.size.y,
+							size.x,
+							size.y,
 							OS_NAME,
 							self.max_threads,
 							self.pid,

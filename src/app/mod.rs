@@ -68,7 +68,6 @@ use eframe::CreationContext;
 use eframe::Renderer;
 use egui::Context;
 use egui::Vec2;
-use egui::vec2;
 use egui_commonmark::CommonMarkCache;
 use log::debug;
 use log::error;
@@ -137,8 +136,7 @@ pub enum QuitPhase {
 #[allow(unused)]
 pub struct App {
     // Misc state
-    pub tab: Tab,   // What tab are we on?
-    pub size: Vec2, // Top-level width and Top-level height
+    pub tab: Tab, // What tab are we on?
     // This is a one time trigger so [init_text_styles()] isn't
     // called 60x a second when resizing the window. Instead,
     // it only gets called if this bool is true and the user
@@ -402,7 +400,6 @@ impl App {
         Self {
             tab: Tab::default(),
             ping: Arc::new(Mutex::new(Ping::new(RemoteNodes::default()))),
-            size: vec2(APP_DEFAULT_WIDTH, APP_DEFAULT_HEIGHT),
             must_resize: true,
             og: Arc::new(Mutex::new(State::new())),
             state: State::new(),
