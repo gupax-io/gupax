@@ -371,6 +371,7 @@ impl Status {
             // Actual stats
             ui.add_space(height / 2.0);
             ui.add_enabled_ui(p2pool_alive, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 let min_height = ui.available_height() / 1.5;
                 let api = p2pool_api.lock().unwrap();
                 ui.horizontal(|ui| {

@@ -1239,6 +1239,19 @@ fn simple_p2pool_tab_is_reachable_in_the_smallest_window_at_scale_2() {
     assert_eq!(screen.out_of_reach(), (0, 0));
 }
 
+#[test]
+fn status_p2pool_long_values_stay_inside_their_column() {
+    let mut app = app_on_status(SubmenuStatus::P2pool);
+    // A solo block found in about a year gives one of the longest values.
+    let mean = crate::utils::human::HumanTime::from_u64(37_000_000);
+    let text = mean.display(false);
+    app.p2pool_api.lock().unwrap().solo_block_mean = mean;
+    let window = vec2(DEFAULT.x, LARGEST.y);
+    let screen = Screen::tab(&mut app, window);
+    let value = screen.named(&[text.as_str()])[0].2;
+    assert!(value.width() < window.x / 3.0, "{value:?}");
+}
+
 // A window of 1000 pixels at scale 2.
 const NARROW: Vec2 = vec2(500.0, LARGEST.y);
 
