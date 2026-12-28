@@ -288,7 +288,7 @@ pub fn settle(
 
 /// [--tray] on Windows/macOS: move the first window off-screen, as eframe
 /// shows it after the first frame and the hide happens one frame later;
-/// [`crate::app::App::window_parked`] moves it back on the first show. On
+/// [`crate::app::App::unpark_window`] moves it back on the first show. On
 /// macOS the app also starts with no Dock icon, for the first
 /// `eframe::run_native` of the process.
 pub fn start_as_background_app(options: &mut eframe::NativeOptions) {

@@ -37,6 +37,8 @@ egui_extras = {version="0.36.2", features = ["image", "datepicker"] }
 egui_commonmark = {version="0.25.0", features=["better_syntax_highlighting"]}
 # must match the version egui_commonmark uses, see settings/changelog.rs
 pulldown-cmark = {version="0.13.6", default-features = false}
+# winit must match the version eframe links
+winit = {version="0.30", default-features=false}
 
 ## 2023-12-28: https://github.com/hinto-janai/gupax/issues/68
 ##
@@ -125,8 +127,6 @@ nix = { version = "0.31", features = ["fs"] }
 shell-escape = "0.1.5"
 libc = "0.2"
 ## activation-policy handling, see src/tray/macos.rs
-## (winit must match the version eframe links)
-winit = "0.30"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std",

@@ -33,6 +33,20 @@ pub const APP_MIN_WIDTH: f32 = 640.0;
 pub const APP_MIN_HEIGHT: f32 = 480.0;
 pub const APP_MAX_WIDTH: f32 = 3840.0;
 pub const APP_MAX_HEIGHT: f32 = 2160.0;
+// Room a new window leaves on its screen for the title bar, the window borders
+// and the desktop panels.
+pub const APP_SCREEN_RESERVE_WIDTH: f32 = 80.0;
+#[cfg(not(target_os = "macos"))]
+pub const APP_SCREEN_RESERVE_HEIGHT: f32 = 100.0;
+// The menu bar, the title bar and the Dock at its default size.
+#[cfg(target_os = "macos")]
+pub const APP_SCREEN_RESERVE_HEIGHT: f32 = 150.0;
+// The part of that room for the title bar and the panels below it: 31 and 48 on Windows 11.
+#[cfg(not(target_os = "macos"))]
+pub const APP_SCREEN_RESERVE_BELOW: f32 = 80.0;
+// The title bar and the Dock.
+#[cfg(target_os = "macos")]
+pub const APP_SCREEN_RESERVE_BELOW: f32 = 112.0;
 // Default, 1280x960
 pub const APP_DEFAULT_WIDTH: f32 = 1280.0;
 pub const APP_DEFAULT_HEIGHT: f32 = 960.0;
