@@ -1,5 +1,5 @@
 use crate::miscs::DisabledHover;
-use egui::{Label, ScrollArea, Ui, Vec2};
+use egui::{Label, Ui, Vec2};
 use std::sync::{Arc, Mutex};
 
 use crate::app::eframe_impl::ProcessStatesGui;
@@ -34,73 +34,67 @@ impl Status {
         let width_column = ui.text_style_height(&TextStyle::Body) * 16.0;
         let height_column = width_column * 2.7;
         let size_column = Vec2::new(width_column, height_column);
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        ScrollArea::vertical()
-            .id_salt("vertical_processes")
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ScrollArea::horizontal().show(ui, |ui| {
-                        column_process(ui, size_column, true, |ui| {
-                            gupax(ui, sys);
-                        });
-                        column_process(
-                            ui,
-                            size_column,
-                            show_processes.contains(&ProcessName::Node),
-                            |ui| {
-                                node(ui, states.is_alive(ProcessName::Node), node_api);
-                            },
-                        );
-                        column_process(
-                            ui,
-                            size_column,
-                            show_processes.contains(&ProcessName::P2pool),
-                            |ui| {
-                                p2pool(
-                                    ui,
-                                    states.is_alive(ProcessName::P2pool),
-                                    p2pool_api,
-                                    p2pool_img,
-                                );
-                            },
-                        );
-                        column_process(
-                            ui,
-                            size_column,
-                            show_processes.contains(&ProcessName::Xmrig),
-                            |ui| {
-                                xmrig(
-                                    ui,
-                                    states.is_alive(ProcessName::Xmrig),
-                                    xmrig_api,
-                                    xmrig_img,
-                                    max_threads,
-                                );
-                            },
-                        );
-                        column_process(
-                            ui,
-                            size_column,
-                            show_processes.contains(&ProcessName::XmrigProxy),
-                            |ui| {
-                                xmrig_proxy(
-                                    ui,
-                                    states.is_alive(ProcessName::XmrigProxy),
-                                    xmrig_proxy_api,
-                                );
-                            },
-                        );
-                        column_process(
-                            ui,
-                            size_column,
-                            show_processes.contains(&ProcessName::Xvb),
-                            |ui| {
-                                xvb(ui, states.is_alive(ProcessName::Xvb), xvb_api);
-                            },
-                        );
-                    });
-                });
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        ui.horizontal(|ui| {
+            column_process(ui, size_column, true, |ui| {
+                gupax(ui, sys);
             });
+            column_process(
+                ui,
+                size_column,
+                show_processes.contains(&ProcessName::Node),
+                |ui| {
+                    node(ui, states.is_alive(ProcessName::Node), node_api);
+                },
+            );
+            column_process(
+                ui,
+                size_column,
+                show_processes.contains(&ProcessName::P2pool),
+                |ui| {
+                    p2pool(
+                        ui,
+                        states.is_alive(ProcessName::P2pool),
+                        p2pool_api,
+                        p2pool_img,
+                    );
+                },
+            );
+            column_process(
+                ui,
+                size_column,
+                show_processes.contains(&ProcessName::Xmrig),
+                |ui| {
+                    xmrig(
+                        ui,
+                        states.is_alive(ProcessName::Xmrig),
+                        xmrig_api,
+                        xmrig_img,
+                        max_threads,
+                    );
+                },
+            );
+            column_process(
+                ui,
+                size_column,
+                show_processes.contains(&ProcessName::XmrigProxy),
+                |ui| {
+                    xmrig_proxy(
+                        ui,
+                        states.is_alive(ProcessName::XmrigProxy),
+                        xmrig_proxy_api,
+                    );
+                },
+            );
+            column_process(
+                ui,
+                size_column,
+                show_processes.contains(&ProcessName::Xvb),
+                |ui| {
+                    xvb(ui, states.is_alive(ProcessName::Xvb), xvb_api);
+                },
+            );
+        });
     }
 }
 
@@ -121,20 +115,20 @@ pub fn column_process<R>(
     }
 }
 
+fn uptime(ui: &mut Ui, help: &str, uptime: String) {
+    ui.label(RichText::new("Uptime").underline())
+        .on_hover_text(help);
+    // put some space for uptime so that when seconds appears every minutes, no label is moved.
+    let line = ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y;
+    let size = [ui.available_width(), line * 1.5];
+    ui.add_sized(size, Label::new(uptime));
+}
+
 fn gupax(ui: &mut Ui, sys: &Arc<Mutex<Sys>>) {
     ui.label(RichText::new("[Gupax]").text_style(TextStyle::Heading))
         .on_hover_text("Gupax is online");
     let sys = sys.lock().unwrap();
-    ui.label(RichText::new("Uptime").underline())
-        .on_hover_text(STATUS_GUPAX_UPTIME);
-    // put some space for uptime so that when seconds appears every minutes, no label is moved.
-    ui.add_sized(
-        [
-            0.0,
-            (ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y) * 1.5,
-        ],
-        Label::new(sys.gupax_uptime.to_string()),
-    );
+    uptime(ui, STATUS_GUPAX_UPTIME, sys.gupax_uptime.to_string());
     ui.label(RichText::new("Gupax CPU").underline())
         .on_hover_text(STATUS_GUPAX_CPU_USAGE);
     ui.label(sys.gupax_cpu_usage.to_string());
@@ -149,7 +143,6 @@ fn gupax(ui: &mut Ui, sys: &Arc<Mutex<Sys>>) {
     ui.label(sys.system_memory.to_string());
     ui.label(RichText::new("System CPU Model").underline())
         .on_hover_text(STATUS_GUPAX_SYSTEM_CPU_MODEL);
-    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
     ui.label(sys.system_cpu_model.to_string());
     drop(sys);
 }
@@ -166,16 +159,7 @@ fn p2pool(
             .on_disabled_hover_text_in_view("P2Pool is offline");
         ui.style_mut().override_text_style = Some(TextStyle::Small);
         let api = p2pool_api.lock().unwrap();
-        ui.label(RichText::new("Uptime").underline())
-            .on_hover_text(STATUS_P2POOL_UPTIME);
-        // put some space for uptime so that when seconds appears every minutes, no label is moved.
-        ui.add_sized(
-            [
-                0.0,
-                (ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y) * 1.5,
-            ],
-            Label::new(api.uptime.display(true)),
-        );
+        uptime(ui, STATUS_P2POOL_UPTIME, api.uptime.display(true));
         ui.label(RichText::new("Current Shares").underline())
             .on_hover_text(STATUS_P2POOL_CURRENT_SHARES);
         ui.label(api.sidechain_shares.to_string());
@@ -245,16 +229,7 @@ fn xmrig_proxy(
             .on_hover_text("XMRig-Proxy is online")
             .on_disabled_hover_text_in_view("XMRig-Proxy is offline");
         let api = xmrig_proxy_api.lock().unwrap();
-        ui.label(RichText::new("Uptime").underline())
-            .on_hover_text(STATUS_XMRIG_PROXY_UPTIME);
-        // put some space for uptime so that when seconds appears every minutes, no label is moved.
-        ui.add_sized(
-            [
-                0.0,
-                (ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y) * 1.5,
-            ],
-            Label::new(api.uptime.display(true)),
-        );
+        uptime(ui, STATUS_XMRIG_PROXY_UPTIME, api.uptime.display(true));
         ui.label(RichText::new("Hashrate\n(1m/10m/1h/12h/24h)").underline())
             .on_hover_text(STATUS_XMRIG_PROXY_HASHRATE);
         ui.label(&api.hashrate);
@@ -290,16 +265,7 @@ fn xmrig(
         .on_hover_text("XMRig is online")
         .on_disabled_hover_text_in_view("XMRig is offline");
         let api = xmrig_api.lock().unwrap();
-        ui.label(RichText::new("Uptime").underline())
-            .on_hover_text(STATUS_XMRIG_UPTIME);
-        // put some space for uptime so that when seconds appears every minutes, no label is moved.
-        ui.add_sized(
-            [
-                0.0,
-                (ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y) * 1.5,
-            ],
-            Label::new(api.uptime.display(true)),
-        );
+        uptime(ui, STATUS_XMRIG_UPTIME, api.uptime.display(true));
         ui.label(api.resources.to_string()).on_hover_text("Load average\nThe current load for your CPU. It should not be above the number of total threads or it could mean that your CPU is currently overloaded and will slow down.\nXmrig should not be the cause for overloading a CPU, but other tasks on your system might.");
         ui.label(
             RichText::new("Hashrate\n(10s/1m/15m)")
@@ -402,16 +368,7 @@ fn node(ui: &mut Ui, node_alive: bool, node_api: &Arc<Mutex<PubNodeApi>>) {
             .on_hover_text("Node is online")
             .on_disabled_hover_text_in_view("Node is offline");
         let api = node_api.lock().unwrap();
-        ui.label(RichText::new("Uptime").underline())
-            .on_hover_text(STATUS_NODE_UPTIME);
-        // put some space for uptime so that when seconds appears every minutes, no label is moved.
-        ui.add_sized(
-            [
-                0.0,
-                (ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y) * 1.5,
-            ],
-            Label::new(api.uptime.display(true)),
-        );
+        uptime(ui, STATUS_NODE_UPTIME, api.uptime.display(true));
 
         ui.label(RichText::new("Block Height").underline())
             .on_hover_text(STATUS_NODE_BLOCK_HEIGHT);
