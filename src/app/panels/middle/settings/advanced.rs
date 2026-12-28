@@ -1,4 +1,4 @@
-use egui::{Button, Label, RichText, ScrollArea, Slider, TextStyle, Vec2};
+use egui::{Label, RichText, Slider, TextStyle};
 use log::debug;
 use strum::IntoEnumIterator;
 
@@ -177,14 +177,7 @@ impl App {
                         match actions[nr].2 {
                             SizeAction::Lock(lock) => *ratio = lock,
                             SizeAction::Set => {
-                                let size = Vec2::new(
-                                    self.state.gupax.selected_width as f32,
-                                    self.state.gupax.selected_height as f32,
-                                );
-                                ui.ctx().send_viewport_cmd(
-                                    egui::viewport::ViewportCommand::InnerSize(size),
-                                );
-                                self.must_resize = true;
+                                self.apply_window_size(ui.ctx());
                             }
                         }
                     }
