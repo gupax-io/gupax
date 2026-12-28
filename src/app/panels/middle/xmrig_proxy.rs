@@ -16,30 +16,49 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::miscs::DisabledHover;
-use egui::Ui;
+use egui::{TextStyle, Ui};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 
 use log::debug;
 
+use crate::app::panels::lines::next_block;
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
+use crate::app::panels::middle::common::fields::{
+    API_IP, API_PORT, API_TOKEN, BIND_IP, BIND_PORT, POOL_IP, POOL_NAME, POOL_PORT, RIG_ID,
+    text_row,
+};
 use crate::app::panels::middle::common::header_tab::header_tab;
 use crate::app::panels::middle::common::list_poolnode::list_poolnode;
-use crate::app::panels::middle::common::state_edit_field::tls_options;
+use crate::app::panels::middle::common::state_edit_field::tls_row;
+use crate::app::panels::sections::{Columns, Section, row};
 use crate::disk::state::{StartOptionsMode, XmrigProxy};
 use crate::helper::xrig::xmrig_proxy::{ImgProxy, PubXmrigProxyApi};
 use crate::helper::{Helper, Process, ProcessName};
-use crate::miscs::wrapped;
-use crate::regex::{REGEXES, Regexes};
+use crate::miscs::{width_txt, wrapped};
 use crate::utils::constants::{IP_NOT_FOUND, PROXY_IPV6_CHECK, PROXY_PUBLIC_IPV6};
-use crate::{
-    SPACE, START_OPTIONS_HOVER, XMRIG_API_IP, XMRIG_API_PORT, XMRIG_IP, XMRIG_NAME, XMRIG_PORT,
-    XMRIG_PROXY_INPUT, XMRIG_PROXY_REDIRECT, XMRIG_PROXY_URL, XMRIG_RIG,
-};
+use crate::{SPACE, START_OPTIONS_HOVER, XMRIG_PROXY_INPUT, XMRIG_PROXY_REDIRECT, XMRIG_PROXY_URL};
 
 use super::common::list_poolnode::PoolNode;
-use super::common::state_edit_field::StateTextEdit;
-use super::{HELP_STRATUM_IP, HELP_STRATUM_PORT, XMRIG_API_TOKEN};
+
+// A line with an IP address and a note on it, or how to find the address.
+fn address_line(ui: &mut Ui, label: &str, ip: Option<String>, [note, help]: [&str; 2]) {
+    let note = ip.as_ref().map(|_| note).filter(|note| !note.is_empty());
+    let address = ip.unwrap_or_else(|| IP_NOT_FOUND.to_string());
+    let texts = [Some(address.as_str()), note];
+    row(ui, label, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for text in texts.into_iter().flatten() {
+                let text = ui.label(text);
+                if !help.is_empty() {
+                    text.on_hover_text(help);
+                }
+            }
+        });
+    });
+}
+
+const PORT_NOT_REACHABLE: &str = "Proxy port is not reachable from outside the local network";
 
 impl XmrigProxy {
     #[inline(always)] // called once
@@ -91,227 +110,121 @@ impl XmrigProxy {
                 }
             });
             if !self.simple {
-                //---------------------------------------------------------------------------------------------------- Arguments
-                debug!("XMRig-Proxy Tab | Rendering [Arguments]");
-                let default_args_simple =
-                    self.start_options(StartOptionsMode::Simple, stratum_port);
-                let default_args_advanced =
-                    self.start_options(StartOptionsMode::Advanced, stratum_port);
-                start_options_field(
-                    ui,
-                    &mut self.arguments,
-                    &default_args_simple,
-                    &default_args_advanced,
-                    Self::process_name().start_options_hint(),
-                    START_OPTIONS_HOVER,
-                );
+                self.settings(ui, pool_vec, stratum_port);
+            }
+            Section::new("Connect a miner").show(ui, |ui| {
+                ui.label(wrapped(ui, "To connect a miner to this proxy, start xmrig with the option '-o IP:PORT':"));
+                ui.label(wrapped(ui, "If the miner is on the same local network as the proxy, use the local IP.\nIf not, use the public IP. You may have to open xmrig-proxy port in your firewall and or network router."));
                 ui.add_space(SPACE);
-                // ui.style_mut().spacing.icon_width_inner = width / 45.0;
-                // ui.style_mut().spacing.icon_width = width / 35.0;
-                // ui.style_mut().spacing.icon_spacing = space_h;
-                ui.checkbox(
-                    &mut self.redirect_local_xmrig,
-                    "Auto Redirect local Xmrig to Xmrig-Proxy",
-                )
-                .on_hover_text(XMRIG_PROXY_REDIRECT);
-
-                // idea
-                // need to warn the user if local firewall is blocking port
-                // need to warn the user if NAT is blocking port
-                // need to show local ip address
-                // need to show public ip
-
-                ui.add_enabled_ui(self.arguments.is_empty(), |ui| {
-                    debug!("XMRig-Proxy Tab | Rendering [Pool List] elements");
-                    // let width = ui.available_width() - 10.0;
-                    let mut incorrect_input = false; // This will disable [Add/Save] on bad input
-                    // [Pool IP/Port]
-                    ui.horizontal_wrapped(|ui| {
-                        ui.group(|ui| {
-                            // let width = width / 10.0;
-                            ui.vertical(|ui| {
-                                if !self.name_field(ui) {
-                                    incorrect_input = true;
-                                }
-                                if !self.ip_field(ui) {
-                                    incorrect_input = true;
-                                }
-                                if !self.rpc_port_field(ui) {
-                                    incorrect_input = true;
-                                }
-                                // The rig ID is optional.
-                                self.rig_field(ui);
-                            });
-
-                            list_poolnode(
-                                ui,
-                                &mut (
-                                    &mut self.name,
-                                    &mut self.p2pool_ip,
-                                    &mut self.p2pool_port,
-                                    &mut self.rig,
-                                ),
-                                &mut self.selected_pool,
-                                pool_vec,
-                                incorrect_input,
-                            );
-                        });
-                    });
-                    ui.add_space(5.0);
-
-                    debug!("XMRig-Proxy Tab | Rendering [API/BIND] TextEdits");
-                    // [HTTP API IP/Port]
-                    ui.group(|ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.vertical(|ui| {
-                                // HTTP API
-                                self.api_ip_field(ui);
-                                self.api_port_field(ui);
-                                self.api_token_field(ui);
-                                self.stratum_ip_field(ui);
-                                self.stratum_port_field(ui);
-                            });
-
-                            debug!("XMRig-Proxy Tab | Rendering [TLS/Keepalive] buttons");
-                            tls_options(ui, &mut self.tls, &mut self.keepalive);
-                        });
-                    });
+                // The user starts the lookup: it can take some time and contacts a DNS server.
+                if ui.button("refresh ip").clicked() {
+                    Helper::spawn_ip_fetch(helper);
+                }
+                let ip = local_ip.lock().unwrap().map(|ip| ip.to_string());
+                address_line(ui, "Local IP", ip, ["", ""]);
+                let ip = public_ip.lock().unwrap().map(|ip| ip.to_string());
+                address_line(ui, "Public IP", ip, ["", ""]);
+                // The form that the option '-o' of XMRig takes.
+                let ip = public_ip_v6.lock().unwrap().map(|ip| format!("[{ip}]"));
+                let note = ["(can be temporary)", PROXY_PUBLIC_IPV6];
+                address_line(ui, "Public IPv6", ip, note);
+                let (proxy_port, _) = self.current_ports(alive, &proxy_img.lock().unwrap());
+                row(ui, "Proxy port", |ui| ui.label(proxy_port.to_string()));
+                ui.add_space(SPACE);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_enabled_ui(alive, |ui| {
+                        if ui
+                            .button("check if XMRig-Proxy is accessible outside of the local network")
+                            .clicked()
+                        {
+                            Helper::spawn_proxy_port_reachable(helper, proxy_port);
+                        }
+                    })
+                    .response
+                    .on_disabled_hover_text_in_view("Start the proxy to enable this button");
+                    // The result stays on its line when it changes.
+                    next_block(ui, width_txt(ui, PORT_NOT_REACHABLE, &TextStyle::Body));
+                    if alive && *port_reachable.lock().unwrap() {
+                        ui.label("Proxy port is reachable from outside the local network");
+                    } else {
+                        ui.label(PORT_NOT_REACHABLE);
+                    }
                 });
-            }
-        // show instructions to connect miners to the proxy
-        ui.add_space(SPACE);
-        ui.label("Instructions:");
-        ui.label(wrapped(ui, "To connect a miner to this proxy, start xmrig with the option '-o IP:PORT':"));
-        ui.label(wrapped(ui, "If the miner is on the same local network as the proxy, use the local IP.\nIf not, use the public IP. You may have to open xmrig-proxy port in your firewall and or network router."));
-        ui.add_space(SPACE);
-        // local ip and port
-        // public ip (way to hide)
-        // example of startup options for xmrig
-
-        // button to refresh public ip address lookup
-        // Do not fetch public ip automatically since it could take some time depending on the connection and the user might not want to fetch the dns server.
-        if ui.button("refresh ip").clicked() {
-            // fetch ip
-            Helper::spawn_ip_fetch(helper);
-        }
-        ui.label("Local IP: ");
-        if let Some(ip) = *local_ip.lock().unwrap() {
-            ui.label(ip.to_string());
-        } else {
-            ui.label(IP_NOT_FOUND);
-        }
-        ui.label("Public IP: ");
-        if let Some(ip) = *public_ip.lock().unwrap() {
-            ui.label(ip.to_string());
-        } else {
-            ui.label(IP_NOT_FOUND);
-        }
-        ui.label("Public IPv6 (can be temporary): ")
-            .on_hover_text(PROXY_PUBLIC_IPV6);
-        if let Some(ip) = *public_ip_v6.lock().unwrap() {
-            // The form that the option '-o' of XMRig takes.
-            ui.label(format!("[{ip}]")).on_hover_text(PROXY_PUBLIC_IPV6);
-        } else {
-            ui.label(IP_NOT_FOUND);
-        }
-        let (proxy_port, _) = self.current_ports(alive, &proxy_img.lock().unwrap());
-        ui.label(format!("PORT of xmrig-proxy: {proxy_port}"));
-
-        ui.add_enabled_ui(alive, |ui| {
-            if ui
-                .button("check if XMRig-Proxy is accessible outside of the local network")
-                .clicked()
-            {
-                // check port
-                Helper::spawn_proxy_port_reachable(helper, proxy_port);
-            }
-        })
-        .response
-        .on_disabled_hover_text_in_view("Start the proxy to enable this button");
-        if alive && *port_reachable.lock().unwrap() {
-            ui.label("Proxy port is reachable from outside the local network");
-        } else {
-            ui.label("Proxy port is not reachable from outside the local network");
-        }
-        if public_ip_v6.lock().unwrap().is_some() {
-            let listens = if alive && *port_reachable_v6.lock().unwrap() {
-                "Proxy listens on the public IPv6 address"
-            } else {
-                "Proxy does not listen on the public IPv6 address"
-            };
-            ui.label(listens).on_hover_text(PROXY_IPV6_CHECK);
-        }
+                if public_ip_v6.lock().unwrap().is_some() {
+                    let listens = if alive && *port_reachable_v6.lock().unwrap() {
+                        "Proxy listens on the public IPv6 address"
+                    } else {
+                        "Proxy does not listen on the public IPv6 address"
+                    };
+                    ui.label(listens).on_hover_text(PROXY_IPV6_CHECK);
+                }
+            });
         });
     }
 
-    fn name_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" Name      ")
-            .max_ch(30)
-            .help_msg(XMRIG_NAME)
-            .validations(&[|x| x.trim() == x])
-            .build(ui, &mut self.name)
+    fn settings(&mut self, ui: &mut Ui, pool_vec: &mut Vec<(String, PoolNode)>, stratum_port: u16) {
+        debug!("XMRig-Proxy Tab | Rendering [Arguments]");
+        let default_args_simple = self.start_options(StartOptionsMode::Simple, stratum_port);
+        let default_args_advanced = self.start_options(StartOptionsMode::Advanced, stratum_port);
+        start_options_field(
+            ui,
+            &mut self.arguments,
+            &default_args_simple,
+            &default_args_advanced,
+            Self::process_name().start_options_hint(),
+            START_OPTIONS_HOVER,
+        );
+        let settings_used = self.arguments.is_empty();
+        let subject = |title| Section::new(title).enabled(settings_used);
+        let mut columns = Columns::new(ui);
+        columns.section(0, Section::new("Miners"), |ui| {
+            ui.checkbox(
+                &mut self.redirect_local_xmrig,
+                "Auto Redirect local Xmrig to Xmrig-Proxy",
+            )
+            .on_hover_text(XMRIG_PROXY_REDIRECT);
+
+            // idea
+            // need to warn the user if local firewall is blocking port
+            // need to warn the user if NAT is blocking port
+            // need to show local ip address
+            // need to show public ip
+
+            debug!("XMRig-Proxy Tab | Rendering [BIND] TextEdits");
+            ui.add_enabled_ui(settings_used, |ui| {
+                text_row(ui, "Bind IP", BIND_IP, &mut self.ip);
+                text_row(ui, "Bind port", BIND_PORT, &mut self.port);
+            });
+        });
+        debug!("XMRig-Proxy Tab | Rendering [Pool List] elements");
+        columns.section(1, subject("Pool"), |ui| self.pool(ui, pool_vec));
+        debug!("XMRig-Proxy Tab | Rendering [API] TextEdits");
+        columns.section(0, subject("HTTP API"), |ui| {
+            text_row(ui, "IP", API_IP, &mut self.api_ip);
+            text_row(ui, "Port", API_PORT, &mut self.api_port);
+            text_row(ui, "Token", API_TOKEN, &mut self.token);
+        });
+        columns.end(ui);
     }
-    fn rpc_port_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" PORT      ")
-            .max_ch(5)
-            .help_msg(XMRIG_PORT)
-            .validations(&[|x| REGEXES.port.is_match(x)])
-            .build(ui, &mut self.p2pool_port)
-    }
-    fn ip_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" IP        ")
-            .max_ch(255)
-            .help_msg(XMRIG_IP)
-            .validations(&[Regexes::host_ok])
-            .build(ui, &mut self.p2pool_ip)
-    }
-    fn rig_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" RIG ID    ")
-            .max_ch(30)
-            .help_msg(XMRIG_RIG)
-            .build(ui, &mut self.rig)
-    }
-    fn api_ip_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" API IP    ")
-            .max_ch(255)
-            .help_msg(XMRIG_API_IP)
-            .validations(&[Regexes::api_ip_ok])
-            .build(ui, &mut self.api_ip)
-    }
-    fn api_port_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" API PORT  ")
-            .max_ch(5)
-            .help_msg(XMRIG_API_PORT)
-            .validations(&[|x| REGEXES.port.is_match(x)])
-            .build(ui, &mut self.api_port)
-    }
-    fn api_token_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" API TOKEN ")
-            .max_ch(255)
-            .help_msg(XMRIG_API_TOKEN)
-            .build(ui, &mut self.token)
-    }
-    fn stratum_ip_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" BIND IP   ")
-            .max_ch(255)
-            .help_msg(HELP_STRATUM_IP)
-            .validations(&[Regexes::proxy_bind_ip_ok])
-            .build(ui, &mut self.ip)
-    }
-    fn stratum_port_field(&mut self, ui: &mut Ui) -> bool {
-        StateTextEdit::new(ui)
-            .description(" BIND PORT ")
-            .max_ch(5)
-            .help_msg(HELP_STRATUM_PORT)
-            .validations(&[|x| REGEXES.port.is_match(x)])
-            .build(ui, &mut self.port)
+
+    fn pool(&mut self, ui: &mut Ui, pool_vec: &mut Vec<(String, PoolNode)>) {
+        // The rig ID is optional.
+        let valid = POOL_NAME.is_valid(&self.name)
+            && POOL_IP.is_valid(&self.p2pool_ip)
+            && POOL_PORT.is_valid(&self.p2pool_port);
+        let current = &mut (
+            &mut self.name,
+            &mut self.p2pool_ip,
+            &mut self.p2pool_port,
+            &mut self.rig,
+        );
+        let selected = &mut self.selected_pool;
+        list_poolnode(ui, "Saved pools", current, selected, pool_vec, !valid);
+        text_row(ui, "Name", POOL_NAME, &mut self.name);
+        text_row(ui, "IP", POOL_IP, &mut self.p2pool_ip);
+        text_row(ui, "Port", POOL_PORT, &mut self.p2pool_port);
+        text_row(ui, "Rig ID", RIG_ID, &mut self.rig);
+        debug!("XMRig-Proxy Tab | Rendering [TLS/Keepalive] buttons");
+        tls_row(ui, &mut self.tls, &mut self.keepalive);
     }
 }

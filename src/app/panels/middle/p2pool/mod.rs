@@ -1,5 +1,7 @@
 use crate::app::BackupNodes;
 use crate::app::panels::middle::common::console::{console, input_args_field, start_options_field};
+use crate::app::panels::middle::common::fields::{MONERO_ADDRESS, wide_text_row};
+use crate::app::panels::sections::Section;
 use crate::app::submenu_enum::SubmenuP2pool;
 use crate::disk::state::{P2pool, StartOptionsMode, State};
 use crate::helper::crawler::Crawler;
@@ -108,11 +110,9 @@ impl P2pool {
                 );
             }
             debug!("P2Pool Tab | Rendering [Address]");
-            crate::app::panels::middle::common::state_edit_field::monero_address_field(
-                &mut self.address,
-                ui,
-                P2POOL_ADDRESS,
-            );
+            Section::new("Payout").show(ui, |ui| {
+                wide_text_row(ui, "Monero address", MONERO_ADDRESS, &mut self.address);
+            });
             match self.submenu {
                 SubmenuP2pool::Simple => self.simple(ui, crawler, backup_nodes),
                 SubmenuP2pool::Advanced => {

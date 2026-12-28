@@ -19,11 +19,15 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use crate::app::BackupNodes;
-use crate::app::panels::middle::p2pool::crawler::warning_should_run_local_node;
+use crate::app::panels::lines::{next_block, width_button};
+use crate::app::panels::middle::p2pool::crawler::{
+    STOP_CRAWLING, crawl_progress, warning_should_run_local_node,
+};
+use crate::app::panels::sections::Section;
 use crate::constants::*;
 use crate::disk::state::P2pool;
 use crate::helper::crawler::Crawler;
-use egui::Ui;
+use egui::{TextStyle, Ui};
 
 impl P2pool {
     pub(super) fn simple(
@@ -32,16 +36,18 @@ impl P2pool {
         crawler: &Arc<Mutex<Crawler>>,
         backup_hosts: BackupNodes,
     ) {
-        ui.vertical_centered(|ui|{
-            ui.add_space(SPACE);
-            ui.checkbox(&mut self.local_node, P2POOL_USE_LOCAL_NODE_BUTTON).on_hover_text("If checked (recommended), p2pool will start trying to use the local node.\nThe local node can be started from or without Gupax, as long as it is p2pool capable.\nCheck the Node tab to start a local node.\n\nIf unchecked (default), p2pool will attempt to find and use a remote node by crawling the network.");
-        });
-
-        ui.add_space(SPACE * 2.0);
-        // if checked, use only local node
-        // if unchecked, enable button for crawling
-        ui.add_enabled_ui(!self.local_node, |ui| {
-            self.crawl_button(crawler, backup_hosts, ui);
+        Section::new("Monero node").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.local_node, P2POOL_USE_LOCAL_NODE_BUTTON).on_hover_text("If checked (recommended), p2pool will start trying to use the local node.\nThe local node can be started from or without Gupax, as long as it is p2pool capable.\nCheck the Node tab to start a local node.\n\nIf unchecked (default), p2pool will attempt to find and use a remote node by crawling the network.");
+                // The button stays on its line when its text changes for a search.
+                next_block(ui, width_button(ui, STOP_CRAWLING, &TextStyle::Body));
+                // if checked, use only local node
+                // if unchecked, enable button for crawling
+                ui.add_enabled_ui(!self.local_node, |ui| {
+                    self.crawl_button(crawler, backup_hosts, ui);
+                });
+            });
+            ui.add_enabled_ui(!self.local_node, |ui| crawl_progress(crawler, ui));
         });
         warning_should_run_local_node(ui);
     }
