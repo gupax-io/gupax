@@ -234,79 +234,51 @@ impl crate::disk::state::Xvb {
                     .color(ORANGE)));
                 });
         }
-            // private stats
             ui.add_space(SPACE);
-            ui.add_enabled_ui(is_alive, |ui| {
-                let api = &api.lock().unwrap();
-                let priv_stats = &api.stats_priv;
-                let current_node = &api.current_pool;
-                let style_height = ui.text_style_height(&TextStyle::Body);
-
-        let width_column = ui.text_style_height(&TextStyle::Body) * 12.0;
-        let height_column = 0.0;
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            ui.horizontal_wrapped(|ui| {
-                    // Failures
-                    stat_box(ui, true, XVB_FAILURE_FIELD, &priv_stats.fails.to_string(), height_column);
-                    stat_box(ui, true, XVB_DONATED_1H_FIELD,
-                                        &[
-                                            Float::from_3((priv_stats.donor_1hr_avg / 1000.0) as f64).to_string(),
-                                            " kH/s".to_string(),
-                                        ]
-                                        .concat()
-                        ,  height_column);
-                    stat_box(ui, true, XVB_DONATED_24H_FIELD,
-                                        &[
-                                            Float::from_3((priv_stats.donor_24hr_avg / 1000.0) as f64).to_string(),
-                                            " kH/s".to_string(),
-                                        ]
-                                        .concat()
-                        ,  height_column);
-                                 let round = match &priv_stats.round_participate {
-                        Some(r) => r.to_string(),
-                        None => "None".to_string(),
-                    };
-                    stat_box(ui, priv_stats.round_participate.is_some(), XVB_ROUND_TYPE_FIELD, &round, height_column)
-                                .on_disabled_hover_text_in_view("You do not yet have a share in the PPLNS Window.",
-                                );
-                    stat_box(ui, true, XVB_WINNER_FIELD,
-if priv_stats.win_current {
-                                        "You are Winning the round !"
-                                    } else {
-                                        "You are not the winner"
-                                    }
-                        , height_column);
-                });
-                    ui.vertical(|ui| {
-                        ui.group(|ui| {
-                            ui.set_width(width_column);
-                            ui.set_height(height_column);
-                            ui.vertical_centered(|ui| {
-                                ui.spacing_mut().item_spacing = [style_height / 2.0, style_height / 2.0].into();
-                                ui.add_space(SPACE);
-                                    ui.label(XVB_MINING_ON_FIELD)
-                                        .on_hover_text_at_pointer(&priv_stats.msg_indicator);
-                                    ui.label(
-                                        current_node
-                                            .as_ref()
-                                            .map_or("No where".to_string(), |n| n.to_string()),
-                                    )
-                                    .on_hover_text_at_pointer(&priv_stats.msg_indicator);
-                                    ui.label(Uptime::from(priv_stats.time_switch_pool).to_string())
-                                        .on_hover_text_at_pointer(&priv_stats.msg_indicator)
-                                })
-                            });
-                    })
-                        .response
-                        .on_disabled_hover_text_in_view("Algorithm is not running.");
-                // indicators
-                    })
+        ui.add_enabled_ui(is_alive, |ui| statistics(ui, &api.lock().unwrap()));
                 });
                     // currently mining on
                 });
     }
 }
 const WATCH_SIDECHAIN: &str = "Watch P2Pool Sidechain HR";
+
+fn statistics(ui: &mut Ui, api: &PubXvbApi) {
+    let stats = &api.stats_priv;
+    let donated = |average: f32| format!("{} kH/s", Float::from_3((average / 1000.0).into()));
+    let failures = stats.fails.to_string();
+    let (hour, day) = (donated(stats.donor_1hr_avg), donated(stats.donor_24hr_avg));
+    let round = stats.round_participate.as_ref();
+    let round_name = round.map_or("None".to_string(), |round| round.to_string());
+    let winner = if stats.win_current {
+        "You are Winning the round !"
+    } else {
+        "You are not the winner"
+    };
+    let pool = api.current_pool.as_ref();
+    let pool = pool.map_or("No where".to_string(), |pool| pool.to_string());
+    let time = Uptime::from(stats.time_switch_pool).to_string();
+    let boxes = vec![
+        StatBox::new(vec![XVB_FAILURE_FIELD, &failures]),
+        StatBox::new(vec![XVB_DONATED_1H_FIELD, &hour]),
+        StatBox::new(vec![XVB_DONATED_24H_FIELD, &day]),
+        StatBox {
+            enabled: round.is_some(),
+            disabled_help: "You do not yet have a share in the PPLNS Window.",
+            ..StatBox::new(vec![XVB_ROUND_TYPE_FIELD, &round_name])
+        },
+        StatBox::new(vec![XVB_WINNER_FIELD, winner]),
+        StatBox {
+            help: &stats.msg_indicator,
+            disabled_help: "Algorithm is not running.",
+            ..StatBox::new(vec![XVB_MINING_ON_FIELD, &pool, &time])
+        },
+    ];
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    let boxes = boxes.into_iter().map(|stat| (stat.least_width(ui), stat));
+    let boxes = boxes.collect();
+    item_lines(ui, boxes, |ui, width, stat| stat.show(ui, width));
+}
 
 // The unit and the amount of a manual mode, on one line. Returns whether the user changed one of
 // them.
@@ -345,29 +317,51 @@ fn manual_amount(
     .inner
 }
 
-fn stat_box(
-    ui: &mut Ui,
+// A box with centered `lines`, which show `help` on hover.
+struct StatBox<'a> {
+    lines: Vec<&'a str>,
     enabled: bool,
-    title: &str,
-    value: &str,
-    column_height: f32,
-) -> egui::Response {
-    let texts = [title, value].map(|text| width_txt(ui, text, &TextStyle::Body));
-    let width = texts[0].max(texts[1]) + ui.spacing().item_spacing.x * 2.0;
-    next_block(ui, width + group_margin(ui));
-    let stat = ui.vertical(|ui| {
-        ui.add_enabled_ui(enabled, |ui| {
+    help: &'a str,
+    disabled_help: &'a str,
+}
+
+impl<'a> StatBox<'a> {
+    fn new(lines: Vec<&'a str>) -> Self {
+        Self {
+            lines,
+            enabled: true,
+            help: "",
+            disabled_help: "",
+        }
+    }
+
+    fn least_width(&self, ui: &Ui) -> f32 {
+        let lines = self.lines.iter();
+        let widths = lines.map(|line| width_txt(ui, line, &TextStyle::Body));
+        widths.fold(0.0, f32::max) + ui.spacing().item_spacing.x * 2.0 + group_margin(ui)
+    }
+
+    // Every box is as high as one of three lines.
+    fn show(self, ui: &mut Ui, width: f32) {
+        let line = ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y;
+        let stat = ui.add_enabled_ui(self.enabled, |ui| {
             ui.group(|ui| {
-                ui.set_width(width);
-                ui.set_height(column_height);
+                ui.set_width(width - group_margin(ui));
+                ui.set_height(line * 3.0 + SPACE * 2.0);
                 ui.vertical_centered(|ui| {
-                    ui.add_space(SPACE * 3.0);
-                    ui.label(title);
-                    ui.label(value);
-                    ui.add_space(SPACE);
+                    ui.add_space(SPACE + line * (3 - self.lines.len()) as f32 / 2.0);
+                    for line in self.lines {
+                        let line = ui.label(line);
+                        if !self.help.is_empty() {
+                            line.on_hover_text_at_pointer(self.help);
+                        }
+                    }
                 });
             });
-        })
-    });
-    stat.inner.response
+        });
+        if !self.disabled_help.is_empty() {
+            stat.response
+                .on_disabled_hover_text_in_view(self.disabled_help);
+        }
+    }
 }
