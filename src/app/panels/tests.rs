@@ -28,6 +28,7 @@ use crate::components::node::RemoteNode;
 use crate::disk::node::Node;
 use crate::disk::state::{AutoStart, GupaxTheme, Notification};
 use crate::helper::ProcessName;
+use crate::helper::ProcessSignal;
 use crate::helper::ProcessState;
 use crate::helper::xvb::algorithm::{ManualDonationLevel, ManualDonationMetric};
 use crate::helper::xvb::algorithm::{XvbMode, XvbModeChoice};
@@ -3099,6 +3100,64 @@ fn app_with_p2pool_alive() -> App {
     let app = app_on(Tab::P2pool);
     app.p2pool.lock().unwrap().state = ProcessState::Alive;
     app
+}
+
+// P2Pool ready to start with a local node that is stopped. Its start ends with a message about
+// that node, or about a P2Pool that runs on this machine.
+fn app_with_p2pool_ready(dir: &std::path::Path) -> App {
+    let mut app = app_on(Tab::P2pool);
+    let path = dir.join(ProcessName::P2pool.binary_name());
+    std::fs::write(&path, "").unwrap();
+    #[cfg(unix)]
+    crate::disk::set_unix_750_perms(&path).unwrap();
+    app.state.gupax.p2pool_path = path.to_str().unwrap().to_owned();
+    app.state.p2pool.local_node = true;
+    app.state.p2pool.address = "44hintoFpuo3ugKfcqJvh5BmrsTRpnTasJmetKC4VXCt6QDtbHVuixdTtsm6Ptp7Y8haXnJ6j8Gj2dra8CKy5ewz7Vi9CYW".to_owned();
+    app
+}
+
+#[test]
+fn stop_button_stops_the_process() {
+    let mut app = app_with_p2pool_alive();
+    click_bar_button(&mut app, "⏹");
+    assert_eq!(app.p2pool.lock().unwrap().signal, ProcessSignal::Stop);
+}
+
+#[test]
+fn stop_key_stops_the_process() {
+    let mut app = app_with_p2pool_alive();
+    Screen::bottom_bar_on_key(&mut app, KeyPressed::Down);
+    assert_eq!(app.p2pool.lock().unwrap().signal, ProcessSignal::Stop);
+}
+
+#[test]
+fn restart_button_restarts_the_process() {
+    let mut app = app_with_p2pool_alive();
+    click_bar_button(&mut app, "⟲");
+    assert_eq!(app.p2pool.lock().unwrap().signal, ProcessSignal::Restart);
+}
+
+#[test]
+fn restart_key_restarts_the_process() {
+    let mut app = app_with_p2pool_alive();
+    Screen::bottom_bar_on_key(&mut app, KeyPressed::Up);
+    assert_eq!(app.p2pool.lock().unwrap().signal, ProcessSignal::Restart);
+}
+
+#[test]
+fn start_button_tries_to_start_the_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_p2pool_ready(dir.path());
+    click_bar_button(&mut app, "▶");
+    assert!(app.error_state.error);
+}
+
+#[test]
+fn start_key_tries_to_start_the_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_p2pool_ready(dir.path());
+    Screen::bottom_bar_on_key(&mut app, KeyPressed::Up);
+    assert!(app.error_state.error);
 }
 
 #[test]
