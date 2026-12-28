@@ -83,6 +83,32 @@ fn app_with_changelog(notes: &str) -> App {
 }
 
 #[test]
+fn version_list_stands_between_the_buttons_that_use_it() {
+    let spaces = [DEFAULT.x, SMALLEST.x].map(|width| {
+        let mut app = app_on_settings(SubmenuGupax::Updates);
+        let versions = release("pre-release-v4.16", "");
+        let version = versions.tag_name.clone();
+        app.update.lock().unwrap().gupax_versions.push(versions);
+        *app.state
+            .gupax
+            .updates
+            .selected_version_by_name_mut("gupax") = version;
+        let screen = Screen::drawn(&mut app, vec2(width, LARGEST.y), draw_page);
+        assert!(!screen.page_scrolls_sideways());
+        // The buttons of Gupax, the first program.
+        let [refresh, update] = ["Refresh", "Update"].map(|name| {
+            let buttons = screen.named(&[name]).into_iter().map(|button| button.2);
+            buttons.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap()
+        });
+        let list = screen.of_role(Role::ComboBox)[0].2;
+        let [first, second, third] = [refresh, list, update].map(|place| place.top().round());
+        assert_eq!([second, third], [first; 2]);
+        [list.left() - refresh.right(), update.left() - list.right()]
+    });
+    assert_eq!(spaces, [[8.0; 2]; 2]);
+}
+
+#[test]
 fn changelog_lines_hold_70_characters_at_most() {
     let app = app_with_changelog(&"A long changelog paragraph. ".repeat(10));
     assert_eq!(tab_long_lines(app), [] as [String; 0]);
