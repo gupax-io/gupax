@@ -1,0 +1,942 @@
+// Gupax
+//
+// Copyright (c) 2024-2025 Cyrix126
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+use crate::app::App;
+use crate::app::Tab;
+use crate::app::click_on;
+use crate::app::eframe_impl::ProcessStatesGui;
+use crate::app::keys::KeyPressed;
+use crate::app::submenu_enum::{SubmenuGupax, SubmenuP2pool, SubmenuStatus};
+use crate::disk::node::Node;
+use crate::helper::ProcessName;
+use crate::helper::ProcessState;
+use crate::inits::{init_passes, init_text_styles};
+use crate::utils::errors::{ErrorButtons, ErrorFerris};
+use crate::{APP_MAX_HEIGHT, APP_MAX_SCALE, APP_MAX_WIDTH};
+use egui::Pos2;
+use egui::accesskit::{Role, TreeUpdate};
+use egui::{Context, RawInput, Rect, Shape, Ui, Vec2, pos2, vec2};
+use std::time::Instant;
+
+#[cfg(not(feature = "distro"))]
+mod not_distro;
+
+pub const SMALLEST: Vec2 = vec2(crate::APP_MIN_WIDTH, crate::APP_MIN_HEIGHT);
+pub const DEFAULT: Vec2 = vec2(crate::APP_DEFAULT_WIDTH, crate::APP_DEFAULT_HEIGHT);
+// The title bar and a desktop panel take 70 points of the screen.
+const MAXIMIZED_1366X768: Vec2 = vec2(1366.0, 698.0);
+
+// The role, the text and the place of a widget.
+type Widget = (Role, String, Rect);
+
+struct Screen {
+    window: Rect,
+    // Space the panels took. The part past the window is out of reach.
+    taken: Rect,
+    widgets: Vec<Widget>,
+    // Vertical lines, the separators of the bars.
+    separators: Vec<[Pos2; 2]>,
+    // Rectangles with a border.
+    frames: Vec<Rect>,
+    // Rectangles painted with a visible color.
+    fills: Vec<Rect>,
+    // Lines of the texts that the user cannot edit.
+    lines: Vec<String>,
+    disabled: Vec<String>,
+    // Passes of the last frame.
+    passes: usize,
+    // The last frame asks for another one at once.
+    repaints: bool,
+}
+
+// The context of the screen tests, set up as the app sets up its own.
+pub fn context() -> Context {
+    let ctx = Context::default();
+    ctx.enable_accesskit();
+    egui_extras::install_image_loaders(&ctx);
+    init_passes(&ctx);
+    init_text_styles(&ctx, 1.0);
+    // Sizes settle at once: animations take no time.
+    ctx.all_styles_mut(|style| style.animation_time = 0.0);
+    ctx.options_mut(|options| options.warn_on_id_clash = true);
+    ctx
+}
+
+// The number of the frame being drawn, from 1.
+fn frame(ui: &Ui) -> usize {
+    ui.ctx().cumulative_frame_nr() as usize + 1
+}
+
+fn key_pass(ui: &Ui) -> bool {
+    frame(ui) == 3 && ui.ctx().current_pass_index() == 0
+}
+
+fn key_in(ui: &Ui, key: &KeyPressed) -> KeyPressed {
+    if key_pass(ui) {
+        key.clone()
+    } else {
+        KeyPressed::None
+    }
+}
+
+fn draw_question(app: &mut App, ui: &mut Ui) {
+    let states = ProcessStatesGui::new(app);
+    app.quit_error_panel(ui, &states, &KeyPressed::None);
+}
+
+fn draw_page(app: &mut App, ui: &mut Ui) {
+    let states = ProcessStatesGui::new(app);
+    app.middle_panel(ui, KeyPressed::None, &states);
+}
+
+// The page between the top and bottom bars.
+fn draw_tab(app: &mut App, ui: &mut Ui) {
+    let states = ProcessStatesGui::new(app);
+    app.top_panel(ui);
+    app.bottom_panel(ui, &KeyPressed::None, false, &states);
+    app.middle_panel(ui, KeyPressed::None, &states);
+}
+
+fn draw_question_or_tab(app: &mut App, ui: &mut Ui, key: &KeyPressed) {
+    if !app.error_state.error {
+        return draw_tab(app, ui);
+    }
+    let states = ProcessStatesGui::new(app);
+    app.quit_error_panel(ui, &states, key);
+}
+
+fn draw_frame(
+    ctx: &Context,
+    size: Vec2,
+    events: Vec<egui::Event>,
+    panels: impl FnMut(&mut Ui),
+) -> TreeUpdate {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+        events,
+        ..Default::default()
+    };
+    draw_input(ctx, input, panels)
+}
+
+fn draw_input(ctx: &Context, input: RawInput, panels: impl FnMut(&mut Ui)) -> TreeUpdate {
+    let mut output = ctx.run_ui(input, panels);
+    let tree = output.platform_output.accesskit_update.take().unwrap();
+    output.drop_without_applying_deltas();
+    tree
+}
+
+// The frame of a window of `size` that comes a second after the last one.
+fn draw_later(ctx: &Context, size: Vec2, mut panels: impl FnMut(&mut Ui)) -> TreeUpdate {
+    let mut quarter = || {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+            time: Some(ctx.input(|input| input.time) + 0.25),
+            ..Default::default()
+        };
+        draw_input(ctx, input, &mut panels)
+    };
+    (0..3).for_each(|_| drop(quarter()));
+    quarter()
+}
+
+// The frame where the button `name` of `panels` is clicked, in the default window.
+fn click(app: &mut App, name: &str, mut panels: impl FnMut(&mut App, &mut Ui)) -> TreeUpdate {
+    let ctx = context();
+    let tree = draw_frame(&ctx, DEFAULT, vec![], |ui| panels(app, ui));
+    let click = click_on(&tree, name);
+    draw_frame(&ctx, DEFAULT, vec![click], |ui| panels(app, ui))
+}
+impl Screen {
+    fn drawn(app: &mut App, size: Vec2, panels: impl FnMut(&mut App, &mut Ui)) -> Self {
+        // Sizes settle after the first frames.
+        Self::drawn_over(3, app, size, panels)
+    }
+
+    // The last of `frames` frames.
+    fn drawn_over(
+        frames: usize,
+        app: &mut App,
+        size: Vec2,
+        mut panels: impl FnMut(&mut App, &mut Ui),
+    ) -> Self {
+        let ctx = context();
+        let window = Rect::from_min_size(pos2(0.0, 0.0), size);
+        let mut screen = Self {
+            window,
+            taken: Rect::NOTHING,
+            widgets: vec![],
+            separators: vec![],
+            frames: vec![],
+            fills: vec![],
+            lines: vec![],
+            disabled: vec![],
+            passes: 0,
+            repaints: false,
+        };
+        for _ in 0..frames {
+            let input = RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                panels(app, ui);
+                // The root rect ends at the window. The part of a bar outside it is added here.
+                let bar = |id| egui::PanelState::load(ui.ctx(), id);
+                let bars = ["top", "question_buttons"].map(egui::Id::new).into_iter();
+                let bars = bars.filter_map(bar).map(|bar| bar.outer_rect);
+                screen.taken = bars.fold(ui.min_rect(), Rect::union);
+            });
+            let update = output.platform_output.accesskit_update.take().unwrap();
+            // egui paints a message over two widgets that share an id.
+            let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            });
+            let shared_ids: Vec<String> = texts.filter(|text| text.starts_with("🔥")).collect();
+            screen.passes = output.platform_output.num_completed_passes;
+            let root = &output.viewport_output[&egui::ViewportId::ROOT];
+            screen.repaints = root.repaint_delay.is_zero();
+            let mut painted: Vec<_> = output.shapes.drain(..).map(|c| c.shape).collect();
+            screen.separators.clear();
+            screen.frames.clear();
+            screen.fills.clear();
+            while let Some(shape) = painted.pop() {
+                match shape {
+                    Shape::Vec(shapes) => painted.extend(shapes),
+                    Shape::LineSegment { points, .. } if points[0].x == points[1].x => {
+                        screen.separators.push(points)
+                    }
+                    Shape::Rect(rect) => {
+                        let bordered = rect.stroke.width > 0.0;
+                        screen.frames.extend(bordered.then_some(rect.rect));
+                        let filled = rect.fill.a() > 0;
+                        screen.fills.extend(filled.then_some(rect.rect));
+                    }
+                    _ => {}
+                }
+            }
+            output.drop_without_applying_deltas();
+            assert_eq!(shared_ids, <[String; 0]>::default());
+            let widget = |node: &egui::accesskit::Node| {
+                let b = node.bounds()?;
+                let rect = Rect::from_min_max(
+                    pos2(b.x0 as f32, b.y0 as f32),
+                    pos2(b.x1 as f32, b.y1 as f32),
+                );
+                let text = node.label().or(node.value()).unwrap_or_default();
+                Some((node.role(), text.to_owned(), rect))
+            };
+            screen.widgets = update.nodes.iter().filter_map(|(_, n)| widget(n)).collect();
+            let disabled = update.nodes.iter().filter(|(_, n)| n.is_disabled());
+            let disabled = disabled.filter_map(|(_, n)| widget(n));
+            screen.disabled = disabled.map(|w| w.1).collect();
+            screen.disabled.sort_unstable();
+            let field = |node: &&(egui::accesskit::NodeId, egui::accesskit::Node)| {
+                matches!(node.1.role(), Role::TextInput | Role::MultilineTextInput)
+            };
+            let fields = update.nodes.iter().filter(field);
+            let in_fields: Vec<_> = fields.flat_map(|(_, n)| n.children().to_vec()).collect();
+            let line = |(id, node): &(egui::accesskit::NodeId, egui::accesskit::Node)| {
+                let shown = node.role() == Role::TextRun && !in_fields.contains(id);
+                let text = node.value().unwrap_or_default().trim_end_matches('\n');
+                shown.then(|| text.to_owned())
+            };
+            screen.lines = update.nodes.iter().filter_map(line).collect();
+        }
+        screen
+    }
+
+    fn question(app: &mut App, size: Vec2) -> Self {
+        Self::drawn(app, size, draw_question)
+    }
+
+    // The first frame of the quit question, after two frames of a debug screen.
+    fn quit_question_after_a_debug_screen() -> Self {
+        let mut app = app();
+        app.error_state
+            .set("Debug", ErrorFerris::Cute, ErrorButtons::Debug);
+        Self::drawn(&mut app, SMALLEST, |app, ui| {
+            if key_pass(ui) {
+                app.error_state.reset();
+                app.ask_quit_confirmation();
+            }
+            draw_question(app, ui);
+        })
+    }
+
+    // The frame where Escape answers the quit question, asked before the tabs were ever
+    // drawn. The tabs replace the question in that frame.
+    fn quit_question_after_escape() -> Self {
+        let mut app = app();
+        app.ask_quit_confirmation();
+        Self::drawn(&mut app, SMALLEST, |app, ui| {
+            let key = key_in(ui, &KeyPressed::Esc);
+            draw_question_or_tab(app, ui, &key);
+        })
+    }
+
+    // What `next` draws after the user scrolled `first` down. The scroll is in the second
+    // frame: a scroll area knows its length from then on.
+    fn after_scrolled(
+        app: &mut App,
+        mut first: impl FnMut(&mut App, &mut Ui),
+        mut next: impl FnMut(&mut App, &mut Ui),
+    ) -> Self {
+        Self::drawn_over(5, app, SMALLEST, |app, ui| {
+            if frame(ui) > 2 {
+                return next(app, ui);
+            }
+            if frame(ui) == 2 {
+                let at_once = egui::style::ScrollAnimation::none();
+                ui.scroll_with_delta_animation(vec2(0.0, -200.0), at_once);
+            }
+            first(app, ui);
+        })
+    }
+
+    // The tab of `app` after it was scrolled down, then replaced by the quit question for
+    // `question_frames` frames.
+    fn scrolled_page(app: &mut App, question_frames: usize) -> Self {
+        Self::after_scrolled(app, draw_page, |app, ui| {
+            // The first two frames scroll the page.
+            if frame(ui) > 2 + question_frames {
+                return draw_page(app, ui);
+            }
+            app.ask_quit_confirmation();
+            draw_question(app, ui);
+            app.error_state.reset();
+        })
+    }
+
+    // `page` in the central panel of a window `size`, twelve frames after a window `first`.
+    fn page_resized(first: Vec2, size: Vec2, page: impl Fn(&mut Ui)) -> Self {
+        Self::drawn_over(24, &mut app(), first.max(size), |_, ui| {
+            let sizes = [size, first];
+            ui.set_max_size(sizes[usize::from(frame(ui) <= 12)]);
+            super::page_panel(ui, "page", &page);
+        })
+    }
+
+    fn page(size: Vec2, page: impl Fn(&mut Ui)) -> Self {
+        Self::page_resized(size, size, page)
+    }
+
+    fn tab(app: &mut App, size: Vec2) -> Self {
+        Self::drawn(app, size, draw_tab)
+    }
+
+    fn inside(&self, rect: Rect) -> bool {
+        self.window.expand(0.5).contains_rect(rect)
+    }
+
+    // Width and height out of reach, in points.
+    fn out_of_reach(&self) -> (i32, i32) {
+        let before = self.window.min - self.taken.min;
+        let past = (self.taken.max - self.window.max).max(before);
+        let past = past.max(Vec2::ZERO);
+        (past.x.round() as i32, past.y.round() as i32)
+    }
+
+    fn of_role(&self, role: Role) -> Vec<&Widget> {
+        self.widgets.iter().filter(|w| w.0 == role).collect()
+    }
+
+    fn named(&self, names: &[&str]) -> Vec<&Widget> {
+        let named = |w: &&Widget| names.contains(&w.1.as_str());
+        self.widgets.iter().filter(named).collect()
+    }
+
+    // Texts of the `widgets` that go past an edge of the window.
+    fn cut_of<'a>(&self, widgets: &[&'a Widget]) -> Vec<&'a str> {
+        let cut = widgets.iter().filter(|w| !self.inside(w.2));
+        cut.map(|w| w.1.as_str()).collect()
+    }
+
+    // Checks that `count` buttons are shown whole and that the rest is within reach.
+    #[track_caller]
+    fn assert_buttons(&self, count: usize) {
+        let buttons = self.of_role(Role::Button);
+        assert_eq!(buttons.len(), count);
+        assert_eq!(self.cut_of(&buttons), [] as [&str; 0]);
+        assert_eq!(self.out_of_reach(), (0, 0));
+    }
+
+    fn scroll_bars(&self) -> usize {
+        self.of_role(Role::ScrollBar).len()
+    }
+
+    fn scroll_bar(&self) -> Rect {
+        self.of_role(Role::ScrollBar)[0].2
+    }
+
+    // Top of the highest widget that scrolls with the page.
+    fn content_top(&self) -> f32 {
+        let content = self.widgets.iter().filter(|w| w.0 != Role::ScrollBar);
+        content.map(|w| w.2.top()).fold(f32::INFINITY, f32::min)
+    }
+
+    fn lines_in(&self, text: &str) -> usize {
+        let part = |line: &&String| !line.trim().is_empty() && text.contains(line.trim());
+        self.lines.iter().filter(part).count()
+    }
+}
+
+pub fn app() -> App {
+    App::in_memory(Instant::now(), sysinfo::System::new(), vec![])
+}
+
+fn quit_question(size: Vec2) -> Screen {
+    let mut app = app();
+    app.ask_quit_confirmation();
+    Screen::question(&mut app, size)
+}
+
+fn message(text: &str, buttons: ErrorButtons, size: Vec2) -> Screen {
+    let mut app = app();
+    app.error_state.set(text, ErrorFerris::Error, buttons);
+    Screen::question(&mut app, size)
+}
+
+#[test]
+fn quit_question_keeps_stay_and_quit_on_a_1366x768_screen() {
+    quit_question(MAXIMIZED_1366X768).assert_buttons(2);
+}
+
+#[test]
+fn quit_question_keeps_stay_and_quit_in_the_smallest_window() {
+    quit_question(SMALLEST).assert_buttons(2);
+}
+
+#[test]
+fn question_open_while_the_window_shrinks_is_drawn() {
+    let mut app = app();
+    app.ask_quit_confirmation();
+    let screen = Screen::drawn_over(6, &mut app, LARGEST, |app, ui| {
+        let sizes = [SMALLEST, LARGEST];
+        ui.set_max_size(sizes[usize::from(frame(ui) <= 3)]);
+        draw_question(app, ui);
+    });
+    assert_eq!(screen.named(&["Stay"]).len(), 1);
+}
+
+#[test]
+fn quit_question_after_a_debug_screen_shows_stay_and_quit_at_once() {
+    Screen::quit_question_after_a_debug_screen().assert_buttons(2);
+}
+
+#[test]
+fn escape_on_the_quit_question_shows_no_error() {
+    let screen = Screen::quit_question_after_escape();
+    assert_eq!(screen.named(&["Unknown Error"]).len(), 0);
+}
+
+#[test]
+fn click_on_stay_shows_the_tabs_at_once() {
+    let mut app = app();
+    app.ask_quit_confirmation();
+    let tree = click(&mut app, "Stay", |app, ui| {
+        draw_question_or_tab(app, ui, &KeyPressed::None)
+    });
+    let mut texts = tree.nodes.iter().filter_map(|(_, node)| node.label());
+    assert!(texts.any(|text| text == "Save"));
+}
+
+#[test]
+fn reset_question_keeps_yes_and_no_in_the_smallest_window() {
+    message("State read fail", ErrorButtons::ResetState, SMALLEST).assert_buttons(2);
+}
+
+// The error of a settings file that Gupax can not read.
+const STATE_ERROR: &str = "State file: TOML parse error at line 3, column 15\n  |\n\
+    3 | payout_view = Latest\n  |               ^\ninvalid string\nexpected `\"`, `'`\n\
+    in TOML source string\n\nTry deleting: /home/user/.local/share/gupax/state.toml\n\n\
+    (Warning: this will delete your Gupax settings)\n\n";
+
+// The first window on a screen of 1366x768.
+const FIRST_ON_1366X768: Vec2 = vec2(1280.0, 668.0);
+
+#[test]
+fn reset_question_stands_above_yes_in_any_window() {
+    let questions = [
+        (
+            ErrorButtons::ResetState,
+            "Reset Gupax state? (Your settings)",
+        ),
+        (ErrorButtons::ResetNode, "Reset the manual node list?"),
+    ];
+    for (buttons, question) in questions {
+        for size in [SMALLEST, SMALLEST / 2.0, FIRST_ON_1366X768, DEFAULT] {
+            let screen = message(STATE_ERROR, buttons.clone(), size);
+            let [question, yes] = [question, "Yes"].map(|text| screen.named(&[text])[0].2);
+            assert!(question.top() >= 0.0 && question.bottom() <= yes.top());
+        }
+    }
+}
+
+#[test]
+fn messages_are_whole_in_the_first_window_on_a_1366x768_screen() {
+    let messages = [
+        (STATE_ERROR, ErrorButtons::ResetState),
+        (STATE_ERROR, ErrorButtons::Quit),
+        (
+            crate::NODE_START_DETECT_VALID,
+            ErrorButtons::UseDetectedLocalNode((1, 2)),
+        ),
+        (crate::NODE_START_DETECT_NON_VALID, ErrorButtons::Okay),
+        ("A short message\n\n", ErrorButtons::Okay),
+        (
+            "Gupax was launched as Administrator!",
+            ErrorButtons::WindowsAdmin,
+        ),
+    ];
+    let bars =
+        messages.map(|(text, buttons)| message(text, buttons, FIRST_ON_1366X768).scroll_bars());
+    assert_eq!(bars, [0; 6]);
+}
+
+#[test]
+fn warning_about_the_administrator_is_whole_in_small_windows() {
+    let text = "Gupax was launched as Administrator!\nThis is not useful since Gupax v2.0.0";
+    let bars = [SMALLEST, FIRST_ON_1366X768 / 1.5]
+        .map(|size| message(text, ErrorButtons::WindowsAdmin, size).scroll_bars());
+    assert_eq!(bars, [0; 2]);
+}
+
+#[test]
+fn picture_too_small_to_make_out_is_left_out() {
+    // The text leaves 54 points to the picture, then 24.
+    let pictures = [608.0, 568.0].map(|height| {
+        let window = vec2(FIRST_ON_1366X768.x, height);
+        let screen = message(STATE_ERROR, ErrorButtons::ResetState, window);
+        screen.of_role(Role::Image).len()
+    });
+    assert_eq!(pictures, [1, 0]);
+}
+
+#[test]
+fn blank_lines_at_the_end_of_a_message_take_no_room() {
+    let texts = ["A short message", "A short message\n\n"];
+    let [short, blank] = texts.map(|text| {
+        let screen = message(text, ErrorButtons::Okay, DEFAULT);
+        screen.named(&["A short message"])[0].2
+    });
+    assert_eq!(short, blank);
+}
+
+#[test]
+fn picture_of_a_question_takes_a_third_where_the_text_leaves_it() {
+    let picture = |text: &str| {
+        let screen = message(text, ErrorButtons::Okay, DEFAULT);
+        screen.of_role(Role::Image)[0].2.height().round()
+    };
+    let long = "A line of a long message\n".repeat(20);
+    assert_eq!(picture("A short message"), 228.0);
+    assert!(picture(&long) < 200.0);
+}
+
+// The shapes and the widgets of the third frame of `app` with its theme, in a window of `size`.
+fn painted(
+    app: &mut App,
+    size: Vec2,
+    mut panels: impl FnMut(&mut App, &mut Ui),
+) -> (Vec<Shape>, TreeUpdate) {
+    let ctx = context();
+    app.set_theme(&ctx);
+    let mut draw = || {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| panels(app, ui));
+        let tree = output.platform_output.accesskit_update.take().unwrap();
+        let mut shapes = vec![];
+        let mut painted: Vec<Shape> = output.shapes.drain(..).map(|c| c.shape).collect();
+        while let Some(shape) = painted.pop() {
+            match shape {
+                Shape::Vec(inner) => painted.extend(inner),
+                shape => shapes.push(shape),
+            }
+        }
+        output.drop_without_applying_deltas();
+        (shapes, tree)
+    };
+    draw();
+    draw();
+    draw()
+}
+
+// The color of the text that starts with `start`, drawn by `panels` in the dark theme.
+fn text_color(app: &mut App, start: &str, panels: fn(&mut App, &mut Ui)) -> egui::Color32 {
+    let (shapes, _) = painted(app, DEFAULT, panels);
+    let mut colors = shapes.iter().filter_map(|shape| match shape {
+        Shape::Text(text) if text.galley.text().starts_with(start) => {
+            let section = text.galley.job.sections[0].format.color;
+            let placeholder = section == egui::Color32::PLACEHOLDER;
+            let color = if placeholder {
+                text.fallback_color
+            } else {
+                section
+            };
+            Some(text.override_text_color.unwrap_or(color))
+        }
+        _ => None,
+    });
+    colors.next().unwrap()
+}
+
+#[test]
+fn link_of_the_administrator_warning_has_the_color_of_a_link() {
+    let mut app = app();
+    app.error_state
+        .set("Text", ErrorFerris::Error, ErrorButtons::WindowsAdmin);
+    let color = text_color(&mut app, "Click here", draw_question);
+    assert_eq!(color, crate::VISUALS_GUPAX_DARK.hyperlink_color);
+}
+
+#[test]
+fn lines_of_a_message_are_centered() {
+    let text = "The first line of this message is the longest one\na short line";
+    let screen = message(text, ErrorButtons::Okay, DEFAULT);
+    let lines = ["first line", "short line"].map(|part| {
+        let runs = screen.of_role(Role::TextRun);
+        let line = runs.into_iter().find(|run| run.1.contains(part));
+        line.unwrap().2.center().x.round()
+    });
+    assert_eq!(lines, [DEFAULT.x / 2.0; 2]);
+}
+
+#[test]
+fn message_keeps_its_okay_button_in_the_smallest_window() {
+    message("State read fail", ErrorButtons::Okay, SMALLEST).assert_buttons(1);
+}
+
+#[test]
+fn quit_question_shows_no_scroll_bar_in_the_default_window() {
+    assert_eq!(quit_question(DEFAULT).scroll_bars(), 0);
+}
+
+#[test]
+fn debug_screen_of_a_short_text_shows_no_scroll_bar() {
+    let screen = message("State read fail", ErrorButtons::Debug, DEFAULT);
+    assert_eq!(screen.scroll_bars(), 0);
+}
+
+#[test]
+fn tab_keeps_its_scroll_position_under_a_question() {
+    let after = Screen::scrolled_page(&mut app(), 1).content_top();
+    assert_eq!(after, Screen::scrolled_page(&mut app(), 0).content_top());
+}
+
+fn long_message(title: &'static str) -> impl Fn(&mut App, &mut Ui) {
+    move |app, ui| {
+        let text = format!("{title}{}", "\nline".repeat(40));
+        app.error_state
+            .set(text, ErrorFerris::Error, ErrorButtons::Okay);
+        draw_question(app, ui);
+    }
+}
+
+// Tops of what `next` draws: after the user scrolled `first` down, then on its own.
+fn tops(first: impl Fn(&mut App, &mut Ui), next: impl Fn(&mut App, &mut Ui)) -> [f32; 2] {
+    let after = Screen::after_scrolled(&mut app(), first, &next);
+    let alone = Screen::drawn(&mut app(), SMALLEST, &next);
+    [after.content_top(), alone.content_top()]
+}
+
+#[test]
+fn question_opens_at_its_top_after_another_question_scrolled_down() {
+    let [after, alone] = tops(long_message("First"), long_message("Second"));
+    assert_eq!(after, alone);
+}
+
+fn settings(submenu: SubmenuGupax) -> impl Fn(&mut App, &mut Ui) {
+    move |app, ui| {
+        app.tab = Tab::Settings;
+        app.state.gupax.submenu = submenu;
+        draw_page(app, ui);
+    }
+}
+
+// A window lower than `page_150_high`.
+const LOW: Vec2 = vec2(300.0, 100.0);
+
+fn page_150_high(ui: &mut Ui) {
+    ui.allocate_space(vec2(50.0, 150.0));
+}
+
+fn page_width(size: Vec2, height: f32) -> f32 {
+    let width = std::cell::Cell::new(0.0);
+    Screen::page(size, |ui| {
+        width.set(ui.available_width());
+        ui.allocate_space(vec2(50.0, height));
+    });
+    width.get()
+}
+
+#[test]
+fn page_keeps_its_width_beside_its_scroll_bar() {
+    assert_eq!(page_width(LOW, 150.0), page_width(LOW, 50.0));
+}
+
+#[test]
+fn page_scroll_bar_stands_in_the_margin_of_the_page() {
+    let bar = Screen::page(LOW, page_150_high).scroll_bar();
+    let margin = f32::from(
+        egui::Frame::central_panel(&context().global_style())
+            .inner_margin
+            .right,
+    );
+    assert_eq!(bar.x_range(), LOW.x - margin..=LOW.x);
+}
+
+#[test]
+fn page_scroll_bar_keeps_its_width_while_idle() {
+    let screen = Screen::page(LOW, page_150_high);
+    let bar = screen.scroll_bar();
+    let painted = screen.fills.iter().filter(|fill| bar.contains_rect(**fill));
+    let widths: Vec<f32> = painted.map(|fill| fill.width()).collect();
+    assert_eq!(widths, [bar.width(); 2]);
+}
+
+#[test]
+fn page_scroll_bar_stays_inside_a_page_50_points_high() {
+    let screen = Screen::page(vec2(300.0, 50.0), page_150_high);
+    assert!(screen.inside(screen.scroll_bar()));
+}
+
+#[test]
+fn page_lower_than_its_margins_is_drawn() {
+    // Some window managers ignore the smallest size of a window.
+    assert_ne!(
+        Screen::page(vec2(300.0, 12.0), page_150_high).scroll_bars(),
+        0
+    );
+}
+
+#[test]
+fn page_that_fills_its_window_shows_no_scroll_bar() {
+    // Layout sizes are rounded to 1/32 of a point.
+    let page = |ui: &mut Ui| {
+        ui.allocate_space(ui.available_size() + Vec2::splat(1.0 / 32.0));
+    };
+    assert_eq!(Screen::page(LOW, page).scroll_bars(), 0);
+}
+
+#[test]
+fn page_drops_its_scroll_bar_once_the_window_fits_it() {
+    let screen = Screen::page_resized(LOW, vec2(300.0, 300.0), page_150_high);
+    assert_eq!(screen.scroll_bars(), 0);
+}
+
+// A page higher than a `LOW` window, lower, higher again, then lower.
+fn page_higher_twice(ui: &mut Ui) {
+    let heights = [150.0, 50.0, 150.0, 50.0];
+    ui.allocate_space(vec2(50.0, heights[((frame(ui) - 1) / 6).min(3)]));
+}
+
+#[test]
+fn page_that_got_higher_twice_drops_its_scroll_bar() {
+    assert_eq!(Screen::page(LOW, page_higher_twice).scroll_bars(), 0);
+}
+
+#[test]
+fn page_as_wide_as_its_window_takes_the_vertical_scroll_bar_alone() {
+    let page = |ui: &mut Ui| {
+        ui.allocate_space(vec2(ui.available_width(), 150.0));
+    };
+    assert_eq!(Screen::page(LOW, page).scroll_bars(), 1);
+}
+
+#[test]
+fn list_inside_a_page_keeps_the_scroll_bar_of_the_app() {
+    let list = |ui: &mut Ui| {
+        let list = egui::ScrollArea::vertical().max_height(70.0);
+        list.show(ui, page_150_high);
+    };
+    let app_bar = context().global_style().spacing.scroll.bar_width;
+    assert_eq!(Screen::page(LOW, list).scroll_bar().width(), app_bar);
+}
+
+#[test]
+fn page_shows_its_scroll_bar_in_the_frame_where_it_passes_the_window() {
+    let page = |ui: &mut Ui| {
+        let heights = [50.0, 150.0];
+        ui.allocate_space(vec2(50.0, heights[usize::from(frame(ui) == 24)]));
+    };
+    assert_eq!(Screen::page(LOW, page).scroll_bars(), 1);
+}
+
+fn app_with_every_process() -> App {
+    let mut app = app();
+    app.state.gupax.show_processes = vec![
+        ProcessName::Node,
+        ProcessName::P2pool,
+        ProcessName::Xmrig,
+        ProcessName::XmrigProxy,
+        ProcessName::Xvb,
+    ];
+    app
+}
+
+fn app_on(tab: Tab) -> App {
+    let mut app = app_with_every_process();
+    app.tab = tab;
+    app
+}
+
+fn app_on_status(submenu: SubmenuStatus) -> App {
+    let mut app = app_on(Tab::Status);
+    app.state.status.submenu = submenu;
+    app
+}
+
+// The Benchmarks page with the benchmarks of a processor.
+fn app_on_benchmarks() -> App {
+    let mut app = app_on_status(SubmenuStatus::Benchmarks);
+    app.benchmarks = serde_json::from_slice(include_bytes!("../../../assets/cpu.json")).unwrap();
+    app
+}
+
+fn app_on_settings(submenu: SubmenuGupax) -> App {
+    let mut app = app_on(Tab::Settings);
+    app.state.gupax.submenu = submenu;
+    app
+}
+
+fn app_on_p2pool(submenu: SubmenuP2pool) -> App {
+    let mut app = app_on(Tab::P2pool);
+    app.state.p2pool.submenu = submenu;
+    app
+}
+
+// Texts shown while the pointer rests at `y` on the XvB tab, stopped, in a window 930 high.
+fn xvb_texts_with_pointer_at(y: f32) -> Vec<String> {
+    let mut app = app_with_fixed_texts(Tab::Xvb);
+    app.state.xvb.simple = true;
+    let ctx = context();
+    ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let window = vec2(DEFAULT.x, 930.0);
+    let mut draw = |ui: &mut Ui| draw_tab(&mut app, ui);
+    let pointer = egui::Event::PointerMoved(pos2(30.0, y));
+    draw_frame(&ctx, window, vec![pointer], &mut draw);
+    let tree = draw_later(&ctx, window, draw);
+    let texts = tree.nodes.iter().filter_map(|(_, node)| node.value());
+    texts.map(str::to_owned).collect()
+}
+
+#[test]
+fn hover_text_of_a_stopped_xvb_stays_off_the_bottom_bar() {
+    let text = "Algorithm is not running.".to_owned();
+    // The pointer is on the visible part of the stopped block, then on the bottom bar that hides
+    // the rest of it.
+    let shown = [820.0, 885.0].map(|y| xvb_texts_with_pointer_at(y).contains(&text));
+    assert_eq!(shown, [true, false]);
+}
+
+// A window of 1000 pixels at scale 2.
+const NARROW: Vec2 = vec2(500.0, LARGEST.y);
+
+// An app on `tab` whose bottom bar shows the same texts on every system and in every
+// version.
+fn app_with_fixed_texts(tab: Tab) -> App {
+    let mut app = app_on(tab);
+    app.os = "System";
+    app.name_version = "Gupax".to_owned();
+    app
+}
+
+const LARGEST: Vec2 = vec2(crate::APP_MAX_WIDTH, crate::APP_MAX_HEIGHT);
+
+fn long_lines(screen: Screen) -> Vec<String> {
+    let long = |line: &String| line.chars().count() > 70;
+    screen.lines.into_iter().filter(long).collect()
+}
+
+fn tab_long_lines(mut app: App) -> Vec<String> {
+    long_lines(Screen::tab(&mut app, LARGEST))
+}
+
+#[test]
+fn long_message_lines_hold_70_characters_at_most() {
+    let text = "You are trying to downgrade Gupax. This is really dangerous as you could loose \
+                the ability to upgrade it and be stuck on the old version.";
+    let screen = message(text, ErrorButtons::Okay, LARGEST);
+    assert_eq!(long_lines(screen), [] as [String; 0]);
+}
+
+fn hover_text_width(size: Vec2) -> f32 {
+    let ctx = context();
+    draw_frame(&ctx, size, vec![], |ui| draw_page(&mut app(), ui));
+    ctx.global_style().spacing.tooltip_width
+}
+
+#[test]
+fn hover_texts_fit_a_window_narrower_than_their_lines() {
+    let width = hover_text_width(NARROW);
+    assert!(width < NARROW.x && width > NARROW.x - 30.0, "{width}");
+}
+
+#[test]
+fn hover_texts_hold_70_characters_a_line_in_a_wide_window() {
+    let ctx = context();
+    let mut line = 0.0;
+    draw_frame(&ctx, LARGEST, vec![], |ui| {
+        line = crate::miscs::line_width(ui)
+    });
+    assert_eq!(hover_text_width(LARGEST), line);
+}
+
+// A message longer than a line, as the message of an error can be.
+const LONG_MESSAGE: &str =
+    "The message of an error that happened in the middle of a step, longer than a line.";
+
+#[test]
+fn hashrate_against_the_benchmarks_holds_70_characters_a_line() {
+    // Under the highest benchmark, then over it.
+    let long = [1_000.0, 1_000_000.0].map(|hashrate| {
+        let app = app_on_benchmarks();
+        app.xmrig.lock().unwrap().state = crate::helper::ProcessState::Alive;
+        app.xmrig_api.lock().unwrap().hashrate_raw = hashrate;
+        app.xmrig_api.lock().unwrap().hashrate = "[12.345 KH/s]".to_owned();
+        tab_long_lines(app)
+    });
+    assert_eq!(long, [[], []] as [[String; 0]; 2]);
+}
+
+#[test]
+fn payout_sync_progress_holds_70_characters_a_line() {
+    let app = app_on_status(SubmenuStatus::P2pool);
+    app.gupax_p2pool_api.lock().unwrap().sync = LONG_MESSAGE.to_owned();
+    assert_eq!(tab_long_lines(app), [] as [String; 0]);
+}
+
+#[test]
+fn reset_question_lines_hold_70_characters_at_most() {
+    let screen = message(LONG_MESSAGE, ErrorButtons::ResetState, LARGEST);
+    assert_eq!(long_lines(screen), [] as [String; 0]);
+}
+
+#[test]
+fn console_lines_keep_their_length() {
+    let mut app = app_on(Tab::Xmrig);
+    let line =
+        "[2026-12-20 10:00:00.000]  net  use pool 127.0.0.1:3333 with a line of console output";
+    app.xmrig_api.lock().unwrap().output = line.to_owned();
+    let screen = Screen::tab(&mut app, LARGEST);
+    assert!(screen.lines.contains(&line.to_owned()));
+}

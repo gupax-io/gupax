@@ -59,6 +59,7 @@ impl ErrorFerris {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct ErrorState {
     pub error: bool,           // Is there an error?
     pub msg: String,           // What message to display?

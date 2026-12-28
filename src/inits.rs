@@ -7,6 +7,7 @@ use crate::utils::constants::{
 };
 use crate::utils::regex::Regexes;
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::thread;
 //---------------------------------------------------------------------------------------------------- Init functions
 use crate::disk::state::*;
@@ -23,6 +24,12 @@ use log::LevelFilter;
 use once_cell::sync::Lazy;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// egui lays out a frame again until the bottom bar is in its place. The longest case takes six
+/// passes: the answer to a question after a resize.
+pub fn init_passes(ctx: &egui::Context) {
+    ctx.options_mut(|options| options.max_passes = NonZeroUsize::new(6).unwrap());
+}
 
 #[cold]
 #[inline(never)]
