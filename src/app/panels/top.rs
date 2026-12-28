@@ -21,6 +21,8 @@ use egui::{Button, Panel, TextStyle};
 use egui::{ScrollArea, Separator, Ui};
 use log::debug;
 
+const MAX_TAB_WIDTH: f32 = 300.0;
+
 impl crate::app::App {
     pub fn top_panel(&mut self, ui: &mut egui::Ui) {
         debug!("App | Rendering TOP tabs");
@@ -47,11 +49,11 @@ impl crate::app::App {
             let third = ui.ctx().viewport_rect().height() / 3.0;
             let space = ui.spacing().item_spacing.y;
             let line_height = height + spacing_separator * 2.0 + space;
-            let width = ui.available_width();
+            let mut width = ui.available_width();
             let mut lines = button_lines(tabs.clone(), width, between);
             // When the lines are higher than the area, a scroll bar takes some of its width.
             if line_height * lines.len() as f32 - space > third {
-                let width = width - ui.spacing().scroll.allocated_width();
+                width -= ui.spacing().scroll.allocated_width();
                 lines = button_lines(tabs, width, between);
             }
             // Scroll to the selected tab when a key or a smaller window put it out of view.
@@ -59,28 +61,36 @@ impl crate::app::App {
             let shown = (self.tab, width as u32, third as u32);
             let scrolls = ui.data(|data| data.get_temp(last)) != Some(shown);
             ui.data_mut(|data| data.insert_temp(last, shown));
+            let count = lines[0].len() as f32;
+            let tab_width = lines[0][0].0.min(MAX_TAB_WIDTH);
+            let line_width = count * (tab_width + between) - between;
+            let side = ((width - line_width) / 2.0).max(0.0);
             let area = ScrollArea::vertical().max_height(third);
             area.min_scrolled_height(third).show(ui, |ui| {
                 for line in lines {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        self.tabs(ui, height, spacing_separator, line, scrolls)
+                        // Tabs with their maximum width stay in the middle.
+                        ui.add_space(side);
+                        let size = [tab_width, height];
+                        let line = line.into_iter().map(|(_, tab)| tab);
+                        self.tabs(ui, size, spacing_separator, line, scrolls)
                     });
                 }
             });
         });
     }
 
-    // One line of tabs, each with its width. It `scrolls` to the selected one.
+    // One line of tabs. It `scrolls` to the selected one.
     fn tabs(
         &mut self,
         ui: &mut Ui,
-        height: f32,
+        size: [f32; 2],
         spacing_separator: f32,
-        tabs: Vec<(f32, Tab)>,
+        tabs: impl ExactSizeIterator<Item = Tab>,
         scrolls: bool,
     ) {
         let nb_tabs = tabs.len();
-        for (count, (width, tab)) in tabs.into_iter().enumerate() {
+        for (count, tab) in tabs.enumerate() {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     // we don't want y item spacing to influence the added space
@@ -88,7 +98,7 @@ impl crate::app::App {
                     ui.add_space(spacing_separator);
                     ui.horizontal(|ui| {
                         let selected = Button::selectable(self.tab == tab, tab.to_string());
-                        let button = ui.add_sized([width, height], selected);
+                        let button = ui.add_sized(size, selected);
                         if scrolls && self.tab == tab {
                             let at_once = egui::style::ScrollAnimation::none();
                             button.scroll_to_me_animation(None, at_once);
