@@ -81,6 +81,8 @@ pub fn context() -> Context {
     init_text_styles(&ctx, 1.0);
     // Sizes settle at once: animations take no time.
     ctx.all_styles_mut(|style| style.animation_time = 0.0);
+    // Hinting takes time to sharpen the letters, and keeps the layout the same.
+    ctx.all_styles_mut(|style| style.visuals.text_options.font_hinting = false);
     ctx.options_mut(|options| options.warn_on_id_clash = true);
     ctx
 }
