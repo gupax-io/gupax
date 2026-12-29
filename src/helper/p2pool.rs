@@ -1803,7 +1803,7 @@ fn reset_data_p2pool(pub_api: &Arc<Mutex<PubP2poolApi>>, gui_api: &Arc<Mutex<Pub
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::{ends_with_gupax, helper_with, not_alive, play_gupax, shell};
+    use crate::helper::{ends_with_gupax, helper_with, not_alive, play_gupax, shell, until_killed};
 
     // Runs the watchdog of `process` until P2Pool ends.
     fn watch(
@@ -1864,8 +1864,7 @@ mod tests {
 
     #[test]
     fn a_stop_ends_a_running_p2pool() {
-        // Runs until it is stopped.
-        let p2pool = shell("ping -n 30 127.0.0.1 >nul", "exec sleep 30");
+        let p2pool = until_killed();
         let process = not_alive(ProcessName::P2pool);
         let stopped = crate::helper::within(move || {
             let watchdog = thread::spawn({
