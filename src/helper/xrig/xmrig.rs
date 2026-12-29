@@ -1773,15 +1773,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_pool_change_answered_too_late_stays_recorded() {
-        let mut api = mockito::Server::new_async().await;
+        let mut api = own_api().await;
         xmrig_answers(&mut api, &xmrig_config("127.0.0.1:3333"));
         let _answer = xmrig_holds_the_change(&mut api, 200);
         let xmrig = hashrate_provider(&api);
-        // The read of the config gets the same time.
-        let in_time = Duration::from_secs(1);
-        let late = xmrig
-            .change_pool(&Pool::XvBEurope(String::new()), in_time)
-            .await;
+        let in_time = Duration::from_secs(60);
+        let late = async {
+            recorded(&xmrig, &Pool::XvBEurope(String::new())).await;
+            tokio::time::pause();
+            tokio::time::advance(in_time).await;
+        };
+        let pool = Pool::XvBEurope(String::new());
+        let (late, ()) = tokio::join!(xmrig.change_pool(&pool, in_time), late);
         assert!(timed_out(&late), "{late:?}");
         assert!(xmrig.may_be_on_xvb());
         assert!(unanswered(&xmrig));
