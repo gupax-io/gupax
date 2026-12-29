@@ -532,7 +532,7 @@ impl ProcessName {
         sys.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing(),
+            ProcessRefreshKind::nothing().without_tasks(),
         );
         sys.processes_by_exact_name(self.binary_name().as_ref())
             .next()
