@@ -83,12 +83,14 @@ const STAY_HIDDEN: u8 = b'T';
 /// How a launch waits for a primary that holds the lock but does not answer
 /// yet, before it counts it as quitting.
 const ANSWER_TRIES: u32 = 5;
-const ANSWER_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+const ANSWER_RETRY: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 0 } else { 100 });
 
 /// How often the Windows primary looks for a launch that wants the window.
 /// A poll keeps this in safe Rust, for one file check per tick.
 #[cfg(windows)]
-const SENTINEL_POLL: std::time::Duration = std::time::Duration::from_millis(300);
+const SENTINEL_POLL: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 1 } else { 300 });
 
 /// Stop answering second launches, and keep the lock until Gupax exits.
 /// Called when a shutdown starts, and before the auto-updater starts the new
@@ -143,6 +145,19 @@ enum Claim {
 /// Try to become the primary instance. Returns the guard for [`init`] to
 /// store, so the process-wide slot has exactly one writer.
 fn claim(socket: &Path, sender: TraySender, show_window: bool) -> Claim {
+    claim_or_wait(socket, sender, show_window, || {
+        log::info!("Single instance | the running Gupax is quitting, waiting for it to exit")
+    })
+}
+
+/// [`claim`], which calls `waits` before it waits for the exit of a Gupax that
+/// is quitting.
+fn claim_or_wait(
+    socket: &Path,
+    sender: TraySender,
+    show_window: bool,
+    waits: impl FnOnce(),
+) -> Claim {
     use std::fs::{OpenOptions, TryLockError};
 
     // Gupax's cache directory does not exist on a first run.
@@ -174,7 +189,7 @@ fn claim(socket: &Path, sender: TraySender, show_window: bool) -> Claim {
                 }
                 std::thread::sleep(ANSWER_RETRY);
             }
-            log::info!("Single instance | the running Gupax is quitting, waiting for it to exit");
+            waits();
             if let Err(e) = lock.lock() {
                 warn!("Single instance | disabled: {e}");
                 return Claim::Unguarded;
@@ -302,7 +317,8 @@ fn listen(socket: &Path, lock: std::fs::File, sender: TraySender) -> Claim {
 
 #[cfg(test)]
 mod test {
-    use super::{Claim, claim, guard_slot, signal_primary, stop_answering};
+    use super::{Claim, claim, claim_or_wait, guard_slot, signal_primary, stop_answering};
+    use crate::helper::within;
     use crate::tray::{TrayChannel, TrayCmd};
     use std::time::Duration;
 
@@ -314,6 +330,27 @@ mod test {
         let _ = std::fs::remove_file(socket);
         let _ = std::fs::remove_file(socket.with_extension("lock"));
         let _ = std::fs::remove_file(socket.with_extension("show"));
+    }
+
+    /// Wait until the primary is done with the launches that came so far. It
+    /// takes them one after the other, and closes the connection of each.
+    #[cfg(unix)]
+    fn wait_answered(socket: &std::path::Path) {
+        use std::io::{Read, Write};
+
+        let mut last = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        // macOS refuses the timeout once the primary closed the connection.
+        last.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        last.write_all(&[super::STAY_HIDDEN]).unwrap();
+        assert_eq!(last.read(&mut [0]).unwrap(), 0);
+    }
+
+    fn locked(socket: &std::path::Path) -> bool {
+        let lock = std::fs::File::options()
+            .write(true)
+            .open(socket.with_extension("lock"))
+            .unwrap();
+        matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock))
     }
 
     fn primary(socket: &std::path::Path, chan: &TrayChannel) -> super::Guard {
@@ -343,6 +380,29 @@ mod test {
         clean(&socket);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn second_instance_with_tray_does_not_show() {
+        let socket = socket("tray");
+        clean(&socket);
+        // The lock and the file of a running Gupax.
+        let lock = std::fs::File::create(socket.with_extension("lock")).unwrap();
+        lock.lock().unwrap();
+        std::fs::write(&socket, b"").unwrap();
+        let second = TrayChannel::new();
+        assert!(
+            matches!(claim(&socket, second.sender(), false), Claim::Deferred),
+            "[--tray] must still defer"
+        );
+        assert!(
+            !super::sentinel(&socket).exists(),
+            "[--tray] must not ask the running Gupax to show itself"
+        );
+        drop(lock);
+        clean(&socket);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn second_instance_with_tray_does_not_show() {
         let socket = socket("tray");
@@ -354,8 +414,9 @@ mod test {
             matches!(claim(&socket, second.sender(), false), Claim::Deferred),
             "[--tray] must still defer"
         );
+        wait_answered(&socket);
         assert!(
-            first.rx.recv_timeout(Duration::from_secs(1)).is_err(),
+            first.rx.try_recv().is_err(),
             "[--tray] must not ask the running Gupax to show itself"
         );
         clean(&socket);
@@ -396,14 +457,7 @@ mod test {
             signal_primary(&socket, true).is_none(),
             "a launch must get no answer"
         );
-        let lock = std::fs::File::options()
-            .write(true)
-            .open(socket.with_extension("lock"))
-            .unwrap();
-        assert!(
-            matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
-            "the lock must stay held until exit"
-        );
+        assert!(locked(&socket), "the lock must stay held until exit");
         *guard_slot().lock().unwrap() = None;
         clean(&socket);
     }
@@ -415,22 +469,15 @@ mod test {
         let old = TrayChannel::new();
         let guard = primary(&socket, &old);
         guard.close();
-        let (claimed, rx) = std::sync::mpsc::channel();
-        let path = socket.clone();
-        std::thread::spawn(move || {
-            let new = TrayChannel::new();
-            let primary = matches!(claim(&path, new.sender(), true), Claim::Primary(_));
-            claimed.send(primary).unwrap();
-        });
+        let new = TrayChannel::new();
+        let (path, sender) = (socket.clone(), new.sender());
+        // The old Gupax exits once the launch waits for it.
+        let claimed = within(move || claim_or_wait(&path, sender, true, || drop(guard)));
         assert!(
-            rx.recv_timeout(Duration::from_millis(500)).is_err(),
-            "must wait while the old Gupax runs"
-        );
-        drop(guard);
-        assert!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            matches!(claimed, Claim::Primary(_)) && locked(&socket),
             "must take over once the old Gupax exited"
         );
+        drop(claimed);
         clean(&socket);
     }
 }

@@ -1508,7 +1508,7 @@ pub(crate) fn helper_with(img_p2pool: Arc<Mutex<ImgP2pool>>) -> Helper {
 
 // Fails a test that would wait forever on the call.
 #[cfg(test)]
-fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+pub(crate) fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
     let (sender, returned) = std::sync::mpsc::channel();
     let call = thread::spawn(move || {
         let _ = sender.send(call());
