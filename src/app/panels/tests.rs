@@ -3864,6 +3864,7 @@ fn app_with_p2pool_alive() -> App {
 // P2Pool ready to start with a local node that is stopped. Its start ends with a message about
 // that node, or about a P2Pool that runs on this machine.
 fn app_with_p2pool_ready(dir: &std::path::Path) -> App {
+    crate::helper::keep_no_process_file_open();
     let mut app = app_on(Tab::P2pool);
     let path = dir.join(ProcessName::P2pool.binary_name());
     std::fs::write(&path, "").unwrap();

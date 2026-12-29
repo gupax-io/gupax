@@ -1564,6 +1564,12 @@ fn play_gupax(
     std::process::exit(0);
 }
 
+// Files kept open by sysinfo make each of the first lists of processes slow on Linux.
+#[cfg(test)]
+pub(crate) fn keep_no_process_file_open() {
+    sysinfo::set_open_files_limit(0);
+}
+
 // Tells whether the program that `test` started as it played Gupax ended within 5 s of the
 // kill of this Gupax, which is how a crash ends it.
 #[cfg(test)]
@@ -1581,6 +1587,7 @@ fn ends_with_gupax(test: &str) -> bool {
         "Gupax started no program"
     );
     let gupax_pid = Pid::from_u32(gupax.id());
+    keep_no_process_file_open();
     let waiting = Instant::now();
     // The shell of a Unix stand-in takes a moment to become the program, and a listing keeps
     // the name that a process had when it first listed it.
@@ -1589,7 +1596,7 @@ fn ends_with_gupax(test: &str) -> bool {
         system.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing(),
+            ProcessRefreshKind::nothing().without_tasks(),
         );
         let program = system.processes().values().find(|process| {
             process.parent() == Some(gupax_pid) && process.name().eq_ignore_ascii_case(STAND_IN)
@@ -1611,7 +1618,7 @@ fn ends_with_gupax(test: &str) -> bool {
         if system.process(program).is_none() {
             return true;
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(1));
     }
     false
 }
