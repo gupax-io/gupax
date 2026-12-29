@@ -76,6 +76,7 @@ use log::warn;
 use panels::middle::common::list_poolnode::PoolNode;
 use serde::Deserialize;
 use serde::Serialize;
+use std::cell::LazyCell;
 use std::fs::remove_dir_all;
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
@@ -243,7 +244,7 @@ pub struct App {
     #[cfg(target_os = "windows")]
     xmrig_outside_scanned: Option<Instant>,
     pub ask_download_start_acknowledge: bool,
-    pub markdown_cache: CommonMarkCache,
+    pub markdown_cache: LazyCell<CommonMarkCache>,
     #[cfg(not(feature = "distro"))]
     pub changelog_selected: Option<Changelog>,
 }
@@ -501,7 +502,7 @@ impl App {
             xmrig_outside_scanned: None,
             ask_download_start_acknowledge: false,
             binaries_version: BinariesVersion::default(),
-            markdown_cache: CommonMarkCache::default(),
+            markdown_cache: LazyCell::new(CommonMarkCache::default),
             #[cfg(not(feature = "distro"))]
             changelog_selected: None,
         }
