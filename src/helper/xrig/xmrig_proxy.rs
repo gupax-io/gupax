@@ -908,7 +908,7 @@ mod tests {
         );
         let output = within(move || {
             while !gui_api.lock().unwrap().output.contains("Exit status") {
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(1));
             }
             gui_api.lock().unwrap().output.clone()
         });
@@ -1751,7 +1751,7 @@ mod tests {
         });
         within(move || {
             while img.lock().unwrap().port != 3356 {
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(1));
             }
         });
         drop(held);

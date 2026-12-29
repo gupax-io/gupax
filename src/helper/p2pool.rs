@@ -2178,8 +2178,8 @@ mod tests {
             Helper::prestart_p2pool(&helper, &state, &Node::default(), &path, &Arc::new(Mutex::new(vec![])), true, &crawler);
         }));
         let process = Arc::clone(&helper.lock().unwrap().p2pool);
-        let waiting = (0..500).any(|_| {
-            thread::sleep(Duration::from_millis(10));
+        let waiting = (0..5000).any(|_| {
+            thread::sleep(Duration::from_millis(1));
             process.lock().unwrap().state == ProcessState::Middle
         });
         let shown = format!("{:?}", img.lock().unwrap());
@@ -2215,8 +2215,8 @@ mod tests {
             Helper::prestart_p2pool(&helper, &state, &Node::default(), &path, &hosts, false, &crawler);
         }));
         let process = Arc::clone(&helper.lock().unwrap().p2pool);
-        let waiting = (0..500).any(|_| {
-            thread::sleep(Duration::from_millis(10));
+        let waiting = (0..5000).any(|_| {
+            thread::sleep(Duration::from_millis(1));
             process.lock().unwrap().state == ProcessState::Middle
         });
         let fastest = NodeString {

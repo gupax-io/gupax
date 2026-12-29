@@ -889,9 +889,12 @@ Uptime         = 0h 2m 4s
     #[test]
     fn exit_status_waits_for_a_stuck_reader_until_the_limit() {
         let (_stdout, output_end) = output(Box::new(std::io::empty()));
-        let waiting = Instant::now();
-        within(move || output_end.wait(Duration::from_millis(10)));
-        assert!(waiting.elapsed() >= Duration::from_millis(10));
+        let waited = within(move || {
+            let waiting = Instant::now();
+            output_end.wait(Duration::from_millis(1));
+            waiting.elapsed()
+        });
+        assert!(waited >= Duration::from_millis(1));
     }
 
     #[test]
@@ -1122,7 +1125,7 @@ Uptime         = 0h 2m 4s
         let waited = Instant::now();
         while Arc::strong_count(&helper) > 1 {
             assert!(waited.elapsed() < Duration::from_secs(20));
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(1));
         }
         for process in &restarted {
             let process = process.lock().unwrap();
@@ -1380,7 +1383,7 @@ Uptime         = 0h 2m 4s
         let start = Instant::now();
         let outputs = runs.map(|mut run| {
             while run.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(15) {
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(1));
             }
             let _ = run.kill();
             let output = run.wait_with_output().unwrap();
