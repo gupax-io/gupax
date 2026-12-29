@@ -84,6 +84,12 @@ Every frame, the layout follows the space the window gives, down to the minimum 
 
 `src/app/panels/tests.rs` draws whole screens at a chosen window size: nothing may be out of reach in the smallest window, and no line may pass 70 characters in the largest one.
 
+## Tests
+- `[profile.dev.package."*"]` in `Cargo.toml` optimizes the libraries, where the tests spend most of their time, and keeps only the line numbers in their debug data.
+- A pass of a watchdog (`LOOP_TIME`, `src/helper/mod.rs`) takes 1 s in the app and 1 ms in the tests. The pause between two looks at a start (`START_POLL`) goes from 100 ms to 1 ms.
+- Tests wait for events. Where only timers count, they run on the virtual clock of tokio (`start_paused`).
+- Local `mockito` servers stand in for the real ones.
+
 ## Naming Scheme
 This is the internal naming scheme used by Gupax when updating/creating default folders/etc:
 
