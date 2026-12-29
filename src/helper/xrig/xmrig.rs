@@ -5,8 +5,8 @@ use crate::helper::p2pool::ImgP2pool;
 use crate::helper::xrig::HashrateProvider;
 use crate::helper::xvb::{follows_console, proxy_provides};
 use crate::helper::{Helper, ProcessName, ProcessSignal, ProcessState, check_died};
+use crate::helper::{LOOP_TIME, Process, check_user_input, sleep_end_loop};
 use crate::helper::{Pool, PubXvbApi, output, signal_end};
-use crate::helper::{Process, check_user_input, sleep, sleep_end_loop};
 use crate::human::HumanTime;
 use crate::miscs::{local_client, output_console};
 use crate::regex::XMRIG_REGEX;
@@ -183,7 +183,7 @@ impl Helper {
             let mut starts = ready();
             while starts.is_none() {
                 warn!("XMRig | Want to restart but process is still alive, waiting...");
-                sleep!(1000);
+                thread::sleep(LOOP_TIME);
                 starts = ready();
             }
             if starts == Some(false) {

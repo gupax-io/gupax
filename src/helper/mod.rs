@@ -88,6 +88,13 @@ const GUI_OUTPUT_LEEWAY: usize = MAX_GUI_OUTPUT_BYTES - 1000;
 // Some constants for generating hashrate/difficulty.
 const MONERO_BLOCK_TIME_IN_SECONDS: u64 = 120;
 
+// Length of one pass of a loop that watches a process or a state.
+const LOOP_TIME: Duration = if cfg!(test) {
+    Duration::from_millis(1)
+} else {
+    SECOND
+};
+
 //---------------------------------------------------------------------------------------------------- [Helper] Struct
 // A meta struct holding all the data that gets processed in this thread
 pub struct Helper {
@@ -1268,13 +1275,10 @@ fn signal_end<A: ApiOutput>(
     false
 }
 async fn sleep_end_loop(now: Instant, name: impl Display) {
-    // Sleep (only if 999ms hasn't passed)
-    let elapsed = now.elapsed().as_millis();
-    // Since logic goes off if less than 1000, casting should be safe
-    if elapsed < 1000 {
-        let sleep = (1000 - elapsed) as u64;
-        debug!("{name} Watchdog | END OF LOOP - Sleeping for [{sleep}]ms...");
-        tokio::time::sleep(Duration::from_millis(sleep)).await;
+    if let Some(sleep) = LOOP_TIME.checked_sub(now.elapsed()) {
+        let millis = sleep.as_millis();
+        debug!("{name} Watchdog | END OF LOOP - Sleeping for [{millis}]ms...");
+        tokio::time::sleep(sleep).await;
     } else {
         debug!("{name} Watchdog | END OF LOOP - Not sleeping!");
     }
