@@ -307,7 +307,7 @@ impl PartialEq for Pool {
 mod tests {
     use super::*;
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pool_that_does_not_answer_within_the_limit_fails_its_ping() {
         let silent = std::future::pending::<anyhow::Result<()>>();
         let ping = in_time(Duration::from_millis(10), silent);

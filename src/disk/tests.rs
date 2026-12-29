@@ -889,39 +889,32 @@ mod test {
     #[test]
     fn history_edited_outside_the_lock() {
         use crate::disk::gupax_p2pool_api::GupaxP2poolApi;
-        use std::sync::{Arc, Mutex};
-        use std::time::Duration;
+        use std::sync::Mutex;
 
         let dir = tempfile::tempdir().unwrap();
         let mut api = GupaxP2poolApi::temporary(dir.path());
         let payout = |xmr: &str, height: u64| payout_line("2026-10-01 10:00:00.1234", xmr, height);
         api.record_found_block(&payout("0.000000000002", 3500001))
             .unwrap();
-        let api = Arc::new(Mutex::new(api));
-        // Another Gupax is writing the history.
-        let file = std::fs::File::open(&api.lock().unwrap().path_log).unwrap();
-        file.lock().unwrap();
-        // The block 3,500,001 was orphaned.
-        let removed = std::thread::spawn({
-            let api = Arc::clone(&api);
-            move || GupaxP2poolApi::remove_payouts(&api, &[3500001], &[], &[]).unwrap()
-        });
-        std::thread::sleep(Duration::from_millis(100));
-        // The GUI reads the history while the payout is removed.
-        assert!(!removed.is_finished());
-        assert!(api.try_lock().is_ok());
-        // P2Pool announces a payout meanwhile.
-        let announced = std::thread::spawn({
-            let api = Arc::clone(&api);
-            move || {
+        let api = Mutex::new(api);
+        std::thread::scope(|threads| {
+            let announce = || {
                 let line = payout("0.000000000005", 3500002);
                 api.lock().unwrap().record_found_block(&line).unwrap();
-            }
+            };
+            GupaxP2poolApi::edit_unlocked(&api, |lines| {
+                // The GUI reads the history while the orphaned block 3,500,001 is removed.
+                assert!(api.try_lock().is_ok());
+                // P2Pool announces a payout meanwhile: it locks the history, then waits for the
+                // file.
+                let announced = threads.spawn(announce);
+                while api.try_lock().is_ok() && !announced.is_finished() {
+                    std::thread::yield_now();
+                }
+                lines.clear();
+            })
+            .unwrap();
         });
-        std::thread::sleep(Duration::from_millis(100));
-        drop(file);
-        assert_eq!(removed.join().unwrap(), 1);
-        announced.join().unwrap();
         let api = api.lock().unwrap();
         assert_eq!(
             api.log,

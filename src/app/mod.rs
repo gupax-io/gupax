@@ -1493,7 +1493,7 @@ mod test {
 
         let dir = tempfile::tempdir().unwrap();
         let binary = executable(dir.path(), ProcessName::P2pool);
-        let auto_start = |setup: fn(&mut App), wait: Duration| {
+        let auto_start = |setup: fn(&mut App)| {
             let mut app = App::in_memory(Instant::now(), sysinfo::System::new(), vec![]);
             app.state.gupax.auto.crawl = false;
             app.state.gupax.updates.notification_update = false;
@@ -1508,35 +1508,33 @@ mod test {
             app.state.p2pool.local_node = false;
             app.state.p2pool.selected_remote_node = None;
             setup(&mut app);
+            let holders = std::sync::Arc::strong_count(&app.helper);
             // Whatever runs on this machine.
             crate::inits::init_auto(&mut app, |_| false);
             let p2pool = std::sync::Arc::clone(&app.helper.lock().unwrap().p2pool);
             let start = Instant::now();
-            // P2Pool starts on a thread of its own.
+            // P2Pool starts on a thread of its own, which holds the helper until it ends.
             let started = loop {
+                let starting = std::sync::Arc::strong_count(&app.helper) > holders;
                 if p2pool.lock().unwrap().state != ProcessState::Dead {
                     break true;
                 }
-                if start.elapsed() > wait {
+                if !starting {
                     break false;
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(1));
             };
             app.crawler.lock().unwrap().crawling = false;
             started
         };
-        let long = Duration::from_secs(5);
-        assert!(auto_start(|app| app.state.p2pool.local_node = true, long));
+        assert!(auto_start(|app| app.state.p2pool.local_node = true));
         assert!(auto_start(
-            |app| app.state.p2pool.submenu = SubmenuP2pool::Advanced,
-            long
+            |app| app.state.p2pool.submenu = SubmenuP2pool::Advanced
         ));
         // As the auto-crawl leaves it.
-        assert!(auto_start(
-            |app| app.crawler.lock().unwrap().crawling = true,
-            long
-        ));
-        assert!(!auto_start(|_| (), Duration::from_millis(300)));
+        assert!(auto_start(|app| app.crawler.lock().unwrap().crawling = true));
+        assert!(!auto_start(|_| ()));
     }
 
     // An advanced Node bound to `api_ip`, whose start fails at once.

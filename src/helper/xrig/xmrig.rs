@@ -1696,7 +1696,7 @@ mod tests {
         err.is_timeout()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pool_change_fails_once_the_api_took_too_long_to_give_the_config() {
         let (_api, xmrig) = xmrig_with_a_silent_api();
         let change = xmrig.change_pool(&Pool::P2pool(3333), Duration::from_millis(50));
@@ -1708,10 +1708,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_pool_change_cancelled_before_it_is_sent_keeps_the_earlier_record() {
-        let (_api, xmrig) = xmrig_with_a_silent_api();
-        let change = xmrig.update_config(&Pool::P2pool(3333));
-        let cancelled = tokio::time::timeout(Duration::from_millis(100), change).await;
-        assert!(cancelled.is_err());
+        let (api, xmrig) = xmrig_with_a_silent_api();
+        api.set_nonblocking(true).unwrap();
+        let api = tokio::net::TcpListener::from_std(api).unwrap();
+        tokio::select! {
+            answer = xmrig.update_config(&Pool::P2pool(3333)) => panic!("{answer:?}"),
+            asked = api.accept() => drop(asked.unwrap()),
+        }
         assert!(matches!(answered(&xmrig), Some(Pool::XvBEurope(_))));
         assert!(!unanswered(&xmrig));
     }
