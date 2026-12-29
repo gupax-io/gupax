@@ -32,6 +32,7 @@ use std::{
 };
 
 use crate::disk::state::{P2pool, StartOptionsMode, XmrigProxy};
+use crate::helper::LOOP_TIME;
 use crate::helper::localhost_ip;
 use crate::helper::p2pool::ImgP2pool;
 use crate::helper::xrig::HashrateProvider;
@@ -45,7 +46,6 @@ use crate::{
         signal_end, sleep_end_loop,
         xvb::{PubXvbApi, nodes::Pool},
     },
-    macros::sleep,
     miscs::output_console,
     regex::{XMRIG_REGEX, contains_usepool, detect_pool_xmrig},
 };
@@ -253,7 +253,7 @@ impl Helper {
             let mut starts = ready();
             while starts.is_none() {
                 warn!("XMRig-Proxy | Want to restart but process is still alive, waiting...");
-                sleep!(1000);
+                thread::sleep(LOOP_TIME);
                 starts = ready();
             }
             if starts == Some(false) {

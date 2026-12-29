@@ -39,7 +39,6 @@ use crate::{
         ProcessName, ProcessSignal, ProcessState, check_died, check_died_process, check_user_input,
         signal_end, sleep_end_loop,
     },
-    macros::sleep,
     utils::constants::{
         BAN_LIST_FILE, BAN_LIST_GZ, NODE_RPC_PORT_DEFAULT, NODE_ZMQ_PORT_DEFAULT,
         SOCKET_MONERO_LOCAL_OUTSIDE,
@@ -50,7 +49,7 @@ use std::io::Read;
 use std::io::Write as IoWrite;
 
 use super::localhost_ip;
-use super::{Helper, HumanNumber, HumanTime, Process};
+use super::{Helper, HumanNumber, HumanTime, LOOP_TIME, Process};
 
 impl Helper {
     #[cold]
@@ -208,7 +207,7 @@ impl Helper {
             let mut starts = ready();
             while starts.is_none() {
                 warn!("Node | Want to restart but process is still alive, waiting...");
-                sleep!(1000);
+                thread::sleep(LOOP_TIME);
                 starts = ready();
             }
             if starts == Some(false) {

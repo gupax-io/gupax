@@ -42,10 +42,10 @@ use self::rpc::{
     BlockHeader, NoAnswer, NodeClient, NodeError, NodeRpc, block_coinbase, block_header,
     block_headers, coinbases, synced_node, transaction,
 };
-use super::MONERO_BLOCK_TIME_IN_SECONDS;
+use super::{LOOP_TIME, MONERO_BLOCK_TIME_IN_SECONDS};
 use crate::{
     components::update::APP_USER_AGENT,
-    constants::{P2POOL_PAYOUT_CHECK_DEPTH, SECOND},
+    constants::P2POOL_PAYOUT_CHECK_DEPTH,
     disk::{errors::TomlError, gupax_p2pool_api::GupaxP2poolApi, state::P2poolChain},
     miscs::client_with,
     xmr::{AtomicUnit, PayoutOrd},
@@ -159,7 +159,7 @@ async fn sync(gupax_p2pool_api: &Arc<Mutex<GupaxP2poolApi>>, sources: &SyncSourc
 
 async fn stopped(gupax_p2pool_api: &Arc<Mutex<GupaxP2poolApi>>) {
     while !gupax_p2pool_api.lock().unwrap().stop_sync {
-        tokio::time::sleep(SECOND).await;
+        tokio::time::sleep(LOOP_TIME).await;
     }
 }
 

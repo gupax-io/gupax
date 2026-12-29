@@ -46,7 +46,7 @@ use self::nodes::Pool;
 use super::p2pool::{ImgP2pool, PubP2poolApi};
 use super::xrig::xmrig::{ImgXmrig, PubXmrigApi};
 use super::xrig::xmrig_proxy::{ImgProxy, PubXmrigProxyApi};
-use super::{Helper, Process};
+use super::{Helper, LOOP_TIME, Process};
 
 pub mod algorithm;
 pub mod distri_algo;
@@ -85,7 +85,7 @@ impl Helper {
             let mut starts = ready();
             while starts.is_none() {
                 warn!("XvB | Want to restart but process is still alive, waiting...");
-                sleep!(1000);
+                thread::sleep(LOOP_TIME);
                 starts = ready();
             }
             if starts == Some(false) {

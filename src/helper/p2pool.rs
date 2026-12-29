@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use super::Helper;
+use super::LOOP_TIME;
 use super::Process;
 use crate::app::BackupNodes;
 use crate::app::panels::middle::common::list_poolnode::PoolNode;
@@ -241,7 +242,7 @@ impl Helper {
                     }
                     None => {
                         warn!("P2Pool | Want to restart but process is still alive, waiting...");
-                        sleep!(1000);
+                        thread::sleep(LOOP_TIME);
                     }
                 }
             }
