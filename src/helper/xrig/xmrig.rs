@@ -437,28 +437,17 @@ impl Helper {
         output: std::io::PipeReader,
         stopped: impl Fn() -> bool,
     ) -> std::io::Result<Option<Box<dyn std::io::Read + Send>>> {
-        use std::io::Read;
-        let (sender, first_read) = std::sync::mpsc::channel();
-        thread::spawn(move || {
-            let mut output = output;
-            let mut first = vec![0; 4096];
-            let read = output.read(&mut first).map(|n| {
-                first.truncate(n);
-                first
-            });
-            let _ = sender.send((read, output));
-        });
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        use rustix::io::retry_on_intr;
         let ready = || {
-            first_read
-                .try_recv()
-                .map_err(|_| std::io::Error::from(std::io::ErrorKind::WouldBlock))
+            let mut output = [PollFd::new(&output, PollFlags::IN)];
+            match retry_on_intr(|| poll(&mut output, Some(&Timespec::default())))? {
+                0 => Err(std::io::ErrorKind::WouldBlock.into()),
+                _ => Ok(()),
+            }
         };
         let prompted = super::wait_ready(pkexec, ready, stopped, "pkexec", "XMRig wrote a line")?;
-        let Some((first, output)) = prompted else {
-            return Ok(None);
-        };
-        // The output starts with what was read while waiting.
-        Ok(Some(Box::new(std::io::Cursor::new(first?).chain(output))))
+        Ok(prompted.map(|()| Box::new(output) as _))
     }
 
     // osascript opens the input of XMRig once the user accepted its admin prompt.

@@ -2999,6 +2999,7 @@ dependencies = [
  "reqwest-middleware",
  "reqwest-retry",
  "rfd",
+ "rustix 1.1.6",
  "serde",
  "serde-this-or-that",
  "serde_json",
