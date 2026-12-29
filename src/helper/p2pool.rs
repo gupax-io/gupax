@@ -18,6 +18,7 @@
 use super::Helper;
 use super::LOOP_TIME;
 use super::Process;
+use super::START_POLL;
 use crate::app::BackupNodes;
 use crate::app::panels::middle::common::list_poolnode::PoolNode;
 use crate::app::submenu_enum::SubmenuP2pool;
@@ -52,7 +53,7 @@ use crate::utils::regex::p2pool_monero_node;
 use crate::utils::regex::pplns_window_nb_blocks;
 use crate::{
     constants::*, disk::gupax_p2pool_api::GupaxP2poolApi, helper::MONERO_BLOCK_TIME_IN_SECONDS,
-    human::*, macros::*, xmr::*,
+    human::*, xmr::*,
 };
 use enclose::enc;
 use log::*;
@@ -358,8 +359,7 @@ impl Helper {
             while crawler.lock().unwrap().crawling
                 && backup_hosts.lock().unwrap().len() < state.crawl_settings.nb_nodes_fast.into()
             {
-                // sleep 100ms
-                sleep!(100);
+                thread::sleep(START_POLL);
             }
         }
         let mut state = state.clone();

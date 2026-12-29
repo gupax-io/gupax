@@ -77,7 +77,7 @@ fn wait_ready<T>(
         }
         // Seen one pass before it fails the wait, so that `ready` finds what the child left.
         exited = child.try_wait()?;
-        crate::utils::macros::sleep!(100);
+        std::thread::sleep(super::START_POLL);
     }
 }
 

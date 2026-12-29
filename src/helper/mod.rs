@@ -95,6 +95,9 @@ const LOOP_TIME: Duration = if cfg!(test) {
     SECOND
 };
 
+// Time between two looks at what a start waits for.
+const START_POLL: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 100 });
+
 //---------------------------------------------------------------------------------------------------- [Helper] Struct
 // A meta struct holding all the data that gets processed in this thread
 pub struct Helper {
