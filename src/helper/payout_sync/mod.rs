@@ -1856,7 +1856,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         while api.lock().unwrap().syncing {
             assert!(Instant::now() < deadline, "the sync did not stop");
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(1));
         }
 
         let api = api.lock().unwrap();

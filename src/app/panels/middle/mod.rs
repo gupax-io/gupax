@@ -704,7 +704,7 @@ mod tests {
         let start = Instant::now();
         while running.accept().is_err() {
             assert!(start.elapsed() < Duration::from_secs(20));
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(1));
         }
         set.set_nonblocking(true).unwrap();
         assert!(set.accept().is_err());
@@ -729,7 +729,7 @@ mod tests {
         let start = Instant::now();
         while running.accept().is_err() {
             assert!(start.elapsed() < Duration::from_secs(20));
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 

@@ -1157,7 +1157,7 @@ mod tests {
                 return console;
             }
             assert!(started.elapsed() < Duration::from_secs(20), "{console}");
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -1352,7 +1352,7 @@ mod tests {
         });
         crate::helper::within(move || {
             while img.lock().unwrap().rpc_port != 18089 {
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(1));
             }
         });
         drop(held);
@@ -1458,7 +1458,7 @@ mod tests {
         let process = Arc::clone(process);
         crate::helper::within(move || {
             while process.lock().unwrap().state != state {
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(1));
             }
         });
     }
@@ -1488,7 +1488,7 @@ mod tests {
         // The second request follows the pass that read the first answer.
         crate::helper::within(move || {
             while !closed.matched() {
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(1));
             }
         });
         assert_eq!(process.lock().unwrap().state, ProcessState::Syncing);

@@ -1515,7 +1515,7 @@ mod tests {
     async fn sent(change: &mockito::Mock) -> bool {
         let sent = async {
             while !change.matched_async().await {
-                sleep(Duration::from_millis(10)).await;
+                sleep(Duration::from_millis(1)).await;
             }
         };
         tokio::time::timeout(Duration::from_secs(2), sent)
@@ -2158,7 +2158,7 @@ mod tests {
     }
 
     // The pause and the time limit of the tries of [end_loop].
-    const TRIES: (Duration, Duration) = (Duration::from_millis(10), Duration::from_millis(300));
+    const TRIES: (Duration, Duration) = (Duration::from_millis(1), Duration::from_millis(300));
 
     #[tokio::test]
     async fn xvb_ends_once_its_miner_left_the_xvb_pool() {
@@ -2429,7 +2429,7 @@ mod tests {
         let state = crate::disk::state::P2pool::default();
         let p2pool = current_p2pool(&state, &Arc::new(Mutex::new(p2pool)), &img);
         let gui_api = Arc::new(Mutex::new(PubXvbApi::new()));
-        let pause = Duration::from_millis(10);
+        let pause = Duration::from_millis(1);
         retry_leave(
             &Mutex::new(None),
             &Mutex::new(None),
@@ -2540,7 +2540,7 @@ mod tests {
     async fn a_miner_that_refused_to_leave_the_xvb_pool_gets_another_try_after_a_pause() {
         let (_api, refusals, miner, provider, gui_api) = refusing_xmrig_proxy().await;
         let refusals = refusals.expect_at_least(2);
-        let (pause, p2pool) = (Duration::from_millis(10), || Pool::P2pool(3333));
+        let (pause, p2pool) = (Duration::from_millis(1), || Pool::P2pool(3333));
         retry_leave(
             &Mutex::new(None),
             &Mutex::new(None),
@@ -2560,7 +2560,7 @@ mod tests {
         let miner = Arc::new(Mutex::new(xmrig_proxy(ProcessState::Alive)));
         let gui_api = Arc::new(Mutex::new(PubXvbApi::new()));
         let leaving = Mutex::new(None);
-        let (pause, p2pool) = (Duration::from_millis(10), || Pool::P2pool(3333));
+        let (pause, p2pool) = (Duration::from_millis(1), || Pool::P2pool(3333));
         retry_leave(
             &leaving,
             &Mutex::new(None),

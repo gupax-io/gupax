@@ -1739,7 +1739,7 @@ mod tests {
                 .iter()
                 .any(|(sent, _)| sent.as_ref() == Some(pool))
             {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::time::sleep(Duration::from_millis(1)).await;
             }
         };
         let recorded = tokio::time::timeout(Duration::from_secs(2), recorded).await;
