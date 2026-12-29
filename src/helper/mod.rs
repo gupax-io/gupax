@@ -1434,22 +1434,26 @@ fn exited(code: i32) -> Child {
     child
 }
 
-// A child that runs until it is killed.
+// A program that runs until it is killed, and its arguments.
 #[cfg(all(test, windows))]
-fn sleeping() -> Child {
-    std::process::Command::new(r"C:\Windows\System32\PING.EXE")
-        .args(["-n", "10", "127.0.0.1"])
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap()
+fn until_killed() -> (PathBuf, Vec<String>) {
+    // The kill of a cmd.exe leaves the program that it runs.
+    let ping = r"C:\Windows\System32\PING.EXE";
+    let args = ["-n", "30", "127.0.0.1"];
+    (ping.into(), args.map(Into::into).into())
 }
 
 #[cfg(all(test, unix))]
+fn until_killed() -> (PathBuf, Vec<String>) {
+    shell("", "exec sleep 30")
+}
+
+#[cfg(test)]
 fn sleeping() -> Child {
-    std::process::Command::new("sleep")
-        .arg("10")
-        .spawn()
-        .unwrap()
+    let (program, args) = until_killed();
+    let mut cmd = std::process::Command::new(program);
+    let cmd = cmd.args(args).stdout(std::process::Stdio::null());
+    cmd.spawn().unwrap()
 }
 
 // A start of this path fails, which ends its watchdog before it reads the commands.

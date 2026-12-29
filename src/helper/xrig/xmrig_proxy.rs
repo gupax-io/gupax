@@ -810,7 +810,7 @@ impl crate::helper::Kill for Option<conpty::Process> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::{not_alive, shell, within};
+    use crate::helper::{not_alive, shell, until_killed, within};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -870,7 +870,7 @@ mod tests {
                 &process,
                 &Arc::new(Mutex::new(PubXmrigProxyApi::new())),
                 &Arc::new(Mutex::new(PubXmrigProxyApi::new())),
-                shell("ping -n 10 127.0.0.1 >nul", "exec sleep 10"),
+                until_killed(),
                 &state,
                 &p2pool,
             )
@@ -968,7 +968,7 @@ mod tests {
     fn wait_restart(process: &Mutex<Process>) {
         let restarted = Instant::now();
         while process.lock().unwrap().state != ProcessState::Waiting {
-            // Its own exit comes after 10 s, which also restarts it.
+            // Its own exit comes after 30 s, which also restarts it.
             assert!(restarted.elapsed() < Duration::from_secs(5));
             thread::sleep(Duration::from_millis(1));
         }
@@ -991,8 +991,7 @@ mod tests {
                 Arc::clone(&gui_api),
                 Arc::clone(&pub_api),
             );
-            let xmrig_proxy = shell("ping -n 10 127.0.0.1 >nul", "exec sleep 10");
-            move || watch(&process, &gui_api, &pub_api, xmrig_proxy)
+            move || watch(&process, &gui_api, &pub_api, until_killed())
         });
         wait_start(&process);
         process.lock().unwrap().signal = ProcessSignal::Restart;

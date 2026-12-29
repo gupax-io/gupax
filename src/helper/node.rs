@@ -768,7 +768,7 @@ pub enum CheckLocalOutsideNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::{not_alive, shell};
+    use crate::helper::{not_alive, shell, until_killed};
     use std::path::PathBuf;
 
     // Runs the watchdog of `process` until the node ends.
@@ -1308,8 +1308,7 @@ mod tests {
             api_ip: String::new(),
             ..Node::default()
         };
-        // Runs until it is stopped.
-        let (path, args) = shell("ping -n 30 127.0.0.1 >nul", "exec sleep 30");
+        let (path, args) = until_killed();
         let process = not_alive(ProcessName::Node);
         let watchdog = thread::spawn({
             let process = Arc::clone(&process);
@@ -1417,7 +1416,7 @@ mod tests {
             rpc_port: rpc.socket_address().port(),
             ..ImgNode::default()
         };
-        let (path, args) = shell("ping -n 30 127.0.0.1 >nul", "exec sleep 30");
+        let (path, args) = until_killed();
         let process = not_alive(ProcessName::Node);
         let watchdog = thread::spawn({
             let process = Arc::clone(&process);
