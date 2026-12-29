@@ -27,7 +27,6 @@ mod test {
         p2pool::{PrivP2poolLocalApi, PrivP2poolNetworkApi},
     };
     use crate::human::HumanNumber;
-    use crate::miscs::client;
 
     #[test]
     fn get_current_shares() {
@@ -512,20 +511,6 @@ Uptime         = 0h 2m 4s
     use std::{path::PathBuf, thread};
 
     use crate::disk::state::P2pool;
-
-    use crate::helper::xvb::public_stats::XvbPubStats;
-    use reqwest_middleware::ClientWithMiddleware as Client;
-
-    #[test]
-    fn public_api_deserialize() {
-        let client = client();
-        let new_data = thread::spawn(move || corr(&client)).join().unwrap();
-        assert!(!new_data.reward_yearly.is_empty());
-    }
-    #[tokio::main]
-    async fn corr(client: &Client) -> XvbPubStats {
-        XvbPubStats::request_api(client).await.unwrap()
-    }
 
     #[test]
     fn custom_args_p2pool() {

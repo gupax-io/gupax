@@ -72,11 +72,9 @@ impl XvbPubStats {
     }
     #[inline]
     // Send an HTTP request to XvB's API, serialize it into [Self] and return it
-    pub(in crate::helper) async fn request_api(
-        client: &Client,
-    ) -> std::result::Result<Self, anyhow::Error> {
+    async fn request_api(client: &Client, url: &str) -> std::result::Result<Self, anyhow::Error> {
         Ok(client
-            .get(XVB_URL_PUBLIC_API)
+            .get(url)
             .timeout(Duration::from_secs(5))
             .send()
             .await?
@@ -90,7 +88,7 @@ impl XvbPubStats {
         process: &Arc<Mutex<Process>>,
     ) {
         debug!("XvB Watchdog | Attempting HTTP public API request...");
-        let stats = XvbPubStats::request_api(client).await;
+        let stats = XvbPubStats::request_api(client, XVB_URL_PUBLIC_API).await;
         Self::after_request(stats, gui_api, pub_api, process);
     }
     fn after_request(
@@ -145,7 +143,28 @@ mod tests {
 
     use super::XvbPubStats;
     use crate::helper::xvb::PubXvbApi;
+    use crate::helper::xvb::rounds::XvbRound;
     use crate::helper::{Process, ProcessName, ProcessSignal, ProcessState};
+
+    // As the XvB server answered on 2026-12-29, with another winner.
+    const ANSWER: &str = r#"{"time_remain": 53,"bonus_hr": 61.2,"donate_hr": 3535.1,"donate_miners": 61,"donate_workers": 37,"players": 358,"players_round": 1,"winner": "4AAAAAAA...AAAAAAAA","share_effort": "17.555%","block_reward": "0.000% (0.000000000000 XMR)","round_type": "donor_mega","block_height": "3838775","block_hash": "e978a9eca022","roll_winner": "1","roll_round": "1","reward_yearly": [0.0017,0.492,0.080,0.55,3.41,47.91]}"#;
+
+    #[tokio::test]
+    async fn the_answer_of_the_public_api_of_xvb_is_read() {
+        let mut api = mockito::Server::new_async().await;
+        api.mock("GET", "/p2pool/stats")
+            .with_body(ANSWER)
+            .create_async()
+            .await;
+        let url = format!("{}/p2pool/stats", api.url());
+        let client = crate::miscs::local_client();
+        let stats = XvbPubStats::request_api(&client, &url).await.unwrap();
+        assert_eq!((stats.time_remain, stats.players), (53, 358));
+        assert_eq!(stats.round_type, XvbRound::DonorMega);
+        assert_eq!(stats.block_height, 3838775);
+        assert_eq!(stats.winner, "4AAAAAAA...AAAAAAAA");
+        assert_eq!(stats.rewards().last(), Some(&(XvbRound::DonorMega, 47.91)));
+    }
 
     // The state of an XvB whose requests failed, with `signal` raised, once its public stats
     // answer.
