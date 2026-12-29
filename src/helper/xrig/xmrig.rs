@@ -1350,18 +1350,8 @@ mod tests {
     }
 
     // Exits once it reads the Ctrl+C of the watchdog.
-    #[cfg(windows)]
     fn until_ctrl_c() -> Command {
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-Command", "[void][Console]::In.Read()"]);
-        cmd
-    }
-
-    #[cfg(unix)]
-    fn until_ctrl_c() -> Command {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "dd bs=1 count=1 >/dev/null 2>&1"]);
-        cmd
+        shell_command("pause >nul", "dd bs=1 count=1 >/dev/null 2>&1")
     }
 
     #[test]
