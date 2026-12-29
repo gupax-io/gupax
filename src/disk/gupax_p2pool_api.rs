@@ -401,7 +401,7 @@ impl GupaxP2poolApi {
 
     // Applies [edit] like [Self::edit], locking [api] only to read its changes and to swap in the
     // history rebuilt from the file.
-    fn edit_unlocked<T>(
+    pub(super) fn edit_unlocked<T>(
         api: &Mutex<Self>,
         edit: impl FnOnce(&mut Vec<String>) -> T,
     ) -> Result<T, TomlError> {

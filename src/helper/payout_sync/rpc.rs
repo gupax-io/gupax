@@ -401,9 +401,10 @@ mod tests {
     #[test]
     fn skips_an_unreachable_node() {
         let server = mock_info(true);
-        // An address reserved for documentation, which no host answers.
-        let mut unreachable = rpc_at("http://192.0.2.1:18081".to_string());
-        unreachable.timeout = Duration::from_millis(100);
+        // Takes the request and never answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut unreachable = rpc_at(format!("http://{}", silent.local_addr().unwrap()));
+        unreachable.timeout = Duration::from_millis(1);
         let nodes = [unreachable, rpc_at(server.url())];
         let start = Instant::now();
 

@@ -1383,7 +1383,7 @@ mod tests {
         assert_eq!(uptime, HumanTime::into_human(elapsed));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_rpc_request_fails_once_the_node_took_too_long_to_answer() {
         // Takes the request and never answers.
         let rpc = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

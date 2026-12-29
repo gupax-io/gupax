@@ -1850,8 +1850,8 @@ mod tests {
         let api = Arc::new(Mutex::new(api));
 
         assert!(start(&mut api.lock().unwrap(), &api));
-        // Let the request reach the node.
-        std::thread::sleep(Duration::from_millis(200));
+        // The request reached the node.
+        let _request = crate::helper::within(move || listener.accept()).unwrap();
         api.lock().unwrap().stop_sync = true;
         let deadline = Instant::now() + Duration::from_secs(10);
         while api.lock().unwrap().syncing {

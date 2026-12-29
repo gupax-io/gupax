@@ -361,15 +361,15 @@ fn found_nodes(fast: u8, medium: u8) -> String {
 mod tests {
     use super::*;
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn crawl_finding_no_node_ends_at_its_timeout() {
         let crawler = Crawler::new();
         crawler.lock().unwrap().prog = 100.0;
         let (stop, stopped) = mpsc::channel();
-        spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
             stop.send(true).unwrap();
-        });
+        };
         let settings = CrawlerRequirements::default();
         let crawl = Crawler::add_peers(
             &crawler,
@@ -378,7 +378,8 @@ mod tests {
             &stopped,
             futures::stream::pending(),
         );
-        let ended = tokio::time::timeout(Duration::from_secs(5), crawl).await;
+        let crawl = tokio::time::timeout(Duration::from_secs(5), crawl);
+        let (ended, ()) = tokio::join!(crawl, stop);
         assert!(ended.is_ok(), "the crawl went on after its stop");
         let msg = crawler.lock().unwrap().msg.clone();
         assert_eq!(
@@ -436,7 +437,7 @@ mod tests {
         assert!(stops.try_recv().is_ok());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn crawl_shows_its_search_until_a_node_is_found() {
         let crawler = Crawler::new();
         crawler.lock().unwrap().msg = "Discovered enough fast latency nodes".to_string();
