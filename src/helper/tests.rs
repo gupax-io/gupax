@@ -1133,6 +1133,25 @@ Uptime         = 0h 2m 4s
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_running_outside_of_gupax_is_found_by_its_name() {
+        crate::helper::keep_no_process_file_open();
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(ProcessName::XmrigProxy.binary_name());
+        std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
+        // Runs until its input is closed.
+        let mut outside = std::process::Command::new(program)
+            .args(["-c", "read line"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let running = ProcessName::XmrigProxy.is_process_running(&mut sysinfo::System::new());
+        outside.kill().unwrap();
+        outside.wait().unwrap();
+        assert!(running);
+    }
+
     #[test]
     fn a_stop_in_progress_keeps_its_state() {
         let process = signalled(ProcessSignal::Stop);
