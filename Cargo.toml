@@ -19,6 +19,12 @@ rustflags = ["-Zlocation-detail=none"]
 # can induce issue when using rust-analyzer, but allows smaller dev build time
 # codegen-backend = "cranelift"
 
+[profile.dev.package."*"]
+# Enough for backtraces, and faster to build.
+debug = "line-tables-only"
+# The tests spend most of their time in the libraries, which stay built from one run to the next.
+opt-level = 2
+
 [features]
 distro = []
 log=[]
