@@ -120,6 +120,7 @@ tray-icon = {version="0.24", default-features=false}
 [target.'cfg(target_os = "linux")'.dependencies]
 # async-io backend: ksni runs its own reactor thread
 ksni = {version="0.3", default-features=false, features=["blocking", "async-io"]}
+rustix = { version = "1.1", features = ["event"] }
 
 # Unix dependencies
 [target.'cfg(unix)'.dependencies]
