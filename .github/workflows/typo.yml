@@ -19,4 +19,4 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v7
     - name: Spell Check
-      uses: crate-ci/typos@master
+      uses: crate-ci/typos@main
