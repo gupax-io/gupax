@@ -41,6 +41,7 @@ jobs:
   clippy:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
     steps:
@@ -65,15 +66,6 @@ jobs:
     - *cache
     - name: Clippy (fail on warnings)
       run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
-  check:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    steps:
-    - uses: actions/checkout@v4
-    - name: Check compilation
-      run: cargo check  --verbose
   doc:
     runs-on: ubuntu-latest
     steps:
