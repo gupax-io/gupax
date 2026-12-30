@@ -5,7 +5,7 @@
 
 ## Development Status
 
-[![CI](https://github.com/gupax-io/gupax/actions/workflows/rust.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/rust.yml) [![Audit](https://github.com/gupax-io/gupax/actions/workflows/rust.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/audit.yml) 
+[![CI](https://github.com/gupax-io/gupax/actions/workflows/rust.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/rust.yml) [![Audit](https://github.com/gupax-io/gupax/actions/workflows/audit.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/audit.yml) 
 
 This repository has a stable release. 
 It is intended for end users and offers a friendly and easy user experience, while allowing advanced users to use it for more complex setup.
@@ -17,7 +17,7 @@ It is intended for end users and offers a friendly and easy user experience, whi
 
 
 
-[![CI](https://github.com/gupax-io/gupax/actions/workflows/rust.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/rust.yml) [![Audit](https://github.com/gupax-io/gupax/actions/workflows/rust.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/audit.yml) 
+[![CI](https://github.com/gupax-io/gupax/actions/workflows/rust.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/rust.yml) [![Audit](https://github.com/gupax-io/gupax/actions/workflows/audit.yml/badge.svg)](https://github.com/gupax-io/gupax/actions/workflows/audit.yml) 
 </div>
 
 ## Contents
