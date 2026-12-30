@@ -13,14 +13,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Checkout Lockbud
+        id: lockbud
+        uses: actions/checkout@v7
+        with:
+          repository: Cyrix126/lockbud
+          path: lockbud
+
+      - name: Cache the libraries
+        # rust.yml tells why it is this version.
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # Cargo does not rebuild the libraries for a new Lockbud, which may need other MIR in them.
+          key: ${{ steps.lockbud.outputs.commit }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          env-vars: ImageOS
+
       - name: Generate code coverage
         run: |
          set -o pipefail
-         git clone https://github.com/Cyrix126/lockbud.git
          cd lockbud
          cargo install --path .
          cd ..
-         cargo clean
+         # Lockbud analyses Gupax only when it is built again.
+         cargo clean -p gupax
          cargo lockbud -k deadlock -l gupax 2>&1 | tee log.out
          if grep -q "WARN *lockbud" log.out; then
           echo "::error::Lockbud found deadlocks, listed in the log of this job"
