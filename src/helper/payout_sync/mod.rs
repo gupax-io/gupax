@@ -678,17 +678,20 @@ fn coinbase_payout(tx: &Transaction, pair: &ViewPair) -> u64 {
 //---------------------------------------------------------------------------------------------------- Common
 // Formats a timestamp like the dates of the P2Pool output.
 fn utc_date(timestamp: i64) -> String {
-    chrono::DateTime::from_timestamp(timestamp, 0).map_or_else(
-        || "????-??-?? ??:??:??.????".to_string(),
-        |date| date.format("%Y-%m-%d %H:%M:%S.0000").to_string(),
+    jiff::Timestamp::from_second(timestamp).map_or_else(
+        |_| "????-??-?? ??:??:??.????".to_string(),
+        |date| date.strftime("%Y-%m-%d %H:%M:%S.0000").to_string(),
     )
 }
 
 // Timestamp of the start of the UTC day [date], written YYYY-MM-DD.
 fn day_start(date: &str) -> anyhow::Result<i64> {
-    let date = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+    let date = jiff::civil::Date::strptime("%Y-%m-%d", date)
         .with_context(|| format!("the start date {date} is not written YYYY-MM-DD"))?;
-    Ok(date.and_time(chrono::NaiveTime::MIN).and_utc().timestamp())
+    Ok(date
+        .to_zoned(jiff::tz::TimeZone::UTC)?
+        .timestamp()
+        .as_second())
 }
 
 //---------------------------------------------------------------------------------------------------- Tests
@@ -1566,6 +1569,13 @@ mod tests {
             Some(3654403)
         );
         assert!(day_start("17/04/2026").is_err());
+    }
+
+    #[test]
+    fn dates_of_payouts_are_written_in_utc_like_those_of_p2pool() {
+        assert_eq!(day_start("2026-04-17").unwrap(), 1776384000);
+        assert_eq!(utc_date(1776384061), "2026-04-17 00:01:01.0000");
+        assert_eq!(utc_date(i64::MAX), "????-??-?? ??:??:??.????");
     }
 
     #[test]

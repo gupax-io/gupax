@@ -136,9 +136,9 @@ pub fn cmp_f64(a: f64, b: f64) -> std::cmp::Ordering {
 
 use crate::disk::gupax_p2pool_api::GupaxP2poolApi;
 use crate::helper::ProcessName;
-use chrono::Local;
 use egui::TextStyle;
 use egui::Ui;
+use jiff::Zoned;
 use log::error;
 use reqwest_middleware::ClientWithMiddleware;
 use std::path::PathBuf;
@@ -179,7 +179,7 @@ pub fn output_console_without_time(output: &mut String, msg: &str, p_name: Proce
     }
 }
 fn datetimeonsole() -> String {
-    format!("[{}]  ", Local::now().format("%Y-%m-%d %H:%M:%S%.3f"))
+    format!("[{}]  ", Zoned::now().strftime("%Y-%m-%d %H:%M:%S%.3f"))
 }
 
 pub fn client() -> ClientWithMiddleware {
@@ -254,8 +254,17 @@ pub fn wrapped(ui: &Ui, text: impl Into<egui::WidgetText>) -> Arc<egui::Galley> 
 
 #[cfg(test)]
 mod tests {
-    use super::wrapped;
+    use super::{output_console, wrapped};
+    use crate::helper::ProcessName;
     use egui::{Align, Context, Direction, Layout, RawInput, RichText, Shape, TextStyle, vec2};
+
+    #[test]
+    fn a_message_of_gupax_starts_with_its_time_in_the_console() {
+        let mut console = String::new();
+        output_console(&mut console, "message", ProcessName::P2pool);
+        let shape = console.replace(|c: char| c.is_ascii_digit(), "0");
+        assert_eq!(shape, "[0000-00-00 00:00:00.000]  message\n");
+    }
 
     // Length of the longest line of a label, in characters of its `style`. The label is in an
     // area as wide as `chars` characters of the default style.

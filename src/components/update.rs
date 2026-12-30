@@ -306,7 +306,7 @@ impl Update {
                 notif(&format!(
                     "New version available for {name}:\n{} published at {}",
                     v.tag_name,
-                    v.published_at.date_naive()
+                    v.published_at.to_zoned(TimeZone::UTC).date()
                 ));
             }
             *self.lock().unwrap().releases_by_name(name) = updated_versions;
@@ -614,7 +614,7 @@ impl InnerUpdate {
     }
 }
 
-use chrono::{DateTime, Utc};
+use jiff::{Timestamp, tz::TimeZone};
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize, Display)]
 #[display("{}", tag_name)]
@@ -622,7 +622,7 @@ pub struct Release {
     pub tag_name: String,
     pub prerelease: bool,
     pub body: String,
-    pub published_at: DateTime<Utc>,
+    pub published_at: Timestamp,
 }
 
 #[derive(Error, Debug)]

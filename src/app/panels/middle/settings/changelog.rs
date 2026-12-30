@@ -15,7 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-use chrono::NaiveDate;
+use jiff::{civil::Date, tz::TimeZone};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use crate::components::update::Release;
@@ -30,7 +30,7 @@ const OPTIONS: Options = Options::ENABLE_TABLES
 pub struct Changelog {
     pub binary: String,
     pub version: String,
-    pub date: NaiveDate,
+    pub date: Date,
     pub parts: Vec<Part>,
 }
 
@@ -46,7 +46,7 @@ impl Changelog {
         Self {
             binary: binary.to_owned(),
             version: release.tag_name.clone(),
-            date: release.published_at.date_naive(),
+            date: release.published_at.to_zoned(TimeZone::UTC).date(),
             parts: parts(&with_links(&release.body)),
         }
     }
@@ -197,5 +197,13 @@ mod tests {
     fn a_link_with_a_text_stays_as_it_is() {
         let notes = format!("[the changes]({LINK}) ![{LINK}]({LINK}) [all][1]\n\n[1]: {LINK}");
         assert_eq!(with_links(&notes), notes);
+    }
+
+    #[test]
+    fn a_changelog_shows_the_day_of_its_release() {
+        let release = r#"{"tag_name": "v2.0.1", "prerelease": false, "body": "", "published_at": "2026-12-18T23:59:59Z"}"#;
+        let release: Release = serde_json::from_str(release).unwrap();
+        let changelog = Changelog::new("gupax", &release);
+        assert_eq!(changelog.date.to_string(), "2026-12-18");
     }
 }
