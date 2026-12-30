@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         submodules: recursive
     - name: Format
@@ -27,7 +27,7 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - &cache
       name: Cache the libraries
       # 2.9.3 deletes the libraries older than a week when a dependency changes
@@ -45,7 +45,7 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest]
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - *cache
     - name: Clippy (fail on warnings)
       run: cargo clippy -- -D warnings
@@ -57,7 +57,7 @@ jobs:
   clippy-windows:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Install dependencies
       run: |
         sudo apt update
@@ -69,7 +69,7 @@ jobs:
   doc:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - *cache
     - name: Documentation
       run: cargo doc --no-deps
