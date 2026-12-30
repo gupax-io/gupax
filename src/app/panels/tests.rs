@@ -2566,6 +2566,15 @@ fn tls_options_change_their_own_setting() {
 }
 
 #[test]
+fn subaddress_of_p2pool_is_only_on_its_advanced_page() {
+    let shown = [SubmenuP2pool::Simple, SubmenuP2pool::Advanced].map(|submenu| {
+        let screen = Screen::drawn(&mut app_on_p2pool(submenu), DEFAULT, draw_page);
+        !screen.named(&["Subaddress"]).is_empty()
+    });
+    assert_eq!(shown, [false, true]);
+}
+
+#[test]
 fn checkboxes_react_to_a_click_on_the_free_space_around_them() {
     let mut app = app_on_settings(SubmenuGupax::Simple);
     let screen = Screen::drawn(&mut app, DEFAULT, draw_page);

@@ -31,7 +31,7 @@ use anyhow::Context;
 use futures::{StreamExt, TryStreamExt};
 use log::*;
 use monero::{
-    Address, AddressType, PrivateKey, PublicKey, Transaction, ViewPair,
+    Address, AddressType, Network, PrivateKey, PublicKey, Transaction, ViewPair,
     blockdata::transaction::SubField, cryptonote::onetime_key::KeyGenerator,
 };
 use reqwest_middleware::ClientWithMiddleware;
@@ -115,11 +115,17 @@ impl SyncSources {
 
 // Address P2Pool pays: [subaddress] if valid, else [wallet].
 pub fn payout_address(wallet: &str, subaddress: &str) -> String {
-    if Address::from_str(subaddress).is_ok_and(|a| a.addr_type == AddressType::SubAddress) {
+    if subaddress_ok(subaddress) {
         subaddress.to_string()
     } else {
         wallet.to_string()
     }
+}
+
+// A mainnet subaddress, with a valid checksum.
+pub fn subaddress_ok(subaddress: &str) -> bool {
+    Address::from_str(subaddress)
+        .is_ok_and(|a| a.addr_type == AddressType::SubAddress && a.network == Network::Mainnet)
 }
 
 // Starts a sync in a new thread, unless one is running.
@@ -883,6 +889,51 @@ mod tests {
         let subaddress = subaddress().to_string();
         assert_eq!(payout_address("4A", &subaddress), subaddress);
         assert_eq!(payout_address("4A", "8B"), "4A");
+    }
+
+    fn advanced_with_subaddress(subaddress: &str) -> crate::disk::state::P2pool {
+        crate::disk::state::P2pool {
+            submenu: crate::app::submenu_enum::SubmenuP2pool::Advanced,
+            address: ADDRESS.to_string(),
+            subaddress: subaddress.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_subaddress_of_the_advanced_mode_is_given_to_p2pool() {
+        let subaddress = subaddress().to_string();
+        let given = ["", subaddress.as_str(), "8B"].map(|subaddress| {
+            let state = advanced_with_subaddress(subaddress);
+            let mode = crate::disk::state::StartOptionsMode::Advanced;
+            let path = std::path::Path::new("p2pool");
+            let args =
+                crate::helper::Helper::build_p2pool_args(&state, path, &[], false, 0, 0, mode);
+            crate::disk::state::values(&args.join(" "), &["--subaddress"])
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(given, [vec![], vec![subaddress], vec![]]);
+    }
+
+    #[test]
+    fn only_a_wrong_subaddress_of_the_advanced_mode_stops_the_start_of_p2pool() {
+        let mainnet = subaddress();
+        let testnet =
+            Address::subaddress(Network::Testnet, mainnet.public_spend, mainnet.public_view);
+        let [subaddress, testnet] = [mainnet, testnet].map(|address| address.to_string());
+        let wrong = ["", subaddress.as_str(), ADDRESS, "8B", testnet.as_str()]
+            .map(|subaddress| advanced_with_subaddress(subaddress).subaddress_given_wrong());
+        assert_eq!(wrong, [false, false, true, true, true]);
+        let simple = crate::disk::state::P2pool {
+            submenu: crate::app::submenu_enum::SubmenuP2pool::Simple,
+            ..advanced_with_subaddress("8B")
+        };
+        let custom = crate::disk::state::P2pool {
+            arguments: "--wallet 4A".to_string(),
+            ..advanced_with_subaddress("8B")
+        };
+        assert!(!simple.subaddress_given_wrong() && !custom.subaddress_given_wrong());
     }
 
     #[test]

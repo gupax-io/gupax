@@ -546,7 +546,8 @@ impl Helper {
                 out_peers: state.out_peers.to_string(),
                 in_peers: state.in_peers.to_string(),
             };
-            (state.chain.clone(), state.address.clone())
+            let address = payout_sync::payout_address(&state.address, &state.subaddress);
+            (state.chain.clone(), address)
         };
         // Sources of the payout sync.
         let gupax_p2pool_api = Arc::clone(&helper.lock().unwrap().gupax_p2pool_api);
@@ -664,6 +665,11 @@ impl Helper {
                 args.push(state.out_peers.to_string()); // Out Peers
                 args.push("--in-peers".to_string());
                 args.push(state.in_peers.to_string()); // In Peers            }
+                // P2Pool pays the subaddress, which must belong to the wallet given with --wallet.
+                if payout_sync::subaddress_ok(&state.subaddress) {
+                    args.push("--subaddress".to_string());
+                    args.push(state.subaddress.clone());
+                }
                 args.push("--host".to_string());
                 args.push(ip.to_string()); // IP
                 args.push("--rpc-port".to_string());

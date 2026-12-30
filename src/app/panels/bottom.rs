@@ -650,6 +650,9 @@ impl crate::app::App {
                 if !Regexes::addr_ok(&self.state.p2pool.address) {
                     return Err(format!("Error: {P2POOL_ADDRESS}"));
                 }
+                if self.state.p2pool.subaddress_given_wrong() {
+                    return Err(format!("Error: {P2POOL_SUBADDRESS}"));
+                }
                 if self.state.p2pool.lacks_remote_node() {
                     return Err("Error: no Node for p2pool has been found.\nClick on the button to start finding one or check your connection.\nOtherwise you can use a local Node instead".to_string());
                 }
