@@ -612,6 +612,8 @@ pub struct Xmrig {
     pub arguments: String,
     pub tls: bool,
     pub keepalive: bool,
+    #[serde(default)]
+    pub daemon: bool,
     pub max_threads: u16,
     pub current_threads: u16,
     pub address: String,
@@ -891,6 +893,7 @@ impl Default for Xmrig {
             api_port: XMRIG_API_PORT_DEFAULT.to_string(),
             tls: false,
             keepalive: false,
+            daemon: false,
             current_threads: 1,
             max_threads: 1,
             selected_pool: SelectedPoolNode {

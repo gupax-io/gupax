@@ -313,6 +313,11 @@ impl Helper {
             if let Some(pool) = first_pool {
                 xmrig_image.url = pool.to_string();
             }
+            // Custom options with --daemon mine solo: the watchdog must not take this start for the local P2Pool.
+            xmrig_image.daemon = state
+                .arguments
+                .split_whitespace()
+                .any(|arg| arg == "--daemon");
             *img.lock().unwrap() = xmrig_image;
         } else {
             let ip = if state.ip.is_empty() {
@@ -327,6 +332,7 @@ impl Helper {
                 api_host: super::reachable_host(&state.api_ip),
                 api_port: state.api_port.parse().unwrap_or(XMRIG_API_PORT_DEFAULT),
                 token: state.token.clone(),
+                daemon: state.daemon,
                 ..ImgXmrig::new()
             };
         }
@@ -407,6 +413,9 @@ impl Helper {
                 if state.keepalive {
                     args.push("--keepalive".to_string());
                 } // Keepalive
+                if state.daemon {
+                    args.push("--daemon".to_string());
+                } // Solo mining on a Monero node
             }
             StartOptionsMode::Custom => {
                 // This parses the input and attempts to fill out
@@ -731,7 +740,7 @@ impl Helper {
         );
         let proxy_port =
             proxy_state.pool_port(proxy_alive, &proxy_img.lock().unwrap(), p2pool_port);
-        let mut start_pool = Self::own_p2pool(&xmrig_img.lock().unwrap().url, proxy_port);
+        let mut start_pool = Self::start_pool(&xmrig_img.lock().unwrap(), proxy_port);
         let mut mined_pool = None;
         loop {
             // Set timer
@@ -917,6 +926,11 @@ impl Helper {
         (crate::regex::local_host(host) && port != proxy_port).then_some(Pool::P2pool(port))
     }
 
+    // A Monero node on this machine, mined on solo, is not the local P2Pool: XMRig stays on it.
+    fn start_pool(img: &ImgXmrig, proxy_port: u16) -> Option<Pool> {
+        Self::own_p2pool(&img.url, proxy_port).filter(|_| !img.daemon)
+    }
+
     // XMRig whose first connection is overdue is still on the pool of its start options.
     fn given_pool(
         sent_to: Option<Pool>,
@@ -1015,6 +1029,7 @@ pub struct ImgXmrig {
     pub sent_to: Option<Pool>, // The pool of a Simple start or of the last change XMRig answered
     pub sent_at: Instant,
     pub unanswered: Vec<Unanswered>,
+    pub daemon: bool, // XMRig mines solo on the RPC port of a Monero node
 }
 
 impl Default for ImgXmrig {
@@ -1034,6 +1049,7 @@ impl ImgXmrig {
             sent_to: None,
             sent_at: Instant::now(),
             unanswered: Vec::new(),
+            daemon: false,
         }
     }
 }
@@ -3397,6 +3413,47 @@ mod tests {
             Helper::mutate_img_xmrig(&img, &options, 3333);
             assert_eq!(img.lock().unwrap().url, "[2001:db8::5]:3333", "{ip}");
         }
+    }
+
+    fn solo_node(daemon: bool) -> crate::disk::state::Xmrig {
+        crate::disk::state::Xmrig {
+            simple: false,
+            ip: "127.0.0.1".to_string(),
+            port: "18081".to_string(),
+            daemon,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_solo_node_is_given_to_xmrig_as_a_daemon() {
+        let daemon = [true, false].map(|daemon| {
+            let args =
+                Helper::build_xmrig_args(&solo_node(daemon), StartOptionsMode::Advanced, 3333);
+            args.contains(&"--daemon".to_string())
+        });
+        assert_eq!(daemon, [true, false]);
+    }
+
+    #[test]
+    fn a_solo_node_on_this_machine_is_not_the_local_p2pool() {
+        let start_pool = |options: &crate::disk::state::Xmrig| {
+            let img = Mutex::new(ImgXmrig::new());
+            Helper::mutate_img_xmrig(&img, options, 3333);
+            Helper::start_pool(&img.lock().unwrap(), PROXY_PORT).is_some()
+        };
+        let solo = [
+            solo_node(true),
+            custom_start_options("-o 127.0.0.1:18081 --daemon"),
+        ];
+        let pool = [solo_node(false), custom_start_options("-o 127.0.0.1:18081")];
+        assert_eq!(
+            (
+                solo.each_ref().map(start_pool),
+                pool.each_ref().map(start_pool)
+            ),
+            ([false; 2], [true; 2])
+        );
     }
 
     #[test]

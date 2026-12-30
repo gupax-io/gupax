@@ -564,6 +564,7 @@ pub const XMRIG_API_PORT: &str =
 pub const XMRIG_API_TOKEN: &str = "Specify the token to authenticate on the HTTP API";
 pub const XMRIG_TLS: &str = "Enable SSL/TLS connections (needs pool support)";
 pub const XMRIG_KEEPALIVE: &str = "Send keepalive packets to prevent timeout (needs pool support)";
+pub const XMRIG_DAEMON: &str = "Mine solo on the RPC port of a Monero node instead of a pool. The block reward goes to the Monero address";
 pub const XMRIG_THREADS: &str = "Number of CPU threads to use for mining";
 pub const XMRIG_PATH_NOT_FILE: &str = "XMRig binary not found at the given PATH in the Gupaxtab! To fix: goto the [Gupax Advanced] tab, select [Open] and specify where XMRig is located.";
 pub const XMRIG_PATH_NOT_VALID: &str = "XMRig binary at the given PATH in the Gupaxtab doesn't look like XMRig! To fix: goto the [Gupax Advanced] tab, select [Open] and specify where XMRig is located.";
