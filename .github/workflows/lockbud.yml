@@ -22,8 +22,7 @@ jobs:
          cd ..
          cargo clean
          cargo lockbud -k deadlock -l gupax 2>&1 | tee log.out
-         if grep -q "WARN" log.out; then
-          echo "Lockbud warnings found:"
-          echo "$output"
+         if grep -q "WARN *lockbud" log.out; then
+          echo "::error::Lockbud found deadlocks, listed in the log of this job"
           exit 1
          fi
