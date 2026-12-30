@@ -15,12 +15,13 @@ jobs:
 
       - name: Generate code coverage
         run: |
+         set -o pipefail
          git clone https://github.com/Cyrix126/lockbud.git
          cd lockbud
          cargo install --path .
          cd ..
          cargo clean
-         cargo lockbud -k deadlock -l gupax  &> >(tee  log.out)
+         cargo lockbud -k deadlock -l gupax 2>&1 | tee log.out
          if grep -q "WARN" log.out; then
           echo "Lockbud warnings found:"
           echo "$output"
