@@ -1,6 +1,7 @@
 use egui::{Color32, Response, RichText, TextEdit, Ui};
 
 use crate::app::panels::sections::{cell, field_help, row, row_end, text_edit, wide_row};
+use crate::helper::payout_sync::subaddress_ok;
 use crate::regex::{REGEXES, Regexes};
 use crate::utils::constants::*;
 
@@ -21,6 +22,10 @@ const fn port(help: &'static str) -> Field {
 pub const MONERO_ADDRESS: Field = Field {
     hint: "4...",
     ..Field::new(95, P2POOL_ADDRESS, &[Regexes::addr_ok])
+};
+pub const MONERO_SUBADDRESS: Field = Field {
+    hint: "8...",
+    ..Field::new(95, P2POOL_SUBADDRESS, &[subaddress_ok])
 };
 pub const POOL_NAME: Field = Field::new(30, XMRIG_NAME, &[|name| name.trim() == name]);
 pub const POOL_IP: Field = Field::new(255, XMRIG_IP, &[Regexes::host_ok]);

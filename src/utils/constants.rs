@@ -438,6 +438,7 @@ pub const P2POOL_SELECT_LAST: &str = "Select the previous remote Monero node";
 pub const P2POOL_SELECT_NEXT: &str = "Select the next remote Monero node";
 pub const P2POOL_PING: &str = "Ping the built-in remote Monero nodes";
 pub const P2POOL_ADDRESS: &str = "You must use a primary Monero address to mine on P2Pool (starts with a 4). It is highly recommended to create a new wallet since addresses are public on P2Pool!";
+pub const P2POOL_SUBADDRESS: &str = "Optional: a subaddress (starts with an 8) of the same wallet as the Monero address above. P2Pool then pays to this subaddress";
 pub const P2POOL_COMMUNITY_NODE_WARNING: &str = r#"TL;DR: Run & use your own Monero Node.
 
 Using a Remote Monero Node is convenient but comes at the cost of privacy and reliability.

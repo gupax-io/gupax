@@ -31,6 +31,15 @@ mod test {
     }
 
     #[test]
+    fn state_saved_before_the_subaddress_of_p2pool_has_none() {
+        let state = State::to_string(&State::new()).unwrap();
+        let previous = state.replace("subaddress = \"\"\n", "");
+        assert_ne!(previous, state);
+        let loaded = State::from_str(&previous).unwrap();
+        assert!(loaded.p2pool.subaddress.is_empty());
+    }
+
+    #[test]
     fn state_that_holds_the_removed_selection_of_the_xvb_pool() {
         let state = State::to_string(&State::new()).unwrap();
         let selection = "[xvb]\nmanual_pool_enabled = true\nmanual_pool_eu = false\n";

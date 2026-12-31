@@ -233,6 +233,8 @@ pub fn init_auto(app: &mut App, running_outside: impl Fn(ProcessName) -> bool) {
     {
         if !Regexes::addr_ok(&app.state.p2pool.address) {
             warn!("Gupax | P2Pool address is not valid! Skipping auto-p2pool...");
+        } else if app.state.p2pool.subaddress_given_wrong() {
+            warn!("Gupax | P2Pool subaddress is not valid! Skipping auto-p2pool...");
         } else if !Gupax::path_is_file(&app.state.gupax.p2pool_path) {
             warn!("Gupax | P2Pool path is not a file! Skipping auto-p2pool...");
         } else if !check_binary_path(&app.state.gupax.p2pool_path, ProcessName::P2pool) {

@@ -15,6 +15,7 @@ use crate::{
         crawler::CrawlerRequirements,
         node::ImgNode,
         p2pool::{ImgP2pool, stratum_port_of},
+        payout_sync::subaddress_ok,
         xrig::xmrig_proxy::ImgProxy,
         xvb::algorithm::{AlgoConfig, ManualDonationLevel, ManualDonationMetric, XvbModeChoice},
         xvb::nodes::Pool,
@@ -515,6 +516,8 @@ pub struct P2pool {
     pub selected_remote_node: Option<RemoteNode>,
     pub arguments: String,
     pub address: String,
+    #[serde(default)]
+    pub subaddress: String,
     pub name: String,
     pub ip: String,
     pub rpc: String,
@@ -805,6 +808,7 @@ impl Default for P2pool {
             selected_remote_node: None,
             arguments: String::new(),
             address: String::with_capacity(96),
+            subaddress: String::new(),
             name: "Local Monero Node".to_string(),
             ip: "localhost".to_string(),
             rpc: "18081".to_string(),
@@ -1011,6 +1015,13 @@ impl P2pool {
         !self.local_node
             && self.selected_remote_node.is_none()
             && self.submenu != SubmenuP2pool::Advanced
+    }
+    // A subaddress the advanced settings would give P2Pool, but not a valid one.
+    pub fn subaddress_given_wrong(&self) -> bool {
+        self.submenu == SubmenuP2pool::Advanced
+            && self.arguments.is_empty()
+            && !self.subaddress.is_empty()
+            && !subaddress_ok(&self.subaddress)
     }
     // The advanced mode sets its node itself.
     pub fn uses_local_node(&self) -> bool {
