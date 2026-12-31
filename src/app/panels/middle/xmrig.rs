@@ -24,7 +24,7 @@ use crate::app::panels::middle::common::fields::{
 use crate::app::panels::middle::common::header_tab::header_tab;
 use crate::app::panels::middle::common::list_poolnode::list_poolnode;
 use crate::app::panels::middle::common::state_edit_field::tls_row;
-use crate::app::panels::sections::{Columns, Section, slider_row};
+use crate::app::panels::sections::{Columns, Section, row, slider_row};
 use crate::constants::*;
 use crate::disk::state::{StartOptionsMode, Xmrig};
 use crate::helper::xrig::xmrig::PubXmrigApi;
@@ -183,6 +183,10 @@ impl Xmrig {
         text_row(ui, "Monero address", POOL_ADDRESS, &mut self.address);
         debug!("XMRig Tab | Rendering [TLS/Keepalive] buttons");
         tls_row(ui, &mut self.tls, &mut self.keepalive);
+        row(ui, "Solo mining", |ui| {
+            ui.checkbox(&mut self.daemon, "Daemon")
+                .on_hover_text(XMRIG_DAEMON);
+        });
     }
 
     fn threads_field(

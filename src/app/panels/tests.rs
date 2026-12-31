@@ -2568,6 +2568,12 @@ fn tls_options_change_their_own_setting() {
 }
 
 #[test]
+fn daemon_option_of_xmrig_changes_its_own_setting() {
+    let xmrig = || app_on_simple(Tab::Xmrig, false);
+    assert_eq!(settings_of(xmrig, ["Daemon"]), ["daemon"]);
+}
+
+#[test]
 fn checkboxes_react_to_a_click_on_the_free_space_around_them() {
     let mut app = app_on_settings(SubmenuGupax::Simple);
     let screen = Screen::drawn(&mut app, DEFAULT, draw_page);

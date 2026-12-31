@@ -31,6 +31,15 @@ mod test {
     }
 
     #[test]
+    fn state_saved_before_the_daemon_option_of_xmrig_leaves_it_off() {
+        let state = State::to_string(&State::new()).unwrap();
+        let previous = state.replace("daemon = false\n", "");
+        assert_ne!(previous, state);
+        let loaded = State::from_str(&previous).unwrap();
+        assert!(!loaded.xmrig.daemon);
+    }
+
+    #[test]
     fn state_that_holds_the_removed_selection_of_the_xvb_pool() {
         let state = State::to_string(&State::new()).unwrap();
         let selection = "[xvb]\nmanual_pool_enabled = true\nmanual_pool_eu = false\n";
